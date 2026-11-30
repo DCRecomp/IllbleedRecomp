@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "ib/event_queue.hpp"
+#include "ib/port/port.hpp"
+#include "legacy/boot/vmu.hpp"
+#include "legacy/pvr/pvr_render.hpp"
+#include "legacy/pvr/pvr_ta.hpp"
+#include "sh4/cpu.hpp"
+
+#include <array>
+#include <functional>
+#include <future>
+#include <vector>
+
+namespace ib::boot {
+
+// Optional AICA model. It receives the SH-4 view of the AICA registers
+// (0x00700000-0x00707fff, including the sound-CPU reset register) and runs
+// with SH-4 time.
+class SoundCpu {
+public:
+    virtual ~SoundCpu() = default;
+    virtual void reset() = 0;
+    virtual void run(uint64_t sh4Cycles) = 0;
+    virtual uint32_t readRegister(uint32_t offset, unsigned width) = 0;
+    virtual void writeRegister(uint32_t offset, unsigned width, uint32_t value) = 0;
+    // Level of the AICA interrupt line to Holly (external interrupt bit 1).
+    virtual bool mainInterrupt() const = 0;
+};
+
+// Development bus for running the generated game blocks from the USA boot
+// handoff. VRAM is kept in the linear (0x05000000) aperture's byte order.
+class BootBus final : public hh::sh4::Sh4Bus {
+public:
+    BootBus();
+
+    std::vector<uint8_t> ram, vram, soundRam;
+    uint64_t vramWrites = 0, videoWrites = 0, renders = 0, fields = 0;
+    double renderSeconds = 0, soundSeconds = 0; // host time spent rendering and running the AICA
+    SoundCpu* soundCpu = nullptr;
+    // Called at the start of each vertical blank with the field parity.
+    // VRAM and the registers are current (a render in flight completes first).
+    std::function<void(bool oddField)> onVblank;
+    // Display of each field (IB14 performance): the PVR registers as they were
+    // at the field start, with VRAM holding the frames rendered until then.
+    // With asyncRender, a field that starts while a render is in flight is
+    // reported when that render completes, so the CPU does not wait for it;
+    // the display is then at most one field late.
+    std::function<void(bool oddField, const pvr::RegisterRead& regs)> onDisplay;
+    uint64_t displayField = 0; // the field onDisplay reports
+    // Called after each completed render with its statistics.
+    std::function<void(const pvr::RenderStats&)> onRender;
+    // Display list of each frame before it is rendered (IB13 comparisons).
+    std::function<void(const pvr::DisplayList&)> onDisplayList;
+    // Renderer of the command list; unset or failing frames use the software model.
+    native::render::Backend* renderBackend = nullptr;
+    // Render beside the CPU: the frame is drawn on another thread from a copy
+    // of VRAM and the registers, and written into VRAM at the next point that
+    // can observe it (the next render, the field start, a CPU access to the
+    // target, or finishRender). Off: each render completes at STARTRENDER.
+    bool asyncRender = false;
+    void finishRender(unsigned reason = 0);
+    // Why the CPU waited for a render in flight (0 other, 1 next render,
+    // 2 field start, 3 CPU access to the target) and the host time waited.
+    std::array<uint64_t, 4> renderJoins{};
+    double renderWaitSeconds = 0;
+    ~BootBus() override;
+    // Controllers: a standard controller answers on every port the pad
+    // provider reports as connected. Unset: one idle controller on port A.
+    port::PadSource* pad = nullptr;
+    // Memory card in the first expansion slot of port A (IB11); none when unset.
+    VmuDevice* vmu = nullptr;
+    // Diagnostic trace of register accesses (kind 1 read, 2 write).
+    std::function<void(unsigned kind, unsigned width, uint32_t address, uint32_t value)> onAccess;
+    // Event trace (IB09): CPU cycle and the Holly interrupt bits that rose.
+    struct TraceEntry { uint64_t cycle; uint32_t bits; bool operator==(const TraceEntry&) const = default; };
+    std::vector<TraceEntry>* trace = nullptr;
+
+    uint8_t read8(uint32_t a) override;
+    uint16_t read16(uint32_t a) override;
+    uint32_t read32(uint32_t a) override;
+    void write8(uint32_t a, uint8_t v) override;
+    void write16(uint32_t a, uint16_t v) override;
+    void write32(uint32_t a, uint32_t v) override;
+
+    void prefetch(uint32_t a);
+    void tick(hh::sh4::Sh4State& state, unsigned cpuCycles);
+    uint32_t reg(uint32_t physical) { return holly(physical); }
+    // Sets the AICA real-time clock (seconds since 1950-01-01) at the current time.
+    void setClock(uint32_t seconds) { rtc_ = seconds; rtcBase_ = cycles_; }
+    uint32_t clockSeconds() const { return rtc_ + uint32_t((cycles_ - rtcBase_) / 200000000); }
+    // Restores the PVR register block (0x005f8000-0x005f9fff) captured at the game entry.
+    void restorePvrRegisters(const uint32_t* words, size_t count);
+    uint64_t cycles() const { return cycles_; }
+    bool soundReset() const { return soundControl_ & 1; }
+
+private:
+    struct Timer {
+        uint32_t reload = 0xffffffff, count = 0xffffffff;
+        uint16_t control = 0;
+        unsigned remainder = 0;
+    };
+    std::array<Timer, 3> timers_{};
+    uint8_t timerStart_ = 1, timerOutput_ = 0;
+    std::array<uint32_t, 0x3800 / 4> holly_{};
+    std::array<uint32_t, 17> dmac_{};
+    std::array<uint32_t, 4> intc_{};
+    std::array<uint32_t, 2> qacr_{};
+    std::array<uint32_t, 16> queues_{};
+    uint32_t mmucr_ = 0, ccr_ = 0, pctra_ = 0xa03f0, pdtra_ = 0;
+    std::array<uint32_t, 16> ccn_{}; // other CCN registers (PTEH, PTEL, TTB, TEA, TRA, EXPEVT, PTEA...)
+    std::array<uint8_t, 0x2000> onChipRam_{}; // operand cache used as RAM (CCR.ORA)
+    uint32_t onChipOffset(uint32_t a) const { return ((a >> ((ccr_ & 0x80) ? 13 : 1)) & 0x1000) | (a & 0xfff); }
+    uint32_t soundControl_ = 0;
+    uint32_t intevt_ = 0;
+    uint16_t scifFcr_ = 0;
+    uint64_t cycles_ = 0;
+    // tick() counters: start and index of the current field, sample phase,
+    // and the cached cycle offsets of the two line interrupts.
+    uint64_t fieldStart_ = 0, fieldIndex_ = 0;
+    uint32_t soundPhase_ = 0;
+    uint32_t spgKey_ = 0xffffffffu, spgLines_ = 0;
+    std::array<uint64_t, 2> spgAt_{UINT64_MAX, UINT64_MAX};
+    uint32_t rtc_ = 0;
+    uint64_t rtcBase_ = 0;
+    native::BasicEventQueue<uint64_t> events_; // device tasks by deadline in CPU cycles
+    std::vector<std::pair<uint32_t, std::vector<uint32_t>>> mapleOut_;
+    pvr::TaDecoder ta_;
+    std::array<uint32_t, 8> taUnit_{};
+    unsigned taWords_ = 0;
+
+    uint32_t traceRead(uint32_t a, unsigned width);
+    void traceWrite(uint32_t a, unsigned width, uint32_t v);
+    uint32_t read(uint32_t a, unsigned width);
+    void write(uint32_t a, unsigned width, uint32_t v);
+    uint32_t& holly(uint32_t physical);
+    uint32_t lineCount();
+    void raise(uint32_t bits) {
+        const uint32_t rising = bits & ~holly(0x005f6900);
+        holly(0x005f6900) |= bits;
+        if (trace && rising) trace->push_back({cycles_, rising});
+    }
+    void schedule(uint64_t delay, uint32_t kind) { events_.schedule(cycles_ + delay, kind); }
+    void runEvent(uint32_t kind);
+    void mapleDma();
+    std::vector<uint32_t> mapleReply(uint32_t bus, const uint32_t* frame, uint32_t words);
+    void g2Dma(unsigned channel);
+    void channel2Dma();
+    void taWrite(uint32_t physical, uint32_t value);
+    void textureWrite(uint32_t physical, unsigned width, uint32_t value);
+    void startRender();
+    void completeRender(const pvr::RenderStats& stats, double seconds);
+    // Render in flight (asyncRender).
+    std::future<void> renderJob_;
+    bool renderPending_ = false, renderAnywhere_ = false;
+    uint32_t renderFirst_ = 0, renderLast_ = 0;
+    std::vector<uint8_t> renderVram_;
+    std::array<uint32_t, 0x800> renderRegs_{};
+    std::vector<uint32_t> renderPixels_;
+    // Field display waiting for the render in flight.
+    bool displayPending_ = false, displayOdd_ = false;
+    uint64_t displayPendingField_ = 0;
+    std::array<uint32_t, 0x800> displayRegs_{};
+    void showDisplay(uint64_t field, bool odd, const std::array<uint32_t, 0x800>& regs);
+    pvr::RenderStats renderStats_;
+    double renderJobSeconds_ = 0;
+    void touchVram(uint32_t offset) {
+        if (renderPending_ && (renderAnywhere_ || (offset >= renderFirst_ && offset < renderLast_))) finishRender(3);
+    }
+    // TA YUV converter: 4:2:0 macroblocks (384 bytes) to YUV422 texels.
+    std::array<uint8_t, 384> yuvBlock_{};
+    uint32_t yuvFill_ = 0, yuvDest_ = 0, yuvX_ = 0, yuvY_ = 0, yuvWidth_ = 0, yuvHeight_ = 0, yuvBlocks_ = 0;
+    void yuvInit();
+    void yuvWrite(uint32_t value);
+    void yuvMacroblock();
+};
+
+} // namespace ib::boot

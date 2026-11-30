@@ -1,0 +1,51 @@
+# --- NUNCA versionar dados do jogo ---
+/ISO/
+/BIOS/
+*.cdi
+*.gdi
+*.chd
+*.iso
+*.bin
+*.raw
+*.img
+*.mds
+*.mdf
+dc_boot*
+dc_flash*
+/game-data/
+/saves/
+/campanhas/
+# codigo gerado a partir do jogo e analises (podem citar bytes ou disassembly do jogo)
+/generated/
+/analysis/
+/snapshots/
+/reviews/
+# texto derivado do jogo (legendas, transcricoes): so local
+/mods-padrao/*/
+# icone feito da arte da copia do usuario: so uso local
+/icone-local/
+
+# --- saidas e temporarios (nada e criado fora da pasta de trabalho) ---
+/build/
+/build-*/
+/out/
+/dist/
+/tmp/
+/logs/
+*.log
+*.trace
+*.tmp
+*.exe
+*.dll
+*.obj
+*.o
+*.pdb
+
+# --- IDE e ambiente ---
+.vs/
+.vscode/
+*.user
+*.suo
+CMakeUserPresets.json
+__pycache__/
+*.pyc

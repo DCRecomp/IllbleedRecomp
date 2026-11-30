@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: MIT
+// Illbleed.exe: the installed game. The recompiled C++ runs on the hybrid
+// boot (legacy hardware providers) from the disc tracks installed next to the
+// executable. Keyboard: Enter = Start, Z = A, X = B, A = X, S = Y,
+// arrows = analog stick, I/J/K/L = directional pad, Esc = quit.
+#include <windows.h>
+
+#include "ib/port/file_disc.hpp"
+#include "ib/port/providers.hpp"
+#include "ib/input_map.hpp"
+#include "ib/game_settings.hpp"
+#include "ib/save_store.hpp"
+#ifdef IB_HAS_SDL3
+#include "ib/sdl_audio.hpp"
+#include "ib/sdl_gamepads.hpp"
+#endif
+#include "legacy/boot/hybrid_machine.hpp"
+#ifdef IB_HAS_VULKAN
+#include "ib/vulkan_backend.hpp"
+#include "ib/vulkan_present.hpp"
+#endif
+#include "legacy/firmware/gdi_disc.hpp"
+#include "legacy/pvr/pvr_render.hpp"
+#include "settings_menu.hpp"
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+constexpr int kWidth = 640, kHeight = 480;
+std::array<bool, 256> keys{};
+std::vector<uint32_t> screen(size_t(kWidth) * kHeight, 0);
+int screenWidth = kWidth, screenHeight = kHeight;
+bool running = true;
+// Keys pressed since the last field (menu navigation and rebinding).
+std::vector<UINT> keyPresses;
+// The displayed field as RGBA (byte order R, G, B, A) for the Vulkan presenter.
+std::vector<uint32_t> frameRgba;
+#ifdef IB_HAS_VULKAN
+ib::native::VulkanPresenter* presenter = nullptr;
+#endif
+
+fs::path exeDir() {
+    wchar_t buffer[MAX_PATH * 4];
+    const DWORD n = GetModuleFileNameW(nullptr, buffer, DWORD(std::size(buffer)));
+    return fs::path(std::wstring(buffer, n)).parent_path();
+}
+
+// Disc provider of the installation: the extracted files (data\disc.index)
+// or, for installations made before IB08, the raw tracks in disc\.
+std::unique_ptr<ib::port::DiscSource> openDisc(const fs::path& dir) {
+    if (fs::exists(dir / "data" / "disc.index"))
+        return std::make_unique<ib::port::FileTreeDisc>(dir / "data" / "files", ib::port::loadIndex(dir / "data" / "disc.index"));
+    if (fs::exists(dir / "disc"))
+        for (const auto& entry : fs::directory_iterator(dir / "disc"))
+            if (entry.path().extension() == ".gdi") return std::make_unique<ib::legacy::GdiDisc>(entry.path());
+    throw std::runtime_error("no game data in " + dir.string());
+}
+
+void message(const std::string& text) {
+    MessageBoxA(nullptr, text.c_str(), "Illbleed", MB_OK | MB_ICONERROR);
+}
+
+// Controls (IB10): keyboard keys from the window plus the active SDL3
+// gamepad, mapped through the bindings in controles.txt.
+struct Controls {
+    ib::native::InputMap map = ib::native::InputMap::defaults();
+#ifdef IB_HAS_SDL3
+    ib::native::SdlGamepads gamepads;
+#endif
+    ib::native::InputSnapshot snapshot() {
+        ib::native::InputSnapshot in;
+        in.keys = keys;
+#ifdef IB_HAS_SDL3
+        gamepads.pump();
+        gamepads.fill(in);
+#endif
+        return in;
+    }
+    ib::port::PadState poll() { return map.map(snapshot()); }
+};
+
+void loadControls(Controls& c, const fs::path& file) {
+    std::ifstream in(file);
+    if (!in) {
+        std::ofstream(file) << "# Illbleed: controles (acao = entradas). Entradas: key:<tecla>, button:<botao>, axis:<eixo>[+|-]\n"
+                            << c.map.save();
+        return;
+    }
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string error;
+    if (!c.map.load(text, error)) message("controles.txt: " + error + "\nUsando os controles padrao.");
+}
+
+// The window as the frame sink: RGBA rows to the GDI back buffer (BGRX).
+class WindowFrames final : public ib::port::FrameSink {
+public:
+    void present(const ib::port::FrameView& f) override {
+        if (f.rgba.empty()) {
+            std::fill(screen.begin(), screen.end(), 0u);
+            frameRgba.clear();
+        } else {
+            frameRgba.assign(f.rgba.begin(), f.rgba.end());
+            screen.resize(f.rgba.size());
+            for (size_t i = 0; i < f.rgba.size(); ++i) {
+                const uint32_t p = f.rgba[i];
+                screen[i] = (p & 0xff) << 16 | (p & 0xff00) | ((p >> 16) & 0xff);
+            }
+            screenWidth = f.width;
+            screenHeight = f.height;
+        }
+        presented = true;
+    }
+    bool presented = false;
+};
+
+// Window modes (configuracoes.toml [tela] modo): a framed window, a borderless
+// window that covers the monitor (fullscreen), or a borderless window of the
+// current size. Alt+Enter switches between the window and fullscreen.
+ib::native::GameSettings::Window windowMode = ib::native::GameSettings::Window::Windowed;
+WINDOWPLACEMENT windowedPlacement{sizeof(WINDOWPLACEMENT)};
+void applyWindowMode(HWND window, ib::native::GameSettings::Window mode) {
+    using W = ib::native::GameSettings::Window;
+    if (windowMode == W::Windowed) GetWindowPlacement(window, &windowedPlacement);
+    windowMode = mode;
+    if (mode == W::Windowed) {
+        SetWindowLongW(window, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+        if (windowedPlacement.length) SetWindowPlacement(window, &windowedPlacement);
+        SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        return;
+    }
+    RECT area{};
+    if (mode == W::Fullscreen) {
+        MONITORINFO info{sizeof(MONITORINFO)};
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info);
+        area = info.rcMonitor;
+    } else {
+        GetClientRect(window, &area);
+        POINT origin{0, 0};
+        ClientToScreen(window, &origin);
+        OffsetRect(&area, origin.x, origin.y);
+    }
+    SetWindowLongW(window, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+    SetWindowPos(window, HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top,
+                 SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+}
+
+LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+    case WM_SYSKEYDOWN:
+        if (wParam == VK_RETURN && (lParam & (1 << 29))) { // Alt+Enter
+            using W = ib::native::GameSettings::Window;
+            applyWindowMode(window, windowMode == W::Fullscreen ? W::Windowed : W::Fullscreen);
+            return 0;
+        }
+        keys[wParam & 255] = true;
+        return 0;
+    case WM_KEYDOWN:
+        keys[wParam & 255] = true;
+        if (!(lParam & (1 << 30))) keyPresses.push_back(UINT(wParam)); // not auto-repeat
+        return 0;
+    case WM_KEYUP: case WM_SYSKEYUP:
+        keys[wParam & 255] = false;
+        return 0;
+    case WM_KILLFOCUS:
+        keys.fill(false);
+        return 0;
+    case WM_SIZE:
+#ifdef IB_HAS_VULKAN
+        if (presenter) presenter->resized();
+#endif
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        const HDC dc = BeginPaint(window, &paint);
+#ifdef IB_HAS_VULKAN
+        if (presenter) { EndPaint(window, &paint); return 0; } // Vulkan draws the window
+#endif
+        RECT area{};
+        GetClientRect(window, &area);
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = screenWidth;
+        info.bmiHeader.biHeight = -screenHeight;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        SetStretchBltMode(dc, COLORONCOLOR);
+        StretchDIBits(dc, 0, 0, area.right, area.bottom, 0, 0, screenWidth, screenHeight, screen.data(), &info,
+                      DIB_RGB_COLORS, SRCCOPY);
+        EndPaint(window, &paint);
+        return 0;
+    }
+    case WM_DESTROY:
+        running = false;
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(window, msg, wParam, lParam);
+}
+
+// Headless check used by the Builder: boot from the disc and reach the first
+// frame drawn by the game and the first audible sound within the field budget.
+int verify(const fs::path& dir, uint64_t budget) {
+    auto disc = openDisc(dir);
+    ib::boot::HybridMachine::Inputs in;
+    in.disc = disc.get();
+    ib::boot::HybridMachine m(in);
+    // The game stays silent until Start: one press at the 120th controller poll.
+    uint32_t polls = 0;
+    ib::port::FunctionPad pad([&polls] {
+        ib::port::PadState s;
+        ++polls;
+        if (polls >= 120 && polls < 124) s.buttons = ib::port::PadStart;
+        return s;
+    });
+    m.bus.pad = &pad;
+    bool blank = false, drawn = false;
+    m.bus.onVblank = [&](bool odd) {
+        std::vector<uint32_t> pixels;
+        int w = 0, h = 0;
+        const bool visible = ib::pvr::readFramebuffer([&](uint32_t r) { return m.bus.reg(r); }, m.bus.vram, odd, pixels, w, h);
+        bool varied = false;
+        for (auto p : pixels) if (p != pixels[0]) { varied = true; break; }
+        if (m.bus.renders && (!visible || !varied)) blank = true;
+        if (visible && varied && blank && m.bus.renders) drawn = true;
+    };
+    uint64_t drawnField = 0, soundField = 0;
+    while ((!drawn || !soundField) && m.bus.fields < budget) {
+        m.step();
+        if (drawn && !drawnField) drawnField = m.bus.fields;
+        if (!soundField && m.aica.output.keyOns && m.aica.output.audibleFrames) soundField = m.bus.fields;
+    }
+    const bool ok = drawn && soundField;
+    if (ok)
+        std::printf("verify ok: first drawn frame at field %llu, first sound at field %llu\n",
+                    static_cast<unsigned long long>(drawnField), static_cast<unsigned long long>(soundField));
+    else
+        std::printf("verify failed after %llu fields (drawn=%d sound=%d)\n",
+                    static_cast<unsigned long long>(m.bus.fields), int(drawn), int(soundField != 0));
+    return ok ? 0 : 1;
+}
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) {
+    const fs::path dir = exeDir();
+    const std::wstring args = commandLine ? commandLine : L"";
+    try {
+        // Console output for the Builder: inherited handle when redirected, else the parent console.
+        auto console = [] {
+            const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+            if (!out || out == INVALID_HANDLE_VALUE) {
+                AttachConsole(ATTACH_PARENT_PROCESS);
+                std::freopen("CONOUT$", "w", stdout);
+            }
+        };
+        if (args.rfind(L"--verify", 0) == 0) {
+            console();
+            const int result = verify(dir, 2000);
+            std::fflush(stdout);
+            return result;
+        }
+        if (args == L"--version") {
+            console();
+            std::printf("Illbleed Recompiled %s (hybrid boot)\n", IB_VERSION_TEXT);
+            return 0;
+        }
+        // Saves (IB11): console flash and the memory card in slot A1, each as a
+        // versioned container with the previous generation kept as a backup.
+        // A raw flash.bin from earlier installations is migrated.
+        // Player settings (configuracoes.toml) and the saves folder chosen at installation.
+        const fs::path settingsFile = dir / "configuracoes.toml";
+        ib::native::GameSettings settings;
+        if (!fs::exists(settingsFile)) settings.save(settingsFile);
+        else if (const auto problems = settings.load(settingsFile); !problems.empty())
+            message("configuracoes.toml: valores ignorados:\n" + problems);
+        const fs::path saves = ib::native::savesFolder(dir);
+        ib::native::SaveStore flashStore(saves, "flash", 0x48534c46 /* FLSH */, 128 * 1024);
+        ib::native::SaveStore cardStore(saves, "vmu_a1", 0x31554d56 /* VMU1 */, ib::boot::VmuDevice::kSize);
+        const auto flashSave = flashStore.load();
+        const auto cardSave = cardStore.load();
+        ib::boot::VmuDevice card;
+        if (!cardSave.data.empty()) card.flash = cardSave.data;
+        if (!flashSave.note.empty() || !cardSave.note.empty())
+            message("Save recuperado de uma copia anterior:\n" + flashSave.note + "\n" + cardSave.note);
+        auto disc = openDisc(dir);
+        ib::boot::HybridMachine::Inputs in;
+        in.disc = disc.get();
+        in.flashImage = flashSave.data;
+        bool useVulkan = false;
+#ifdef IB_HAS_VULKAN
+        // Declared before the machine: a render in flight still uses it.
+        // Renderer (IB13): Vulkan when a Vulkan 1.3 GPU is present, the software model otherwise
+        // and for any frame Vulkan cannot render.
+        ib::native::render::VulkanBackend vulkan;
+        if (settings.vulkan && args.find(L"--software") == std::wstring::npos && vulkan.available()) useVulkan = true;
+#endif
+        ib::boot::HybridMachine m(in);
+        m.bus.vmu = &card;
+#ifdef IB_HAS_VULKAN
+        if (useVulkan) m.bus.renderBackend = &vulkan;
+#endif
+        uint64_t cardWrites = 0, quietFields = 0;
+        Controls controls;
+        loadControls(controls, dir / "controles.txt");
+        ib::port::FunctionPad pad([&controls] { return controls.poll(); });
+        m.bus.pad = &pad;
+        m.bus.asyncRender = true; // render beside the CPU
+        WindowFrames frames;
+        m.attachFrames(frames);
+#ifdef IB_HAS_SDL3
+        // Sound (IB14): the AICA voices on the default playback device; --mute plays silence.
+        ib::native::SdlAudio sound;
+        sound.setMuted(settings.mute || args.find(L"--mute") != std::wstring::npos);
+        sound.setGain(float(settings.volume) / 100.f);
+        if (sound.available()) m.aica.audio = &sound;
+#endif
+
+        WNDCLASSW cls{};
+        cls.lpfnWndProc = windowProc;
+        cls.hInstance = instance;
+        cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        cls.lpszClassName = L"IllbleedRecompiled";
+        RegisterClassW(&cls);
+        RECT rect{0, 0, kWidth, kHeight};
+        AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+        HWND window = CreateWindowW(cls.lpszClassName, L"Illbleed", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                                    rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, instance, nullptr);
+        ShowWindow(window, show);
+#ifdef IB_HAS_VULKAN
+        // Window presentation (IB14 performance): Vulkan scales the picture on the GPU; GDI otherwise.
+        std::unique_ptr<ib::native::VulkanPresenter> vulkanWindow;
+        if (args.find(L"--gdi") == std::wstring::npos) {
+            vulkanWindow = std::make_unique<ib::native::VulkanPresenter>(window, instance);
+            if (vulkanWindow->available()) {
+                presenter = vulkanWindow.get();
+                presenter->setVsync(settings.vsync);
+                presenter->setSmooth(settings.smooth);
+            }
+        }
+#endif
+        applyWindowMode(window, settings.window);
+
+        using clock = std::chrono::steady_clock;
+        const auto field = std::chrono::nanoseconds(16683350); // 59.94 Hz
+        auto deadline = clock::now();
+        // Settings menu (Esc, F1 or the gamepad's Back button).
+        ib::app::SettingsMenu menu(settings, controls.map, PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE);
+        ib::native::InputSnapshot lastPad;
+        auto applySettings = [&] {
+            settings.save(settingsFile);
+            if (settings.window != windowMode) applyWindowMode(window, settings.window);
+#ifdef IB_HAS_VULKAN
+            if (presenter) {
+                presenter->setVsync(settings.vsync);
+                presenter->setSmooth(settings.smooth);
+            }
+#endif
+#ifdef IB_HAS_SDL3
+            sound.setMuted(settings.mute || args.find(L"--mute") != std::wstring::npos);
+            sound.setGain(float(settings.volume) / 100.f);
+#endif
+        };
+        auto menuInput = [&] {
+            using K = ib::app::MenuKey;
+            const auto pad = controls.snapshot();
+            auto pressed = [&](ib::native::PadInput b) {
+                return pad.buttons[size_t(b)] && !lastPad.buttons[size_t(b)];
+            };
+            const auto presses = std::exchange(keyPresses, {});
+            if (!menu.isOpen()) {
+                for (UINT vk : presses)
+                    if (vk == VK_ESCAPE || vk == VK_F1) menu.open();
+                if (pressed(ib::native::PadInput::Back)) menu.open();
+                lastPad = pad;
+                return;
+            }
+            if (menu.capturing()) {
+                for (UINT vk : presses) {
+                    if (vk == VK_ESCAPE) menu.cancelCapture();
+                    else menu.capture({ib::native::Binding::Kind::Key, uint16_t(vk)});
+                    break;
+                }
+                for (size_t b = 0; b < pad.buttons.size() && menu.capturing(); ++b)
+                    if (pad.buttons[b] && !lastPad.buttons[b] && b != size_t(ib::native::PadInput::Back))
+                        menu.capture({ib::native::Binding::Kind::Button, uint16_t(b)});
+                for (size_t a = 0; a < pad.axes.size() && menu.capturing(); ++a) {
+                    const int v = pad.axes[a], before = lastPad.axes[a];
+                    if (v > 20000 && before <= 20000) menu.capture({ib::native::Binding::Kind::AxisPositive, uint16_t(a)});
+                    else if (v < -20000 && before >= -20000) menu.capture({ib::native::Binding::Kind::AxisNegative, uint16_t(a)});
+                }
+                lastPad = pad;
+                return;
+            }
+            for (UINT vk : presses) {
+                switch (vk) {
+                case VK_UP: menu.press(K::Up); break;
+                case VK_DOWN: menu.press(K::Down); break;
+                case VK_LEFT: menu.press(K::Left); break;
+                case VK_RIGHT: menu.press(K::Right); break;
+                case VK_RETURN: case VK_SPACE: menu.press(K::Confirm); break;
+                case VK_ESCAPE: case VK_BACK: menu.press(K::Back); break;
+                case VK_F1: menu.close(); break;
+                default: break;
+                }
+            }
+            using P = ib::native::PadInput;
+            if (pressed(P::DpadUp)) menu.press(K::Up);
+            if (pressed(P::DpadDown)) menu.press(K::Down);
+            if (pressed(P::DpadLeft)) menu.press(K::Left);
+            if (pressed(P::DpadRight)) menu.press(K::Right);
+            if (pressed(P::South)) menu.press(K::Confirm);
+            if (pressed(P::East)) menu.press(K::Back);
+            if (pressed(P::Back)) menu.close();
+            lastPad = pad;
+        };
+        auto showFrame = [&](const std::vector<uint32_t>& rgba, int w, int h) {
+#ifdef IB_HAS_VULKAN
+            if (presenter && presenter->present(rgba.empty() ? nullptr : rgba.data(), uint32_t(rgba.empty() ? 0 : w),
+                                                uint32_t(rgba.empty() ? 0 : h)))
+                return;
+            presenter = nullptr;
+#endif
+            if (!rgba.empty()) {
+                screen.resize(rgba.size());
+                for (size_t i = 0; i < rgba.size(); ++i) {
+                    const uint32_t p = rgba[i];
+                    screen[i] = (p & 0xff) << 16 | (p & 0xff00) | ((p >> 16) & 0xff);
+                }
+                screenWidth = w;
+                screenHeight = h;
+            }
+            InvalidateRect(window, nullptr, FALSE);
+        };
+        while (running) {
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (!running) break;
+            menuInput();
+            if (menu.quitRequested()) { DestroyWindow(window); continue; }
+            if (menu.isOpen()) {
+                // Paused: the last picture, dimmed, with the menu on top.
+                if (menu.takeSettingsChange()) applySettings();
+                if (menu.takeControlsChange())
+                    std::ofstream(dir / "controles.txt", std::ios::trunc)
+                        << "# Illbleed: controles (acao = entradas). Entradas: key:<tecla>, button:<botao>, axis:<eixo>[+|-]\n"
+                        << controls.map.save();
+                std::vector<uint32_t> picture = frameRgba;
+                int w = screenWidth, h = screenHeight;
+                if (picture.empty()) { w = kWidth; h = kHeight; }
+                ib::app::drawMenu(menu, picture, w, h);
+                showFrame(picture, w, h);
+                deadline = clock::now() + field;
+                std::this_thread::sleep_until(deadline);
+                continue;
+            }
+            frames.presented = false;
+            while (!frames.presented) m.step();
+            // Write the card once the game has stopped writing for a second.
+            if (card.blockWrites != cardWrites) { cardWrites = card.blockWrites; quietFields = 0; }
+            else if (card.dirty && ++quietFields >= 60) {
+                if (!cardStore.save(card.flash)) card.dirty = false;
+            }
+#ifdef IB_HAS_VULKAN
+            const bool shown = presenter && presenter->present(frameRgba.empty() ? nullptr : frameRgba.data(),
+                                                               uint32_t(frameRgba.empty() ? 0 : screenWidth),
+                                                               uint32_t(frameRgba.empty() ? 0 : screenHeight));
+            if (!shown) { presenter = nullptr; InvalidateRect(window, nullptr, FALSE); }
+#else
+            InvalidateRect(window, nullptr, FALSE);
+#endif
+            deadline += field;
+            const auto now = clock::now();
+            if (deadline > now) std::this_thread::sleep_until(deadline);
+            else if (now - deadline > std::chrono::milliseconds(100)) deadline = now; // behind: do not catch up
+        }
+        if (card.dirty) cardStore.save(card.flash);
+#ifdef IB_HAS_VULKAN
+        presenter = nullptr;
+#endif
+        flashStore.save(m.firmware.flash());
+        return 0;
+    } catch (const std::exception& error) {
+        message(error.what());
+        return 1;
+    }
+}

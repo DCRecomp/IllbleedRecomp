@@ -1,0 +1,79 @@
+# Testes unitarios: nunca dependem de dados do jogo.
+add_executable(ib_smoke_tests unit/test_smoke.cpp)
+target_compile_definitions(ib_smoke_tests PRIVATE IB_VERSION_STRING="${PROJECT_VERSION}")
+add_test(NAME smoke COMMAND ib_smoke_tests)
+
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/local-file.txt" CONTENT "ABCD\r\n")
+add_executable(ib_native_files_tests unit/native_files.cpp)
+target_link_libraries(ib_native_files_tests PRIVATE ib_native_files)
+add_test(NAME native_files COMMAND ib_native_files_tests)
+
+add_executable(ib_native_events_tests unit/native_events.cpp)
+target_link_libraries(ib_native_events_tests PRIVATE ib_native_events)
+add_test(NAME native_events COMMAND ib_native_events_tests)
+
+add_executable(ib_native_input_tests unit/native_input.cpp)
+target_link_libraries(ib_native_input_tests PRIVATE ib_native_input)
+add_test(NAME native_input COMMAND ib_native_input_tests)
+
+add_executable(ib_native_save_tests unit/native_save.cpp)
+target_link_libraries(ib_native_save_tests PRIVATE ib_native_files)
+add_test(NAME native_save COMMAND ib_native_save_tests)
+
+add_executable(ib_native_audio_tests unit/native_audio.cpp)
+target_link_libraries(ib_native_audio_tests PRIVATE ib_native_audio)
+add_test(NAME native_audio COMMAND ib_native_audio_tests)
+
+add_executable(ib_native_video_tests unit/native_video.cpp)
+target_link_libraries(ib_native_video_tests PRIVATE ib_native_video)
+add_test(NAME native_video COMMAND ib_native_video_tests)
+
+add_executable(ib_native_render_tests unit/native_render.cpp)
+target_link_libraries(ib_native_render_tests PRIVATE ib_native_render)
+add_test(NAME native_render COMMAND ib_native_render_tests)
+if(TARGET ib-render-preview)
+    add_test(NAME native_render_window COMMAND ib-render-preview --smoke)
+endif()
+get_property(_ib_prototype_vulkan GLOBAL PROPERTY IB_PROTOTYPE_VULKAN)
+if(_ib_prototype_vulkan)
+    add_test(NAME native_render_vulkan COMMAND ib_native_render_tests vulkan)
+endif()
+# IB14: the SPIR-V kept in native/shaders/spirv matches the GLSL sources (needs glslc).
+find_program(IB_GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin")
+if(IB_ENABLE_VULKAN AND IB_GLSLC)
+    add_test(NAME spirv_current COMMAND "${CMAKE_COMMAND}" -DGLSLC=${IB_GLSLC} -DSOURCE=${PROJECT_SOURCE_DIR}
+             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/spirv-check -P "${PROJECT_SOURCE_DIR}/cmake/check_spirv.cmake")
+endif()
+
+add_executable(ib_legacy_devices_tests unit/legacy_devices.cpp)
+target_link_libraries(ib_legacy_devices_tests PRIVATE ib_legacy_boot)
+add_test(NAME legacy_devices COMMAND ib_legacy_devices_tests)
+# IB14: AICA voices and mix (start/end events, levels, mixing, loops, pitch, ADPCM, clock).
+add_executable(ib_audio_synthesis_tests unit/audio_synthesis.cpp)
+target_link_libraries(ib_audio_synthesis_tests PRIVATE ib_legacy_boot)
+add_test(NAME audio_synthesis COMMAND ib_audio_synthesis_tests)
+
+add_executable(ib_port_boundaries_tests unit/port_boundaries.cpp)
+target_link_libraries(ib_port_boundaries_tests PRIVATE ib_legacy_boot ib_port)
+add_test(NAME port_boundaries COMMAND ib_port_boundaries_tests)
+
+if(TARGET ib_native_sdl)
+    add_executable(ib_native_controls_tests unit/native_controls.cpp)
+    target_link_libraries(ib_native_controls_tests PRIVATE ib_native_sdl SDL3::SDL3-static)
+    add_test(NAME native_controls COMMAND ib_native_controls_tests)
+    # IB14: SDL3 playback sink (skips when the machine has no playback device).
+    add_executable(ib_native_audio_out_tests unit/native_audio_out.cpp)
+    target_link_libraries(ib_native_audio_out_tests PRIVATE ib_native_sdl SDL3::SDL3-static)
+    add_test(NAME native_audio_out COMMAND ib_native_audio_out_tests)
+    # Both use SDL global state (virtual joysticks, audio): never in parallel.
+    set_tests_properties(native_controls native_audio_out PROPERTIES RESOURCE_LOCK sdl)
+    set_tests_properties(native_controls PROPERTIES RUN_SERIAL ON) # SDL device timing under load
+endif()
+
+add_executable(ib_native_saves_tests unit/native_saves.cpp)
+target_link_libraries(ib_native_saves_tests PRIVATE ib_native_files ib_legacy_boot)
+add_test(NAME native_saves COMMAND ib_native_saves_tests)
+
+add_executable(ib_native_movie_tests unit/native_movie.cpp)
+target_link_libraries(ib_native_movie_tests PRIVATE ib_native_movie)
+add_test(NAME native_movie COMMAND ib_native_movie_tests)

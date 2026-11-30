@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Vulkan presentation of the game window (IB14 performance): each displayed
+// field is uploaded once and scaled on the GPU into the window's swapchain,
+// kept at 4:3 with black borders. Mailbox presentation (no tearing, no wait
+// for the monitor) when the driver offers it, unless vsync is requested.
+// The caller falls back to GDI when available() is false.
+#include <cstdint>
+#include <memory>
+#include <string>
+
+namespace ib::native {
+
+class VulkanPresenter {
+public:
+    // window and instance are the Win32 HWND and HINSTANCE.
+    VulkanPresenter(void* window, void* instance);
+    ~VulkanPresenter();
+    VulkanPresenter(const VulkanPresenter&) = delete;
+    VulkanPresenter& operator=(const VulkanPresenter&) = delete;
+
+    bool available() const;
+    std::string device() const;
+    // RGBA8 pixels (byte order R, G, B, A), width x height; empty = black.
+    // Returns false when the frame could not be shown (the caller may use GDI).
+    bool present(const uint32_t* rgba, uint32_t width, uint32_t height);
+    // The window changed size: the swapchain is rebuilt on the next frame.
+    void resized();
+    // FIFO (wait for the monitor) instead of mailbox/immediate.
+    void setVsync(bool on);
+    // Linear (smooth) or nearest (sharp pixels) scaling.
+    void setSmooth(bool on);
+
+private:
+    struct State;
+    std::unique_ptr<State> s_;
+};
+
+} // namespace ib::native

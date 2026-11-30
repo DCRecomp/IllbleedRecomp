@@ -1,0 +1,92 @@
+# Illbleed Recompiled
+
+O objetivo é entregar o **Illbleed-Recompiler.exe** para Windows. Nele, o jogador seleciona a imagem
+do próprio disco de Illbleed. O aplicativo valida a edição, extrai os recursos, traduz o código de
+máquina SH-4 para **C++20** e compila esse código localmente para gerar **Illbleed.exe** para Windows x64.
+O código do jogo executa nativamente, sem um interpretador SH-4.
+
+> **Estado: pré-lançamento (0.14.x).** O Recompiler gera e instala o `Illbleed.exe` a partir do seu disco. O jogo abre,
+> passa pela abertura e chega à área controlável com som, Vulkan e saves, mas ainda roda sobre modelos de hardware de
+> transição (etapa IB15 em diante). Baixe o pacote em [Releases](../../releases). O projeto segue o mesmo caminho do
+> [Blue Stinger Recompiled](https://github.com/DCRecomp/BlueStingerRecomp) e do
+> [Head Hunter Recompiled](https://github.com/DCRecomp/HeadHunterRecomp).
+
+*English summary at the end.*
+
+---
+
+## Estado do projeto
+
+| Parte | Situação |
+|---|---|
+| Identificação do disco, extração e tradução SH-4 → C++20 | concluído (IB01–IB04) |
+| Boot e primeiro quadro, conferidos contra o Flycast | concluído (IB05) |
+| Roteiro de entrada até a área controlável | concluído (IB06) |
+| Arquivos, tempo, controles (SDL3), saves e filmes nativos | concluído (IB07–IB12) |
+| Render Vulkan com recuo para software | concluído (IB13) |
+| Áudio (64 vozes do AICA, saída SDL3) | concluído (IB14) |
+| Recompiler com tela, compilador portátil e Recomp Store | concluído (IB14) |
+| Remoção dos modelos de hardware de transição | próxima etapa (IB15) |
+| Campanha completa, remasterização, Linux | planejado (IB16–IB20) |
+
+Detalhes: `STATUS.md` (estado oficial) e `ROADMAP.md` (plano completo).
+
+---
+
+## Para desenvolvedores
+
+```powershell
+cmake --preset vs
+cmake --build --preset vs-release
+ctest --preset vs-release
+```
+
+O build de testes gera um executável a partir de um programa SH-4 sintético. Para executá-lo no Windows
+após o build acima, use `./build/translator/sh4/Release/ib_sh4_aot_standalone.exe`. O resultado esperado é
+`R0=42`.
+
+O modo `ib-sh4-aot --standalone` usa `--entry` para gerar C++20 com um `main`. Para compilar esse C++ em
+outro alvo CMake do repositório, vincule `ib_sh4_aot_host`. O ambiente mapeia a entrada como somente leitura,
+reserva 64 KiB de RAM para dados e pilha e encerra com um diagnóstico quando a execução depende de um
+destino sem código traduzido ou de recursos como interrupções e MMU.
+
+Use `--indirect-target ENDEREÇO_HEX` junto com `--entry` para indicar destinos conhecidos de chamadas
+ou saltos indiretos. Repita a opção para incluir vários endereços na mesma imagem.
+Para uma tabela de ponteiros absolutos de 32 bits em little-endian, use
+`--indirect-table ENDEREÇO_HEX:QUANTIDADE_DECIMAL`. Por exemplo, `--indirect-table 103C:2` inclui os destinos
+armazenados em `0x103C` e `0x1040`. O programa continua escolhendo o destino durante a execução.
+Para deslocamentos de 16 bits com sinal, use `--indirect-table-rel16 ENDEREÇO_HEX:QUANTIDADE_DECIMAL:BASE_HEX`.
+A base é o endereço ao qual cada deslocamento em bytes é somado, com aritmética de 32 bits.
+Com `--readonly-literals`, o analisador também pode resolver destinos lidos por `mov.w` ou `mov.l` quando
+consegue calcular o endereço da leitura dentro da imagem e os dados desse endereço são imutáveis.
+Quando `and` aplica uma máscara conhecida, imediata ou em registrador, e limita o índice a até
+16 valores possíveis, a análise pode seguir os destinos sem uma tabela declarada na linha de comando.
+Com `--report-flow`, o tradutor lista em stderr o endereço e o tipo de cada chamada ou salto indireto alcançado
+pela análise. O resultado pode indicar um destino inferido na imagem (`local`), fora dela (`outside`),
+desalinhado (`unaligned`) ou dependente de dados que o tradutor não conseguiu determinar (`dynamic`).
+`candidates` lista vários endereços possíveis para o mesmo desvio.
+
+| Pasta | Conteúdo |
+|---|---|
+| `app/` | executável do jogo |
+| `builder/` | Recompiler, Developer e `ib-builder` |
+| `translator/` | decodificador SH-4, análise e gerador de C++ |
+| `native/` | sistemas definitivos (render, áudio, entrada, saves, lógica elevada) |
+| `runtime/`, `transitional/`, `legacy/` | camadas temporárias da migração |
+| `config/` | endereços, fronteiras e metadados por versão do disco |
+| `tools/`, `tests/` | extração, análise, distribuição e testes |
+
+Documentos: `ARCHITECTURE.md` (arquitetura), `AGENTS.md` (regras para agentes de IA), `docs/planos/` e
+`docs/relatorios/` (planos e relatórios por etapa), `docs/LICENCAS.md` (licenças de terceiros).
+Contribuições seguem as regras de `LEGAL.md`: nada de bytes, imagens ou dados do jogo no repositório.
+
+---
+
+## English summary
+
+Illbleed (Sega Dreamcast, 2001) running **natively on PC**, with no emulator. The Recompiler translates the SH-4 game
+code to C++ and compiles it on your PC from **your own disc** (USA, GDI or CHD). This repository contains no game data.
+**State: pre-release (0.14.x)**: the game boots, plays its opening and reaches the controllable area with sound, Vulkan
+and saves; it still runs on transitional hardware models. Download the package from [Releases](../../releases).
+
+License: MIT (`LICENSE`).

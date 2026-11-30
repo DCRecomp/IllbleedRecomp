@@ -1,0 +1,29 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Illbleed",
+  "wikidata": "Q929820",
+  "system": "Dreamcast",
+  "type": "recomp",
+  "original": {
+    "region": "USA",
+    "revision": "V1.002",
+    "serial": "T46001N"
+  },
+  "project": "Illbleed Recompiled",
+  "status": "planning",
+  "targets": ["Windows"],
+  "toolchain": "ib-recomp (own SH-4 to C++20 static recompiler)",
+  "approach": "Static recompilation of the SH-4 executable to C++20, with the Dreamcast subsystems replaced one by one by native PC implementations, each validated against the original game running in Flycast.",
+  "maintainers": [
+    { "name": "rodrigo-mendonca", "link": "https://github.com/rodrigo-mendonca" }
+  ],
+  "links": [
+    { "url": "https://github.com/DCRecomp/IllbleedRecomp", "label": "Source code" }
+  ],
+  "help": [
+    "Reverse engineering of the game's file formats",
+    "Testing on different PCs and controllers once a preview is out"
+  ],
+  "tags": ["sh4", "dreamcast", "static-recompilation", "survival-horror"],
+  "notes": "Planning stage: repository foundation only, nothing playable yet. Follows the method of Blue Stinger Recompiled and Head Hunter Recompiled. No game data is included."
+}

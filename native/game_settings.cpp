@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: MIT
+#include "ib/game_settings.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <map>
+#include <sstream>
+
+#ifdef _WIN32
+#include <shlobj.h>
+#include <windows.h>
+#endif
+
+namespace ib::native {
+namespace {
+
+std::string trim(std::string s) {
+    const auto keep = [](unsigned char c) { return !std::isspace(c); };
+    s.erase(s.begin(), std::find_if(s.begin(), s.end(), keep));
+    s.erase(std::find_if(s.rbegin(), s.rend(), keep).base(), s.end());
+    return s;
+}
+
+// "section/key" -> raw value (strings without their quotes).
+std::map<std::string, std::string> readToml(const std::string& text) {
+    std::map<std::string, std::string> values;
+    std::istringstream in(text);
+    std::string line, section;
+    while (std::getline(in, line)) {
+        bool quoted = false;
+        for (size_t i = 0; i < line.size(); ++i) { // comments outside strings
+            if (line[i] == '"') quoted = !quoted;
+            else if (line[i] == '#' && !quoted) { line.resize(i); break; }
+        }
+        line = trim(line);
+        if (line.empty()) continue;
+        if (line.front() == '[' && line.back() == ']') { section = trim(line.substr(1, line.size() - 2)); continue; }
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+        values[section.empty() ? key : section + "/" + key] = value;
+    }
+    return values;
+}
+
+bool readBool(const std::string& v, bool& out) {
+    if (v == "true") { out = true; return true; }
+    if (v == "false") { out = false; return true; }
+    return false;
+}
+
+} // namespace
+
+bool GameSettings::parse(const std::string& text, std::string* problems) {
+    const auto values = readToml(text);
+    std::string bad;
+    auto get = [&](const char* key) -> const std::string* {
+        auto it = values.find(key);
+        return it == values.end() ? nullptr : &it->second;
+    };
+    if (auto v = get("tela/modo")) {
+        if (*v == "janela") window = Window::Windowed;
+        else if (*v == "tela_cheia") window = Window::Fullscreen;
+        else if (*v == "sem_bordas") window = Window::Borderless;
+        else bad += "tela/modo: " + *v + "\n";
+    }
+    auto flag = [&](const char* key, bool& field) {
+        if (auto v = get(key); v && !readBool(*v, field)) bad += std::string(key) + ": " + *v + "\n";
+    };
+    flag("tela/vsync", vsync);
+    flag("tela/suave", smooth);
+    if (auto v = get("render/backend")) {
+        if (*v == "vulkan") vulkan = true;
+        else if (*v == "software") vulkan = false;
+        else bad += "render/backend: " + *v + "\n";
+    }
+    if (auto v = get("audio/volume")) {
+        try {
+            volume = std::clamp(std::stoi(*v), 0, 100);
+        } catch (...) {
+            bad += "audio/volume: " + *v + "\n";
+        }
+    }
+    flag("audio/mudo", mute);
+    if (problems) *problems = bad;
+    return bad.empty();
+}
+
+std::string GameSettings::text() const {
+    std::ostringstream out;
+    out << "# Illbleed: configuracoes (menu do jogo, tecla F1, ou pagina do RecompLauncher)\n\n"
+        << "[tela]\n"
+        << "# janela, tela_cheia ou sem_bordas\n"
+        << "modo = \"" << (window == Window::Fullscreen ? "tela_cheia" : window == Window::Borderless ? "sem_bordas" : "janela") << "\"\n"
+        << "# esperar o monitor (sem rasgos, um pouco mais de atraso)\n"
+        << "vsync = " << (vsync ? "true" : "false") << "\n"
+        << "# imagem suavizada ao ampliar (false = pixels nitidos)\n"
+        << "suave = " << (smooth ? "true" : "false") << "\n\n"
+        << "[render]\n"
+        << "# vulkan (placa de video) ou software\n"
+        << "backend = \"" << (vulkan ? "vulkan" : "software") << "\"\n\n"
+        << "[audio]\n"
+        << "# 0 a 100\n"
+        << "volume = " << volume << "\n"
+        << "mudo = " << (mute ? "true" : "false") << "\n";
+    return out.str();
+}
+
+std::string GameSettings::load(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return {};
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string problems;
+    parse(text, &problems);
+    return problems;
+}
+
+bool GameSettings::save(const std::filesystem::path& file) const {
+    const auto temp = std::filesystem::path(file).concat(L".tmp");
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out << text();
+        if (!out) return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(temp, file, ec);
+    return !ec;
+}
+
+std::filesystem::path savesFolder(const std::filesystem::path& gameDir) {
+    std::ifstream in(gameDir / "instalacao.toml", std::ios::binary);
+    if (in) {
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto values = readToml(text);
+        auto it = values.find("saves");
+        if (it != values.end() && it->second == "documentos") {
+#ifdef _WIN32
+            PWSTR documents = nullptr;
+            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &documents))) {
+                std::filesystem::path p = std::filesystem::path(documents) / "DC-Recomp" / "Illbleed" / "saves";
+                CoTaskMemFree(documents);
+                return p;
+            }
+#endif
+        }
+    }
+    return gameDir / "save";
+}
+
+} // namespace ib::native

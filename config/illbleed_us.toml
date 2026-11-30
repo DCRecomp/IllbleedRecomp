@@ -1,0 +1,15 @@
+[game]
+title = "Illbleed"
+product_id = "T46001N"
+version = "V1.002"
+ip_date = "20010321"
+region = "U"
+os = "katana"
+
+[input]
+first_read_sha256 = "af9686e11df9efc02bcf97b7e5e744a4d981cfebdab7e1fe8a0281396461cee7"
+first_read_size = 1390308
+
+[load]
+base = 0x8C010000
+entry = 0xAC010000

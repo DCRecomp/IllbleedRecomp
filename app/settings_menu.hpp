@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// In-game settings menu (F1 or the gamepad's Back button): Video, Sound and
+// Controls pages over the paused picture. The model holds the pages and the
+// values; drawMenu() renders it into the frame with GDI text, so it works with
+// both the Vulkan and the GDI presentation. Changes go to configuracoes.toml
+// and controles.txt; the renderer choice applies on the next start.
+#include "ib/game_settings.hpp"
+#include "ib/input_map.hpp"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace ib::app {
+
+enum class MenuKey { Up, Down, Left, Right, Confirm, Back };
+
+class SettingsMenu {
+public:
+    SettingsMenu(native::GameSettings& settings, native::InputMap& controls, bool portuguese);
+
+    bool isOpen() const { return open_; }
+    void open();
+    void close();
+    void press(MenuKey key);
+
+    // Rebinding: while capturing, the next key or gamepad input becomes the
+    // binding of the selected action (Esc cancels).
+    bool capturing() const { return capturing_; }
+    void capture(const native::Binding& input);
+    void cancelCapture() { capturing_ = false; }
+
+    // Changes since the last call (the caller applies and saves them).
+    bool takeSettingsChange();
+    bool takeControlsChange();
+    bool rendererChanged() const { return settings_.vulkan != startVulkan_; }
+    // "Quit the game" was chosen.
+    bool quitRequested() const { return quit_; }
+
+    struct Row {
+        std::wstring label, value;
+        bool selected = false, header = false;
+    };
+    std::wstring title() const;
+    std::vector<Row> rows() const;
+    std::wstring hint() const;
+
+private:
+    enum class Page { Main, Video, Sound, Controls };
+    struct Item;
+    std::vector<Item> items() const;
+    std::wstring L(const wchar_t* pt, const wchar_t* en) const { return portuguese_ ? pt : en; }
+    std::wstring bindingText(native::Action a) const;
+
+    native::GameSettings& settings_;
+    native::InputMap& controls_;
+    bool portuguese_;
+    bool open_ = false, capturing_ = false, settingsDirty_ = false, controlsDirty_ = false;
+    bool startVulkan_;
+    bool quit_ = false;
+    Page page_ = Page::Main;
+    int selected_ = 0;
+};
+
+// Draws the menu over `rgba` (byte order R, G, B, A; width x height), dimming the picture.
+void drawMenu(const SettingsMenu& menu, std::vector<uint32_t>& rgba, int width, int height);
+
+// Display name of an input for the controls page.
+std::wstring inputName(const native::Binding& b, bool portuguese);
+
+} // namespace ib::app

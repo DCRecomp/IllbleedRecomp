@@ -1,0 +1,110 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Illbleed Recompiled",
+  "repo": "DCRecomp/IllbleedRecomp",
+  "inputs": [
+    {
+      "id": "disc",
+      "label": "Your Illbleed USA disc (T46001N, V1.002), as GDI or CHD.",
+      "role": "game",
+      "formats": [{ "type": "file", "extensions": ["gdi", "chd"] }]
+    }
+  ],
+  "prepare": {
+    "program": ["ib-builder.exe"],
+    "args": ["--disc", "{input:disc}", "--out", "{install}/jogo", "--documentos", "--progresso-launcher"],
+    "label": "Recompiling Illbleed from your disc",
+    "done": ["{install}/jogo/Illbleed/Illbleed.exe"],
+    "options": [
+      {
+        "id": "portable_compiler",
+        "label": "Use the portable compiler",
+        "note": "Downloads the official Zig, CMake and Ninja (about 125 MB). Untick it if Visual Studio or its Build Tools are installed.",
+        "os": ["windows"],
+        "args": ["--compilador-portatil"],
+        "default": true
+      }
+    ]
+  },
+  "start": {
+    "program": ["jogo/Illbleed/Illbleed.exe"]
+  },
+  "saves": ["{documents}/DC-Recomp/Illbleed/saves"],
+  "exit_codes": {
+    "0": "ok",
+    "3": "ok",
+    "1": "Illbleed stopped with an error. If its data was damaged or removed, use Set Up Again to rebuild it from your disc.",
+    "2": "Illbleed was started with options it doesn't accept."
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{install}/jogo/Illbleed/configuracoes.toml" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "window",
+      "label": "Display mode",
+      "group": "Video",
+      "choices": [
+        { "label": "Window", "set": { "tela/modo": "\"janela\"" } },
+        { "label": "Fullscreen", "set": { "tela/modo": "\"tela_cheia\"" } },
+        { "label": "Borderless", "set": { "tela/modo": "\"sem_bordas\"" } }
+      ],
+      "defaults": { "tela/modo": "\"janela\"" }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Video",
+      "choices": [
+        { "label": "On", "set": { "tela/vsync": "true" } },
+        { "label": "Off", "set": { "tela/vsync": "false" } }
+      ],
+      "defaults": { "tela/vsync": "false" }
+    },
+    {
+      "id": "smooth",
+      "label": "Picture scaling",
+      "group": "Video",
+      "choices": [
+        { "label": "Smooth", "set": { "tela/suave": "true" } },
+        { "label": "Sharp pixels", "set": { "tela/suave": "false" } }
+      ],
+      "defaults": { "tela/suave": "true" }
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "group": "Video",
+      "help": "Vulkan uses the graphics card. Software works on any PC but is slower.",
+      "choices": [
+        { "label": "Vulkan", "set": { "render/backend": "\"vulkan\"" } },
+        { "label": "Software", "set": { "render/backend": "\"software\"" } }
+      ],
+      "defaults": { "render/backend": "\"vulkan\"" }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Audio",
+      "in": "main",
+      "slider": { "key": "audio/volume", "min": 0, "max": 100, "step": 5, "format": "%g" },
+      "defaults": { "audio/volume": "100" }
+    },
+    {
+      "id": "mute",
+      "label": "Sound",
+      "group": "Audio",
+      "choices": [
+        { "label": "On", "set": { "audio/mudo": "false" } },
+        { "label": "Muted", "set": { "audio/mudo": "true" } }
+      ],
+      "defaults": { "audio/mudo": "false" }
+    }
+  ],
+  "system": { "windows": { "version": "10" } }
+}

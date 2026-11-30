@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: MIT
+#include "settings_menu.hpp"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <algorithm>
+#include <functional>
+
+namespace ib::app {
+namespace {
+using native::Action;
+using native::Binding;
+using W = native::GameSettings::Window;
+
+struct ActionRow { Action action; const wchar_t* pt; const wchar_t* en; };
+constexpr ActionRow kActions[] = {
+    {Action::Start, L"Start", L"Start"}, {Action::A, L"A", L"A"}, {Action::B, L"B", L"B"}, {Action::X, L"X", L"X"},
+    {Action::Y, L"Y", L"Y"}, {Action::Up, L"Direcional cima", L"D-pad up"}, {Action::Down, L"Direcional baixo", L"D-pad down"},
+    {Action::Left, L"Direcional esquerda", L"D-pad left"}, {Action::Right, L"Direcional direita", L"D-pad right"},
+    {Action::StickUp, L"Analógico cima", L"Stick up"}, {Action::StickDown, L"Analógico baixo", L"Stick down"},
+    {Action::StickLeft, L"Analógico esquerda", L"Stick left"}, {Action::StickRight, L"Analógico direita", L"Stick right"},
+    {Action::TriggerL, L"Gatilho L", L"Trigger L"}, {Action::TriggerR, L"Gatilho R", L"Trigger R"},
+};
+} // namespace
+
+// One line of the current page: its text, its value and what Left/Right/Confirm do.
+struct SettingsMenu::Item {
+    std::wstring label, value;
+    std::function<void(int)> change;  // -1 / +1 (Left/Right); Confirm uses +1
+    std::function<void()> confirm;    // when set, Confirm calls this instead
+    bool header = false;
+};
+
+SettingsMenu::SettingsMenu(native::GameSettings& settings, native::InputMap& controls, bool portuguese)
+    : settings_(settings), controls_(controls), portuguese_(portuguese), startVulkan_(settings.vulkan) {}
+
+void SettingsMenu::open() {
+    open_ = true;
+    page_ = Page::Main;
+    selected_ = 0;
+    capturing_ = false;
+}
+
+void SettingsMenu::close() {
+    open_ = false;
+    capturing_ = false;
+}
+
+std::wstring inputName(const Binding& b, bool pt) {
+    switch (b.kind) {
+    case Binding::Kind::Key: {
+        const UINT scan = MapVirtualKeyW(b.code, MAPVK_VK_TO_VSC);
+        LONG lparam = LONG(scan << 16);
+        switch (b.code) { // keys whose names need the extended bit
+        case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_PRIOR: case VK_NEXT: case VK_HOME: case VK_END:
+        case VK_INSERT: case VK_DELETE: lparam |= 1 << 24; break;
+        default: break;
+        }
+        wchar_t name[64] = {};
+        if (GetKeyNameTextW(lparam, name, 64) > 0) return std::wstring(pt ? L"Tecla " : L"Key ") + name;
+        return (pt ? L"Tecla " : L"Key ") + std::to_wstring(b.code);
+    }
+    case Binding::Kind::Button: {
+        static const wchar_t* const names[] = {L"A", L"B", L"X", L"Y", L"Back", L"Guide", L"Start", L"L3", L"R3", L"LB",
+                                               L"RB", L"D-pad ↑", L"D-pad ↓", L"D-pad ←", L"D-pad →"};
+        const std::wstring n = b.code < std::size(names) ? names[b.code] : std::to_wstring(b.code);
+        return (pt ? L"Botão " : L"Button ") + n;
+    }
+    default: {
+        static const wchar_t* const axes[] = {L"LX", L"LY", L"RX", L"RY", L"LT", L"RT"};
+        const std::wstring n = b.code < std::size(axes) ? axes[b.code] : std::to_wstring(b.code);
+        if (b.code >= 4) return (pt ? L"Gatilho " : L"Trigger ") + n;
+        return (pt ? L"Eixo " : L"Axis ") + n + (b.kind == Binding::Kind::AxisPositive ? L"+" : L"-");
+    }
+    }
+}
+
+std::wstring SettingsMenu::bindingText(Action a) const {
+    std::wstring out;
+    for (const auto& b : controls_.bindings(a)) {
+        if (!out.empty()) out += L", ";
+        out += inputName(b, portuguese_);
+    }
+    return out.empty() ? L"—" : out;
+}
+
+std::vector<SettingsMenu::Item> SettingsMenu::items() const {
+    auto* self = const_cast<SettingsMenu*>(this);
+    std::vector<Item> list;
+    auto go = [self](Page p) { return [self, p] { self->page_ = p; self->selected_ = 0; }; };
+    auto back = [&](Page p) { list.push_back({L(L"Voltar", L"Back"), L"", nullptr, go(p)}); };
+    auto onOff = [&](bool v) { return v ? L(L"ligado", L"on") : L(L"desligado", L"off"); };
+    switch (page_) {
+    case Page::Main:
+        list.push_back({L(L"Vídeo", L"Video"), L">", nullptr, go(Page::Video)});
+        list.push_back({L(L"Som", L"Sound"), L">", nullptr, go(Page::Sound)});
+        list.push_back({L(L"Controles", L"Controls"), L">", nullptr, go(Page::Controls)});
+        list.push_back({L(L"Voltar ao jogo", L"Return to game"), L"", nullptr, [self] { self->close(); }});
+        list.push_back({L(L"Sair do jogo", L"Quit the game"), L"", nullptr, [self] { self->quit_ = true; }});
+        break;
+    case Page::Video: {
+        const std::wstring mode = settings_.window == W::Fullscreen ? L(L"tela cheia", L"fullscreen")
+                                  : settings_.window == W::Borderless ? L(L"sem bordas", L"borderless")
+                                                                       : L(L"janela", L"window");
+        list.push_back({L(L"Modo de tela", L"Display mode"), mode, [self](int d) {
+                            const int n = (int(self->settings_.window) + d + 3) % 3;
+                            self->settings_.window = W(n);
+                            self->settingsDirty_ = true;
+                        }});
+        list.push_back({L"VSync", onOff(settings_.vsync), [self](int) {
+                            self->settings_.vsync = !self->settings_.vsync;
+                            self->settingsDirty_ = true;
+                        }});
+        list.push_back({L(L"Imagem ampliada", L"Picture scaling"), settings_.smooth ? L(L"suave", L"smooth") : L(L"pixels nítidos", L"sharp pixels"),
+                        [self](int) {
+                            self->settings_.smooth = !self->settings_.smooth;
+                            self->settingsDirty_ = true;
+                        }});
+        std::wstring renderer = settings_.vulkan ? L"Vulkan" : L"Software";
+        if (rendererChanged()) renderer += L(L"  (vale ao reiniciar)", L"  (applies on restart)");
+        list.push_back({L(L"Renderizador", L"Renderer"), renderer, [self](int) {
+                            self->settings_.vulkan = !self->settings_.vulkan;
+                            self->settingsDirty_ = true;
+                        }});
+        back(Page::Main);
+        break;
+    }
+    case Page::Sound:
+        list.push_back({L(L"Volume", L"Volume"), std::to_wstring(settings_.volume) + L"%", [self](int d) {
+                            self->settings_.volume = std::clamp(self->settings_.volume + 5 * d, 0, 100);
+                            self->settingsDirty_ = true;
+                        }});
+        list.push_back({L(L"Som", L"Sound"), settings_.mute ? L(L"mudo", L"muted") : L(L"ligado", L"on"), [self](int) {
+                            self->settings_.mute = !self->settings_.mute;
+                            self->settingsDirty_ = true;
+                        }});
+        back(Page::Main);
+        break;
+    case Page::Controls:
+        for (const auto& row : kActions) {
+            const Action a = row.action;
+            list.push_back({portuguese_ ? row.pt : row.en, bindingText(a), nullptr, [self] { self->capturing_ = true; }});
+        }
+        list.push_back({L(L"Restaurar padrões", L"Restore defaults"), L"", nullptr, [self] {
+                            const auto defaults = native::InputMap::defaults();
+                            for (size_t i = 0; i < size_t(Action::Count); ++i)
+                                self->controls_.bind(Action(i), defaults.bindings(Action(i)));
+                            self->controlsDirty_ = true;
+                        }});
+        back(Page::Main);
+        break;
+    }
+    return list;
+}
+
+void SettingsMenu::press(MenuKey key) {
+    if (!open_ || capturing_) return;
+    const auto list = items();
+    const int n = int(list.size());
+    switch (key) {
+    case MenuKey::Up: selected_ = (selected_ + n - 1) % n; break;
+    case MenuKey::Down: selected_ = (selected_ + 1) % n; break;
+    case MenuKey::Left: case MenuKey::Right:
+        if (list[size_t(selected_)].change) list[size_t(selected_)].change(key == MenuKey::Left ? -1 : 1);
+        break;
+    case MenuKey::Confirm:
+        if (list[size_t(selected_)].confirm) list[size_t(selected_)].confirm();
+        else if (list[size_t(selected_)].change) list[size_t(selected_)].change(1);
+        break;
+    case MenuKey::Back:
+        if (page_ == Page::Main) close();
+        else { page_ = Page::Main; selected_ = 0; }
+        break;
+    }
+}
+
+void SettingsMenu::capture(const Binding& input) {
+    if (!capturing_ || page_ != Page::Controls) return;
+    capturing_ = false;
+    if (selected_ >= int(std::size(kActions))) return;
+    // The new input replaces the bindings of the same kind (keyboard or gamepad), keeping the other kind.
+    const Action a = kActions[selected_].action;
+    const bool keyboard = input.kind == Binding::Kind::Key;
+    std::vector<Binding> kept;
+    for (const auto& b : controls_.bindings(a))
+        if ((b.kind == Binding::Kind::Key) != keyboard) kept.push_back(b);
+    kept.insert(kept.begin(), input);
+    controls_.bind(a, kept);
+    controlsDirty_ = true;
+}
+
+bool SettingsMenu::takeSettingsChange() { return std::exchange(settingsDirty_, false); }
+bool SettingsMenu::takeControlsChange() { return std::exchange(controlsDirty_, false); }
+
+std::wstring SettingsMenu::title() const {
+    switch (page_) {
+    case Page::Video: return L(L"Vídeo", L"Video");
+    case Page::Sound: return L(L"Som", L"Sound");
+    case Page::Controls: return L(L"Controles", L"Controls");
+    default: return L(L"Configurações", L"Settings");
+    }
+}
+
+std::vector<SettingsMenu::Row> SettingsMenu::rows() const {
+    std::vector<Row> out;
+    const auto list = items();
+    for (size_t i = 0; i < list.size(); ++i) out.push_back({list[i].label, list[i].value, int(i) == selected_, list[i].header});
+    return out;
+}
+
+std::wstring SettingsMenu::hint() const {
+    if (capturing_) return L(L"Pressione a tecla ou o botão novo (Esc cancela)", L"Press the new key or button (Esc cancels)");
+    if (page_ == Page::Controls) return L(L"Enter: trocar   Esc: voltar", L"Enter: change   Esc: back");
+    return L(L"Setas: escolher e mudar   Enter: confirmar   Esc: voltar", L"Arrows: choose and change   Enter: confirm   Esc: back");
+}
+
+void drawMenu(const SettingsMenu& menu, std::vector<uint32_t>& rgba, int width, int height) {
+    if (width <= 0 || height <= 0) return;
+    if (rgba.size() != size_t(width) * height) rgba.assign(size_t(width) * height, 0xff000000u);
+    // Dim the picture, then draw with GDI into a 32-bit DIB (BGRA) and convert back.
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap) { DeleteDC(dc); return; }
+    auto* px = static_cast<uint32_t*>(bits);
+    for (size_t i = 0; i < rgba.size(); ++i) {
+        const uint32_t p = rgba[i];
+        const uint32_t r = (p & 0xff) / 3, g = ((p >> 8) & 0xff) / 3, b = ((p >> 16) & 0xff) / 3;
+        px[i] = r << 16 | g << 8 | b;
+    }
+    HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+    const int lineH = std::max(12, height / 24);
+    HFONT titleFont = CreateFontW(lineH * 3 / 2, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    HFONT bodyFont = CreateFontW(lineH, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    SetBkMode(dc, TRANSPARENT);
+    const int left = width / 10, right = width - width / 10;
+    int y = height / 10;
+    SelectObject(dc, titleFont);
+    SetTextColor(dc, RGB(230, 40, 40));
+    const std::wstring title = menu.title();
+    TextOutW(dc, left, y, title.c_str(), int(title.size()));
+    y += lineH * 2;
+    SelectObject(dc, bodyFont);
+    const auto rows = menu.rows();
+    const int visible = std::max(1, (height - y - lineH * 3) / (lineH + lineH / 4));
+    int first = 0;
+    for (size_t i = 0; i < rows.size(); ++i) if (rows[i].selected) first = std::max(0, int(i) - visible + 1);
+    for (int i = first; i < int(rows.size()) && i < first + visible; ++i) {
+        const auto& row = rows[size_t(i)];
+        if (row.selected) {
+            RECT band{left - 8, y - 2, right + 8, y + lineH + 2};
+            HBRUSH brush = CreateSolidBrush(RGB(90, 20, 20));
+            FillRect(dc, &band, brush);
+            DeleteObject(brush);
+        }
+        SetTextColor(dc, row.selected ? RGB(255, 255, 255) : RGB(200, 200, 200));
+        TextOutW(dc, left, y, row.label.c_str(), int(row.label.size()));
+        std::wstring value = row.value;
+        if (menu.capturing() && row.selected) value = L"...";
+        SIZE size{};
+        GetTextExtentPoint32W(dc, value.c_str(), int(value.size()), &size);
+        TextOutW(dc, right - size.cx, y, value.c_str(), int(value.size()));
+        y += lineH + lineH / 4;
+    }
+    SetTextColor(dc, RGB(160, 160, 160));
+    const std::wstring hint = menu.hint();
+    TextOutW(dc, left, height - lineH * 2, hint.c_str(), int(hint.size()));
+    GdiFlush();
+    for (size_t i = 0; i < rgba.size(); ++i) {
+        const uint32_t p = px[i];
+        rgba[i] = 0xff000000u | (p & 0xff) << 16 | (p & 0xff00) | ((p >> 16) & 0xff);
+    }
+    SelectObject(dc, oldBitmap);
+    DeleteObject(titleFont);
+    DeleteObject(bodyFont);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+}
+
+} // namespace ib::app
