@@ -126,6 +126,15 @@ void HybridMachine::attachFrames(port::FrameSink& sink) {
         port::FrameView view;
         view.field = bus.displayField;
         if (visible) { view.width = w; view.height = h; view.rgba = pixels; }
+        // Internal resolution: the field shows the frame just rendered in high resolution.
+        if (visible) {
+            if (const auto* high = bus.highFrameAt(regs(0x005f8050))) { // FB_R_SOF1
+                view.width = int(high->width);
+                view.height = int(high->height);
+                view.rgba = high->rgba;
+                view.content = high->serial;
+            }
+        }
         sink.present(view);
     };
 }

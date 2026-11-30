@@ -158,3 +158,12 @@ if(TARGET ib_us_input_route AND TARGET ib_native_vulkan AND IB_US_ROUTE_REFERENC
                          ENVIRONMENT "IB_RENDER_BACKEND=vulkan;IB_ASYNC_RENDER=1"
                          PASS_REGULAR_EXPRESSION "render_backend=vulkan fallbacks=0")
 endif()
+# IB14: internal resolution 2x (Vulkan): the reduced frame in VRAM still matches the Flycast captures.
+if(TARGET ib_us_input_route AND TARGET ib_native_vulkan AND IB_US_ROUTE_REFERENCE AND IB_US_GDI AND IB_US_FLASH)
+    add_test(NAME us_input_route_scale2
+             COMMAND ib_us_input_route "${IB_US_ROUTE_REFERENCE}" "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt"
+                     "${IB_US_GDI}" "${IB_US_FLASH}" "${CMAKE_CURRENT_BINARY_DIR}/us_input_route_scale2")
+    set_tests_properties(us_input_route_scale2 PROPERTIES TIMEOUT 900
+                         ENVIRONMENT "IB_RENDER_BACKEND=vulkan;IB_ASYNC_RENDER=1;IB_RENDER_SCALE=2"
+                         PASS_REGULAR_EXPRESSION "render_backend=vulkan fallbacks=0")
+endif()

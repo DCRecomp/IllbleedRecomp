@@ -18,6 +18,7 @@ struct GameSettings {
     bool smooth = true;      // linear scaling of the picture
     // [render]
     bool vulkan = true;      // Vulkan when available, software otherwise
+    int scale = 1;           // internal resolution: 1 (640x480) to 4 (2560x1920), Vulkan only
     // [audio]
     int volume = 100;        // 0..100
     bool mute = false;

@@ -23,7 +23,9 @@ public:
     std::string device() const;
     // RGBA8 pixels (byte order R, G, B, A), width x height; empty = black.
     // Returns false when the frame could not be shown (the caller may use GDI).
-    bool present(const uint32_t* rgba, uint32_t width, uint32_t height);
+    // `content` (nonzero) identifies the pixels: the same value as the last call
+    // reuses the uploaded picture instead of sending it to the GPU again.
+    bool present(const uint32_t* rgba, uint32_t width, uint32_t height, uint64_t content = 0);
     // The window changed size: the swapchain is rebuilt on the next frame.
     void resized();
     // FIFO (wait for the monitor) instead of mailbox/immediate.

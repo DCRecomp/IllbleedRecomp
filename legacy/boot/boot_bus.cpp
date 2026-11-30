@@ -458,6 +458,24 @@ void BootBus::completeRender(const pvr::RenderStats& stats, double seconds) {
     if (onRender) onRender(stats);
 }
 
+void BootBus::keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stats, unsigned scale,
+                       const pvr::RegisterRead& regs) {
+    uint32_t first = 0, last = 0;
+    if (rgba.empty() || scale < 2 || !pvr::frameWriteRange(regs, stats, first, last)) {
+        highValid_ = false;
+        return;
+    }
+    high_.rgba.swap(rgba);
+    high_.width = stats.width * scale;
+    high_.height = stats.height * scale;
+    high_.scale = scale;
+    high_.address = first;
+    ++high_.serial;
+    highFirst_ = first;
+    highLast_ = last;
+    highValid_ = true;
+}
+
 void BootBus::finishRender(unsigned reason) {
     if (!renderPending_) return;
     ++renderJoins[reason & 3];
@@ -470,6 +488,7 @@ void BootBus::finishRender(unsigned reason) {
         return i < renderRegs_.size() ? renderRegs_[i] : 0u;
     };
     pvr::writeFrame(regs, vram, renderPixels_, renderStats_);
+    keepHigh(renderHigh_, renderStats_, renderJobScale_, regs);
     completeRender(renderStats_, renderJobSeconds_);
     if (displayPending_) {
         displayPending_ = false;
@@ -494,7 +513,12 @@ void BootBus::startRender() {
     schedule(4096 + 450000, evRenderDone);
     if (!asyncRender) {
         const auto started = std::chrono::steady_clock::now();
-        const auto stats = pvr::render(list, [this](uint32_t r) { return holly(r); }, vram, renderBackend);
+        const auto read = [this](uint32_t r) { return holly(r); };
+        std::vector<uint32_t> pixels, high;
+        const unsigned scale = renderScale.load();
+        const auto stats = pvr::renderPixels(list, read, vram, renderBackend, pixels, scale, &high);
+        pvr::writeFrame(read, vram, pixels, stats);
+        keepHigh(high, stats, scale, read);
         completeRender(stats, std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
         return;
     }
@@ -512,10 +536,11 @@ void BootBus::startRender() {
         size.height = (((clip >> 16) & 15) + 1) * 32;
     }
     renderAnywhere_ = !pvr::frameWriteRange(regs, size, renderFirst_, renderLast_);
+    renderJobScale_ = renderScale.load();
     renderPending_ = true;
     renderJob_ = std::async(std::launch::async, [this, regs, list = std::move(list)] {
         const auto started = std::chrono::steady_clock::now();
-        renderStats_ = pvr::renderPixels(list, regs, renderVram_, renderBackend, renderPixels_);
+        renderStats_ = pvr::renderPixels(list, regs, renderVram_, renderBackend, renderPixels_, renderJobScale_, &renderHigh_);
         renderJobSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     });
 }

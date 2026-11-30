@@ -32,7 +32,8 @@ RenderStats render(const DisplayList& list, const RegisterRead& reg, std::vector
 // The same render in two halves, for a render that runs beside the CPU:
 // the pixels (reads VRAM, writes nothing), then their write into VRAM.
 RenderStats renderPixels(const DisplayList& list, const RegisterRead& reg, const std::vector<uint8_t>& vram,
-                         native::render::Backend* backend, std::vector<uint32_t>& pixels);
+                         native::render::Backend* backend, std::vector<uint32_t>& pixels,
+                         unsigned scale = 1, std::vector<uint32_t>* high = nullptr);
 void writeFrame(const RegisterRead& reg, std::vector<uint8_t>& vram, const std::vector<uint32_t>& pixels,
                 const RenderStats& stats);
 // VRAM bytes [first, last) that writeFrame can touch; false when the target

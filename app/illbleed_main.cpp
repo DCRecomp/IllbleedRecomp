@@ -47,6 +47,8 @@ bool running = true;
 std::vector<UINT> keyPresses;
 // The displayed field as RGBA (byte order R, G, B, A) for the Vulkan presenter.
 std::vector<uint32_t> frameRgba;
+bool screenDirty = false; // frameRgba changed since the GDI copy was made
+uint64_t frameContent = 0; // identity of frameRgba (0: unknown)
 #ifdef IB_HAS_VULKAN
 ib::native::VulkanPresenter* presenter = nullptr;
 #endif
@@ -107,19 +109,19 @@ void loadControls(Controls& c, const fs::path& file) {
 class WindowFrames final : public ib::port::FrameSink {
 public:
     void present(const ib::port::FrameView& f) override {
+        // The GDI copy (BGRX) is made only when the window is painted by GDI.
         if (f.rgba.empty()) {
-            std::fill(screen.begin(), screen.end(), 0u);
             frameRgba.clear();
+            frameContent = 0;
+        } else if (f.content && f.content == frameContent && frameRgba.size() == f.rgba.size()) {
+            // The same high-resolution picture as the last field: nothing to copy.
         } else {
+            frameContent = f.content;
             frameRgba.assign(f.rgba.begin(), f.rgba.end());
-            screen.resize(f.rgba.size());
-            for (size_t i = 0; i < f.rgba.size(); ++i) {
-                const uint32_t p = f.rgba[i];
-                screen[i] = (p & 0xff) << 16 | (p & 0xff00) | ((p >> 16) & 0xff);
-            }
             screenWidth = f.width;
             screenHeight = f.height;
         }
+        screenDirty = true;
         presented = true;
     }
     bool presented = false;
@@ -189,6 +191,17 @@ LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam)
 #endif
         RECT area{};
         GetClientRect(window, &area);
+        if (screenDirty) {
+            screenDirty = false;
+            if (frameRgba.empty()) std::fill(screen.begin(), screen.end(), 0u);
+            else {
+                screen.resize(frameRgba.size());
+                for (size_t i = 0; i < frameRgba.size(); ++i) {
+                    const uint32_t p = frameRgba[i];
+                    screen[i] = (p & 0xff) << 16 | (p & 0xff00) | ((p >> 16) & 0xff);
+                }
+            }
+        }
         BITMAPINFO info{};
         info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
         info.bmiHeader.biWidth = screenWidth;
@@ -311,6 +324,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
 #ifdef IB_HAS_VULKAN
         if (useVulkan) m.bus.renderBackend = &vulkan;
 #endif
+        m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4)); // internal resolution
         uint64_t cardWrites = 0, quietFields = 0;
         Controls controls;
         loadControls(controls, dir / "controles.txt");
@@ -355,11 +369,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         using clock = std::chrono::steady_clock;
         const auto field = std::chrono::nanoseconds(16683350); // 59.94 Hz
         auto deadline = clock::now();
+        std::error_code logError;
+        fs::create_directories(dir / "logs", logError);
+        std::ofstream diag(dir / "logs" / "illbleed.log", std::ios::trunc);
+        auto diagStart = clock::now();
+        uint64_t diagFields = m.bus.fields, diagSamples = m.aica.samples;
         // Settings menu (Esc, F1 or the gamepad's Back button).
         ib::app::SettingsMenu menu(settings, controls.map, PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE);
         ib::native::InputSnapshot lastPad;
         auto applySettings = [&] {
             settings.save(settingsFile);
+            m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4));
             if (settings.window != windowMode) applyWindowMode(window, settings.window);
 #ifdef IB_HAS_VULKAN
             if (presenter) {
@@ -440,6 +460,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 }
                 screenWidth = w;
                 screenHeight = h;
+                screenDirty = false; // the menu picture is already in the GDI copy
             }
             InvalidateRect(window, nullptr, FALSE);
         };
@@ -468,8 +489,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 std::this_thread::sleep_until(deadline);
                 continue;
             }
-            frames.presented = false;
-            while (!frames.presented) m.step();
+            // One emulated field per period. Displays can arrive late (a render in flight),
+            // so the loop counts fields, not presented pictures; the period is the time
+            // of the samples the AICA produced, which keeps the sound at its real speed.
+            const uint64_t targetField = m.bus.fields + 1, samplesBefore = m.aica.samples;
+            while (m.bus.fields < targetField) m.step();
+            const auto produced = std::chrono::nanoseconds(int64_t((m.aica.samples - samplesBefore) * 1000000000ull / 44100));
             // Write the card once the game has stopped writing for a second.
             if (card.blockWrites != cardWrites) { cardWrites = card.blockWrites; quietFields = 0; }
             else if (card.dirty && ++quietFields >= 60) {
@@ -478,12 +503,29 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
 #ifdef IB_HAS_VULKAN
             const bool shown = presenter && presenter->present(frameRgba.empty() ? nullptr : frameRgba.data(),
                                                                uint32_t(frameRgba.empty() ? 0 : screenWidth),
-                                                               uint32_t(frameRgba.empty() ? 0 : screenHeight));
+                                                               uint32_t(frameRgba.empty() ? 0 : screenHeight), frameContent);
             if (!shown) { presenter = nullptr; InvalidateRect(window, nullptr, FALSE); }
 #else
             InvalidateRect(window, nullptr, FALSE);
 #endif
-            deadline += field;
+            // Diagnostics (logs\illbleed.log): emulated fields and audio per real second.
+            if (const auto now = clock::now(); now - diagStart >= std::chrono::seconds(5)) {
+                const double seconds = std::chrono::duration<double>(now - diagStart).count();
+#ifdef IB_HAS_SDL3
+                const uint64_t queued = sound.framesQueued, dropped = sound.framesDropped, underruns = sound.underruns;
+#else
+                const uint64_t queued = 0, dropped = 0, underruns = 0;
+#endif
+                if (diag)
+                    diag << "fields_per_s=" << double(m.bus.fields - diagFields) / seconds
+                         << " samples_per_s=" << double(m.aica.samples - diagSamples) / seconds
+                         << " audio_queued=" << queued << " audio_dropped=" << dropped << " underruns=" << underruns
+                         << std::endl;
+                diagStart = now;
+                diagFields = m.bus.fields;
+                diagSamples = m.aica.samples;
+            }
+            deadline += produced.count() > 0 ? produced : std::chrono::duration_cast<std::chrono::nanoseconds>(field);
             const auto now = clock::now();
             if (deadline > now) std::this_thread::sleep_until(deadline);
             else if (now - deadline > std::chrono::milliseconds(100)) deadline = now; // behind: do not catch up

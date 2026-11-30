@@ -38,6 +38,7 @@ struct VulkanPresenter::State {
     VkImage frame = VK_NULL_HANDLE;
     VkDeviceMemory frameMemory = VK_NULL_HANDLE;
     uint32_t frameWidth = 0, frameHeight = 0;
+    uint64_t frameContent = 0; // identity of the picture in `frame` (0: none)
 
     ~State() {
         if (device) {
@@ -207,6 +208,7 @@ struct VulkanPresenter::State {
         frame = VK_NULL_HANDLE;
         frameMemory = VK_NULL_HANDLE;
         frameWidth = frameHeight = 0;
+        frameContent = 0;
     }
 
     bool ensureUpload(uint32_t w, uint32_t h) {
@@ -291,20 +293,25 @@ void VulkanPresenter::setVsync(bool on) {
 }
 void VulkanPresenter::setSmooth(bool on) { s_->smooth = on; }
 
-bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t height) {
+bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t height, uint64_t content) {
     State& s = *s_;
     if (!s.ready) return false;
     if (IsIconic(s.window)) return true;
     if (s.stale && !s.rebuild()) return true; // minimised or not ready yet: nothing to show
     const bool blank = !rgba || !width || !height;
     if (blank) width = height = 1;
+    if (blank) content = 0;
     if (!s.ensureUpload(width, height)) return false;
     s.waitFrame();
-    void* map = nullptr;
-    vkMapMemory(s.device, s.stagingMemory, 0, VK_WHOLE_SIZE, 0, &map);
-    if (blank) std::memset(map, 0, 4);
-    else std::memcpy(map, rgba, size_t(width) * height * 4);
-    vkUnmapMemory(s.device, s.stagingMemory);
+    // The same picture as last time stays in `frame`: no copy, no upload.
+    const bool reuse = content != 0 && content == s.frameContent;
+    if (!reuse) {
+        void* map = nullptr;
+        vkMapMemory(s.device, s.stagingMemory, 0, VK_WHOLE_SIZE, 0, &map);
+        if (blank) std::memset(map, 0, 4);
+        else std::memcpy(map, rgba, size_t(width) * height * 4);
+        vkUnmapMemory(s.device, s.stagingMemory);
+    }
 
     uint32_t index = 0;
     VkResult r = vkAcquireNextImageKHR(s.device, s.swapchain, UINT64_MAX, s.acquired, VK_NULL_HANDLE, &index);
@@ -317,15 +324,17 @@ bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t hei
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(cmd, &bi);
-    transition(cmd, s.frame, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
-               VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-    VkBufferImageCopy copy{};
-    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageExtent = {width, height, 1};
-    vkCmdCopyBufferToImage(cmd, s.staging, s.frame, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-    transition(cmd, s.frame, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-               VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-               VK_PIPELINE_STAGE_TRANSFER_BIT);
+    if (!reuse) {
+        transition(cmd, s.frame, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {width, height, 1};
+        vkCmdCopyBufferToImage(cmd, s.staging, s.frame, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        transition(cmd, s.frame, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                   VK_PIPELINE_STAGE_TRANSFER_BIT);
+    }
     transition(cmd, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     const VkClearColorValue black{{0, 0, 0, 1}};
@@ -363,8 +372,12 @@ bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t hei
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &s.finished;
     vkResetFences(s.device, 1, &s.fence);
-    if (vkQueueSubmit(s.queue, 1, &si, s.fence) != VK_SUCCESS) return false;
+    if (vkQueueSubmit(s.queue, 1, &si, s.fence) != VK_SUCCESS) {
+        s.frameContent = 0;
+        return false;
+    }
     s.inFlight = true;
+    s.frameContent = content; // `frame` now holds this picture (TRANSFER_SRC layout)
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     pi.waitSemaphoreCount = 1;
     pi.pWaitSemaphores = &s.finished;

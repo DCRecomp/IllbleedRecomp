@@ -106,6 +106,36 @@ Diferenças em relação ao padrão:
 Um erro de atualização apareceu na instalação a partir do zip extraído: o cache do CMake guardava a pasta do kit
 anterior. Agora o Builder recomeça o cache quando muda o kit ou o compilador.
 
+## 0.14.3 — áudio acelerado e resolução interna (30/11/2026)
+
+**Áudio mais rápido que o normal.** O usuário relatou o problema. Um log no jogo (`logs\illbleed.log`, uma
+linha a cada 5 s) mostrou a causa:
+- depois do Start, o jogo rodava a **120 campos por segundo**, o dobro do certo;
+- a saída de som descartava metade do áudio.
+
+A exibição sem espera entrega às vezes a imagem de dois campos de uma vez, a partir do momento em que o jogo
+desenha a 30 quadros por segundo. Como o laço contava imagens exibidas, executava dois campos no tempo de um.
+
+Correção: o laço passou a contar campos emulados e a marcar o tempo pelas amostras que o AICA produziu. Depois
+dela:
+- 60,0 campos e 44.100 amostras por segundo;
+- 0 amostras descartadas;
+- faltas de áudio só nos segundos do boot.
+
+**Resolução interna (menu Vídeo e Recomp Store):** original, 2x (1280x960), 3x (1920x1440) ou 4x (2560x1920),
+só com o Vulkan. Ela vale na hora.
+- O Vulkan desenha o quadro maior.
+- A imagem grande vai para a janela quando o campo exibe o quadro recém-desenhado.
+- Uma cópia reduzida, com filtro, vai para a VRAM, porque o jogo continua lendo dela.
+- Uma escrita do processador na área do quadro descarta a imagem grande.
+
+Verificação:
+- O teste `us_input_route_scale2` roda o roteiro em 2x contra o Flycast. A primeira captura ficou em 26,8 dB
+  (28,6 dB em 1x), porque a redução suaviza as bordas.
+- Em 4x, a primeira versão caiu para 15 campos por segundo. A leitura de volta da GPU usava memória sem cache.
+  Agora ela usa memória com cache, e uma imagem repetida não é copiada nem enviada de novo à GPU. Com isso, o
+  jogo em 4x fica em 60 campos por segundo, sem perda de áudio.
+
 ## Limitações
 
 - Não conferi na tela os modos tela cheia e sem bordas.

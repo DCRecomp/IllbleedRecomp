@@ -6,6 +6,7 @@
 
 #include "ib/vk_loader.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <map>
@@ -23,7 +24,7 @@ struct FrameUniforms {
     uint32_t fogTable[128];
 };
 
-struct Buffer { VkBuffer buffer = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; VkDeviceSize size = 0; };
+struct Buffer { VkBuffer buffer = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; VkDeviceSize size = 0; bool coherent = true; };
 struct Image { VkImage image = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; };
 
 VkBlendFactor factor(uint8_t f, bool source) {
@@ -61,7 +62,9 @@ struct VulkanBackend::State {
     std::array<VkSampler, 18> samplers{};
     Image color, depth;
     uint32_t width = 0, height = 0;
-    Buffer readback;
+    Buffer readback, readbackHigh;
+    Image reduced;
+    unsigned targetScale = 1;
     std::string name;
     // Kept across frames (IB14 performance): textures by content key, the
     // white texture of untextured draws, buffers that only grow and one
@@ -86,6 +89,8 @@ struct VulkanBackend::State {
         vkDeviceWaitIdle(device);
         freeTarget();
         destroy(readback);
+        destroy(readbackHigh);
+        destroy(reduced);
         for (auto& [k, t] : textures) destroy(t.image);
         destroy(white);
         destroy(vertices); destroy(uniforms); destroy(staging);
@@ -109,7 +114,9 @@ struct VulkanBackend::State {
             if ((bits & (1u << i)) && (p.memoryTypes[i].propertyFlags & flags) == flags) { out = i; return true; }
         return false;
     }
-    bool makeBuffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage) {
+    // Readback buffers use cached host memory: reading uncached (write-combined)
+    // memory with the CPU is many times slower.
+    bool makeBuffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage, bool readback = false) {
         VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         info.size = size;
         info.usage = usage;
@@ -118,9 +125,16 @@ struct VulkanBackend::State {
         vkGetBufferMemoryRequirements(device, b.buffer, &req);
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         alloc.allocationSize = req.size;
-        if (!memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, alloc.memoryTypeIndex) ||
-            vkAllocateMemory(device, &alloc, nullptr, &b.memory) != VK_SUCCESS)
-            return false;
+        constexpr VkMemoryPropertyFlags visible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, cached = VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                                        coherent = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        bool found = false;
+        b.coherent = true;
+        if (readback) {
+            found = memoryType(req.memoryTypeBits, visible | cached | coherent, alloc.memoryTypeIndex);
+            if (!found && memoryType(req.memoryTypeBits, visible | cached, alloc.memoryTypeIndex)) found = true, b.coherent = false;
+        }
+        if (!found && !memoryType(req.memoryTypeBits, visible | coherent, alloc.memoryTypeIndex)) return false;
+        if (vkAllocateMemory(device, &alloc, nullptr, &b.memory) != VK_SUCCESS) return false;
         b.size = size;
         return vkBindBufferMemory(device, b.buffer, b.memory, 0) == VK_SUCCESS;
     }
@@ -322,15 +336,25 @@ struct VulkanBackend::State {
         return p;
     }
 
-    bool target(uint32_t w, uint32_t h) {
-        if (w == width && h == height && color.image) return true;
+    // Render targets at `scale` times the native size; with scale > 1, a native-size
+    // image receives the reduced frame and a second buffer reads the large picture back.
+    bool target(uint32_t w, uint32_t h, unsigned scale) {
+        if (w == width && h == height && scale == targetScale && color.image) return true;
         freeTarget();
         destroy(readback);
+        destroy(readbackHigh);
+        destroy(reduced);
         width = w;
         height = h;
-        return makeImage(color, w, h, 1, kColor, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT) &&
-               makeImage(depth, w, h, 1, kDepth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT) &&
-               makeBuffer(readback, VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        targetScale = scale;
+        const uint32_t W = w * scale, H = h * scale;
+        if (!makeImage(color, W, H, 1, kColor, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT) ||
+            !makeImage(depth, W, H, 1, kDepth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT) ||
+            !makeBuffer(readback, VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true))
+            return false;
+        if (scale == 1) return true;
+        return makeImage(reduced, w, h, 1, kColor, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT) &&
+               makeBuffer(readbackHigh, VkDeviceSize(W) * H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     }
 };
 
@@ -358,10 +382,19 @@ bool VulkanBackend::available() {
 std::string VulkanBackend::device() const { return s_->name; }
 
 bool VulkanBackend::render(const RenderList& list, std::vector<uint32_t>& rgba) {
+    std::vector<uint32_t> high;
+    return renderHigh(list, 1, rgba, high);
+}
+
+bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vector<uint32_t>& rgba,
+                               std::vector<uint32_t>& high) {
+    high.clear();
     if (!available()) return false;
     State& s = *s_;
+    scale = std::clamp(scale, 1u, 4u);
     const uint32_t w = list.frame.width, h = list.frame.height;
-    if (!w || !h || !s.target(w, h)) return false;
+    if (!w || !h || !s.target(w, h, scale)) return false;
+    const uint32_t W = w * scale, H = h * scale; // drawn size; vertices stay in native units
 
     ++s.frame;
     std::vector<PackedVertex> packed(list.vertices.size());
@@ -518,14 +551,14 @@ bool VulkanBackend::render(const RenderList& list, std::vector<uint32_t>& rgba) 
     da.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     da.clearValue.depthStencil = {0.f, 0};
     VkRenderingInfo rinfo{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    rinfo.renderArea = {{0, 0}, {w, h}};
+    rinfo.renderArea = {{0, 0}, {W, H}};
     rinfo.layerCount = 1;
     rinfo.colorAttachmentCount = 1;
     rinfo.pColorAttachments = &ca;
     rinfo.pDepthAttachment = &da;
     vkCmdBeginRendering(cmd, &rinfo);
-    VkViewport viewport{0, 0, float(w), float(h), 0, 1};
-    VkRect2D scissor{{0, 0}, {w, h}};
+    VkViewport viewport{0, 0, float(W), float(H), 0, 1};
+    VkRect2D scissor{{0, 0}, {W, H}};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     VkDeviceSize zero = 0;
@@ -555,7 +588,26 @@ bool VulkanBackend::render(const RenderList& list, std::vector<uint32_t>& rgba) 
     VkBufferImageCopy out{};
     out.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     out.imageExtent = {w, h, 1};
-    vkCmdCopyImageToBuffer(cmd, s.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.readback.buffer, 1, &out);
+    if (scale == 1) {
+        vkCmdCopyImageToBuffer(cmd, s.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.readback.buffer, 1, &out);
+    } else {
+        // The large picture for display, then a filtered reduction to the native size for VRAM.
+        VkBufferImageCopy big = out;
+        big.imageExtent = {W, H, 1};
+        vkCmdCopyImageToBuffer(cmd, s.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.readbackHigh.buffer, 1, &big);
+        barrier(cmd, s.reduced.image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkImageBlit blit{};
+        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        blit.srcOffsets[1] = {int32_t(W), int32_t(H), 1};
+        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        blit.dstOffsets[1] = {int32_t(w), int32_t(h), 1};
+        vkCmdBlitImage(cmd, s.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.reduced.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       1, &blit, VK_FILTER_LINEAR);
+        barrier(cmd, s.reduced.image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        vkCmdCopyImageToBuffer(cmd, s.reduced.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.readback.buffer, 1, &out);
+    }
     if (vkEndCommandBuffer(cmd) != VK_SUCCESS) return false;
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
@@ -570,10 +622,25 @@ bool VulkanBackend::render(const RenderList& list, std::vector<uint32_t>& rgba) 
             if (s.frame - it->second.lastUse > 600) { s.destroy(it->second.image); it = s.textures.erase(it); }
             else ++it;
         }
+    auto invalidate = [&](const Buffer& b) {
+        if (b.coherent) return;
+        VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
+        range.memory = b.memory;
+        range.size = VK_WHOLE_SIZE;
+        vkInvalidateMappedMemoryRanges(s.device, 1, &range);
+    };
     rgba.resize(size_t(w) * h);
     vkMapMemory(s.device, s.readback.memory, 0, VK_WHOLE_SIZE, 0, &map);
+    invalidate(s.readback);
     std::memcpy(rgba.data(), map, rgba.size() * 4);
     vkUnmapMemory(s.device, s.readback.memory);
+    if (scale > 1) {
+        high.resize(size_t(W) * H);
+        vkMapMemory(s.device, s.readbackHigh.memory, 0, VK_WHOLE_SIZE, 0, &map);
+        invalidate(s.readbackHigh);
+        std::memcpy(high.data(), map, high.size() * 4);
+        vkUnmapMemory(s.device, s.readbackHigh.memory);
+    }
     return true;
 }
 

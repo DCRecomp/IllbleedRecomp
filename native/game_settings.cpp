@@ -76,6 +76,13 @@ bool GameSettings::parse(const std::string& text, std::string* problems) {
         else if (*v == "software") vulkan = false;
         else bad += "render/backend: " + *v + "\n";
     }
+    if (auto v = get("render/escala")) {
+        try {
+            scale = std::clamp(std::stoi(*v), 1, 4);
+        } catch (...) {
+            bad += "render/escala: " + *v + "\n";
+        }
+    }
     if (auto v = get("audio/volume")) {
         try {
             volume = std::clamp(std::stoi(*v), 0, 100);
@@ -100,7 +107,9 @@ std::string GameSettings::text() const {
         << "suave = " << (smooth ? "true" : "false") << "\n\n"
         << "[render]\n"
         << "# vulkan (placa de video) ou software\n"
-        << "backend = \"" << (vulkan ? "vulkan" : "software") << "\"\n\n"
+        << "backend = \"" << (vulkan ? "vulkan" : "software") << "\"\n"
+        << "# resolucao interna (so com Vulkan): 1 = 640x480, 2 = 1280x960, 3 = 1920x1440, 4 = 2560x1920\n"
+        << "escala = " << scale << "\n\n"
         << "[audio]\n"
         << "# 0 a 100\n"
         << "volume = " << volume << "\n"

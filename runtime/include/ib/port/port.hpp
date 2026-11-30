@@ -56,6 +56,9 @@ struct FrameView {
     uint64_t field = 0;
     int width = 0, height = 0;
     std::span<const uint32_t> rgba; // empty when the output is blanked
+    // Nonzero: identifies the pixels; the same value again means the same picture
+    // (a sink can skip copying it). Zero: unknown, always copy.
+    uint64_t content = 0;
 };
 class FrameSink {
 public:

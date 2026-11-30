@@ -77,6 +77,19 @@
       "defaults": { "tela/suave": "true" }
     },
     {
+      "id": "resolution",
+      "label": "Internal resolution",
+      "group": "Video",
+      "help": "Higher looks sharper and needs a stronger GPU. Vulkan only.",
+      "choices": [
+        { "label": "Original (640x480)", "set": { "render/escala": "1" } },
+        { "label": "2x (1280x960)", "set": { "render/escala": "2" } },
+        { "label": "3x (1920x1440)", "set": { "render/escala": "3" } },
+        { "label": "4x (2560x1920)", "set": { "render/escala": "4" } }
+      ],
+      "defaults": { "render/escala": "1" }
+    },
+    {
       "id": "renderer",
       "label": "Renderer",
       "group": "Video",

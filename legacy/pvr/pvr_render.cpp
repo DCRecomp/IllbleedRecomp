@@ -769,7 +769,9 @@ std::vector<uint32_t> renderSoftware(const DisplayList& list, const RegisterRead
 }
 
 RenderStats renderPixels(const DisplayList& list, const RegisterRead& read, const std::vector<uint8_t>& vram,
-                         native::render::Backend* backend, std::vector<uint32_t>& pixels) {
+                         native::render::Backend* backend, std::vector<uint32_t>& pixels, unsigned scale,
+                         std::vector<uint32_t>* high) {
+    if (high) high->clear();
     const RegFile reg = snapshot(read);
     RenderStats stats;
     stats.modifierVolumes = uint32_t(list.modifierVolumes);
@@ -778,7 +780,10 @@ RenderStats renderPixels(const DisplayList& list, const RegisterRead& read, cons
     const auto order = drawOrder(list, reg, bg, stats);
     if (backend) {
         const auto commands = buildList(order, reg, vram, stats);
-        if (backend->render(commands, pixels) && pixels.size() == size_t(stats.width) * stats.height) {
+        const bool drawn = high && scale > 1 ? backend->renderHigh(commands, scale, pixels, *high)
+                                             : backend->render(commands, pixels);
+        if (!drawn && high) high->clear();
+        if (drawn && pixels.size() == size_t(stats.width) * stats.height) {
             stats.backend = backend->name();
             return stats;
         }

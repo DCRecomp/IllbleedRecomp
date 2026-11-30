@@ -18,6 +18,8 @@ public:
     // Creates the device on first use; false when no suitable GPU exists.
     bool available();
     bool render(const RenderList& list, std::vector<uint32_t>& rgba) override;
+    bool renderHigh(const RenderList& list, unsigned scale, std::vector<uint32_t>& rgba,
+                    std::vector<uint32_t>& high) override;
     std::string device() const;
 
 private:

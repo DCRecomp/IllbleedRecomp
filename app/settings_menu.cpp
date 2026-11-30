@@ -119,6 +119,17 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
                             self->settings_.smooth = !self->settings_.smooth;
                             self->settingsDirty_ = true;
                         }});
+        {
+            static const wchar_t* const sizes[] = {L"640x480", L"1280x960", L"1920x1440", L"2560x1920"};
+            const int sc = std::clamp(settings_.scale, 1, 4);
+            std::wstring value = (sc == 1 ? L(L"original", L"original") : std::to_wstring(sc) + L"x") + L" (" + sizes[sc - 1] + L")";
+            if (!settings_.vulkan) value = L(L"só com Vulkan", L"Vulkan only");
+            list.push_back({L(L"Resolução interna", L"Internal resolution"), value, [self](int d) {
+                                if (!self->settings_.vulkan) return;
+                                self->settings_.scale = std::clamp(self->settings_.scale + d, 1, 4);
+                                self->settingsDirty_ = true;
+                            }});
+        }
         std::wstring renderer = settings_.vulkan ? L"Vulkan" : L"Software";
         if (rendererChanged()) renderer += L(L"  (vale ao reiniciar)", L"  (applies on restart)");
         list.push_back({L(L"Renderizador", L"Renderer"), renderer, [self](int) {

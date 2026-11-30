@@ -65,6 +65,16 @@ public:
     virtual ~Backend() = default;
     virtual const char* name() const = 0;
     virtual bool render(const RenderList& list, std::vector<uint32_t>& rgba) = 0;
+    // Internal resolution (IB14): draws the frame at `scale` times its size. `rgba` gets
+    // the native-size pixels (reduced from the large picture) and `high` the large
+    // picture for display (width * scale x height * scale). Backends without it
+    // render at the native size and leave `high` empty.
+    virtual bool renderHigh(const RenderList& list, unsigned scale, std::vector<uint32_t>& rgba,
+                            std::vector<uint32_t>& high) {
+        (void)scale;
+        high.clear();
+        return render(list, rgba);
+    }
 };
 
 } // namespace ib::native::render

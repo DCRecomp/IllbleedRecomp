@@ -188,6 +188,7 @@ int main(int argc, char** argv) {
         ib::port::MeteredPad pad(script);
         m.bus.pad = &pad;
         m.bus.asyncRender = std::getenv("IB_ASYNC_RENDER") != nullptr;
+        if (const char* scale = std::getenv("IB_RENDER_SCALE")) m.bus.renderScale = unsigned(std::atoi(scale));
         RouteFrames sink(output, polls, pending, route.every);
         ib::port::MeteredFrames frames(&sink);
         m.attachFrames(frames);

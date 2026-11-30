@@ -9,6 +9,7 @@
 #include "sh4/cpu.hpp"
 
 #include <array>
+#include <atomic>
 #include <functional>
 #include <future>
 #include <vector>
@@ -60,6 +61,19 @@ public:
     // can observe it (the next render, the field start, a CPU access to the
     // target, or finishRender). Off: each render completes at STARTRENDER.
     bool asyncRender = false;
+    // Internal resolution (IB14): renders by a backend that supports it are drawn at
+    // this many times the native size (1..4). The large picture of the last render is
+    // kept with the VRAM range it was written to; a CPU write there discards it.
+    std::atomic<unsigned> renderScale{1};
+    struct HighFrame {
+        std::vector<uint32_t> rgba;
+        uint32_t width = 0, height = 0, scale = 1, address = 0;
+        uint64_t serial = 0;
+    };
+    // The large picture when the display reads from `address` (FB_R_SOF1), or nullptr.
+    const HighFrame* highFrameAt(uint32_t address) const {
+        return highValid_ && high_.address == (address & 0x7fffff) ? &high_ : nullptr;
+    }
     void finishRender(unsigned reason = 0);
     // Why the CPU waited for a render in flight (0 other, 1 next render,
     // 2 field start, 3 CPU access to the target) and the host time waited.
@@ -157,7 +171,12 @@ private:
     uint32_t renderFirst_ = 0, renderLast_ = 0;
     std::vector<uint8_t> renderVram_;
     std::array<uint32_t, 0x800> renderRegs_{};
-    std::vector<uint32_t> renderPixels_;
+    std::vector<uint32_t> renderPixels_, renderHigh_;
+    unsigned renderJobScale_ = 1;
+    HighFrame high_;
+    bool highValid_ = false;
+    uint32_t highFirst_ = 0, highLast_ = 0;
+    void keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stats, unsigned scale, const pvr::RegisterRead& regs);
     // Field display waiting for the render in flight.
     bool displayPending_ = false, displayOdd_ = false;
     uint64_t displayPendingField_ = 0;
@@ -167,6 +186,7 @@ private:
     double renderJobSeconds_ = 0;
     void touchVram(uint32_t offset) {
         if (renderPending_ && (renderAnywhere_ || (offset >= renderFirst_ && offset < renderLast_))) finishRender(3);
+        if (highValid_ && offset >= highFirst_ && offset < highLast_) highValid_ = false;
     }
     // TA YUV converter: 4:2:0 macroblocks (384 bytes) to YUV422 texels.
     std::array<uint8_t, 384> yuvBlock_{};
