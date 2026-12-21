@@ -460,37 +460,65 @@ void writeFramebuffer(const RegFile& reg, std::vector<uint8_t>& vram, const std:
     // Render to texture (FB_W_SOF1 bit 24): 16-bit texels through the 64-bit
     // path with rounded channels, as the reference does for texture targets.
     const bool texture = reg(FB_W_SOF1) & 0x01000000u;
-    auto q = [&](uint32_t v, unsigned bits) {
-        uint32_t o = v >> (8 - bits);
-        if (texture && o != (0xffu >> (8 - bits))) o += (v >> (7 - bits)) & 1;
-        return o;
-    };
-    auto store8 = [&](uint32_t at, uint8_t v) { vram[at & kVramMask] = v; };
-    auto store16 = [&](uint32_t at, uint16_t v) { store8(at, uint8_t(v)); store8(at + 1, uint8_t(v >> 8)); };
-    auto store32 = [&](uint32_t at, uint32_t v) { store16(at, uint16_t(v)); store16(at + 2, uint16_t(v >> 16)); };
-    auto put16 = [&](uint32_t at, uint16_t v) {
-        if (!texture) { store16(at, v); return; }
-        const uint32_t o = texOffset(at & ~1u);
-        vram[o] = uint8_t(v);
-        vram[o + 1] = uint8_t(v >> 8);
-    };
     if (texture && mode > 3) return; // only 16-bit texture targets exist
-    for (uint32_t y = ymin; y <= ymax; ++y) {
-        for (uint32_t x = xmin; x <= xmax; ++x) {
-            const uint32_t c = rgba[size_t(y) * w + x];
-            const uint32_t r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = c >> 24;
-            const uint32_t at = base + y * pitch + x * bpp;
-            switch (mode) {
-            case 0: put16(at, uint16_t(kbit | q(r,5) << 10 | q(g,5) << 5 | q(b,5))); break;
-            case 1: put16(at, uint16_t(q(r,5) << 11 | q(g,6) << 5 | q(b,5))); break;
-            case 2: put16(at, uint16_t(q(a,4) << 12 | q(r,4) << 8 | q(g,4) << 4 | q(b,4))); break;
-            case 3: put16(at, uint16_t((a >= ((ctrl >> 16) & 255) ? 0x8000 : 0) | q(r,5) << 10 | q(g,5) << 5 | q(b,5))); break;
-            case 4: store8(at, uint8_t(b)); store8(at+1, uint8_t(g)); store8(at+2, uint8_t(r)); break;
-            case 5: store32(at, (ctrl & 0xff00) << 16 | r << 16 | g << 8 | b); break;
-            default: store32(at, a << 24 | r << 16 | g << 8 | b); break;
-            }
+    uint8_t* const memory = vram.data();
+    const uint32_t* const pixels = rgba.data();
+    auto store8 = [=](uint32_t at, uint32_t v) { memory[at & kVramMask] = uint8_t(v); };
+    auto store32 = [=](uint32_t at, uint32_t v) { for (unsigned i = 0; i < 4; ++i) store8(at + i, v >> (8 * i)); };
+    // One loop per format and target: neither changes inside a frame.
+    const auto rows = [&](auto put) {
+        for (uint32_t y = ymin; y <= ymax; ++y) {
+            uint32_t at = base + y * pitch + xmin * bpp;
+            const uint32_t* c = pixels + size_t(y) * w;
+            for (uint32_t x = xmin; x <= xmax; ++x, at += bpp) put(at, c[x] & 255, (c[x] >> 8) & 255, (c[x] >> 16) & 255, c[x] >> 24);
         }
-    }
+    };
+    const auto rows16 = [&](auto target) {
+        static constexpr bool toTexture = decltype(target)::value;
+        const auto q = [](uint32_t v, unsigned bits) {
+            uint32_t o = v >> (8 - bits);
+            if (toTexture && o != (0xffu >> (8 - bits))) o += (v >> (7 - bits)) & 1;
+            return o;
+        };
+        // Linear targets whose rows do not wrap around VRAM: the vectorisable loop.
+        const auto lines = [&](auto colour) {
+            const uint64_t end = uint64_t(base) + uint64_t(ymax) * pitch + uint64_t(xmax + 1) * 2;
+            if (toTexture || std::endian::native != std::endian::little || end > kVramMask + 1ull) return false;
+            for (uint32_t y = ymin; y <= ymax; ++y) {
+                uint8_t* out = memory + base + size_t(y) * pitch;
+                const uint32_t* c = pixels + size_t(y) * w;
+                for (uint32_t x = xmin; x <= xmax; ++x) {
+                    const uint16_t v = uint16_t(colour(c[x] & 255, (c[x] >> 8) & 255, (c[x] >> 16) & 255, c[x] >> 24));
+                    std::memcpy(out + size_t(x) * 2, &v, 2);
+                }
+            }
+            return true;
+        };
+        const auto put16 = [=](uint32_t at, uint32_t v) {
+            if (toTexture) {
+                const uint32_t o = texOffset(at & ~1u);
+                memory[o] = uint8_t(v);
+                memory[o + 1] = uint8_t(v >> 8);
+            } else { store8(at, v); store8(at + 1, v >> 8); }
+        };
+        const uint32_t threshold = (ctrl >> 16) & 255;
+        switch (mode) {
+        case 0: { const auto colour = [=](uint32_t r, uint32_t g, uint32_t b, uint32_t) { return kbit | q(r,5) << 10 | q(g,5) << 5 | q(b,5); };
+                 if (!lines(colour)) rows([=](uint32_t at, uint32_t r, uint32_t g, uint32_t b, uint32_t a) { put16(at, colour(r, g, b, a)); }); break; }
+        case 1: { const auto colour = [=](uint32_t r, uint32_t g, uint32_t b, uint32_t) { return q(r,5) << 11 | q(g,6) << 5 | q(b,5); };
+                 if (!lines(colour)) rows([=](uint32_t at, uint32_t r, uint32_t g, uint32_t b, uint32_t a) { put16(at, colour(r, g, b, a)); }); break; }
+        case 2: { const auto colour = [=](uint32_t r, uint32_t g, uint32_t b, uint32_t a) { return q(a,4) << 12 | q(r,4) << 8 | q(g,4) << 4 | q(b,4); };
+                 if (!lines(colour)) rows([=](uint32_t at, uint32_t r, uint32_t g, uint32_t b, uint32_t a) { put16(at, colour(r, g, b, a)); }); break; }
+        default: { const auto colour = [=](uint32_t r, uint32_t g, uint32_t b, uint32_t a) { return (a >= threshold ? 0x8000u : 0u) | q(r,5) << 10 | q(g,5) << 5 | q(b,5); };
+                 if (!lines(colour)) rows([=](uint32_t at, uint32_t r, uint32_t g, uint32_t b, uint32_t a) { put16(at, colour(r, g, b, a)); }); break; }
+        }
+    };
+    if (mode <= 3) {
+        if (texture) rows16(std::true_type{});
+        else rows16(std::false_type{});
+    } else if (mode == 4) rows([=](uint32_t at, uint32_t r, uint32_t g, uint32_t b, uint32_t) { store8(at, b); store8(at+1, g); store8(at+2, r); });
+    else if (mode == 5) rows([=](uint32_t at, uint32_t r, uint32_t g, uint32_t b, uint32_t) { store32(at, (ctrl & 0xff00) << 16 | r << 16 | g << 8 | b); });
+    else rows([=](uint32_t at, uint32_t r, uint32_t g, uint32_t b, uint32_t a) { store32(at, a << 24 | r << 16 | g << 8 | b); });
 }
 
 using DrawOrder = std::vector<std::pair<const Strip*, uint32_t>>;
@@ -836,31 +864,46 @@ bool readFramebuffer(const RegisterRead& reg, const std::vector<uint8_t>& vram, 
         if (width == modulus && reg(FB_R_SOF2) == reg(FB_R_SOF1) + uint32_t(width * bpp)) { modulus = 0; height *= 2; }
         else addr = oddField ? reg(FB_R_SOF2) : reg(FB_R_SOF1);
     } else if (!((ctrl >> 23) & 1)) height = std::min(height, 240);
-    rgba.assign(size_t(width) * height, 0);
-    auto byte = [&](uint32_t a) { return uint32_t(vram[a & kVramMask]); };
-    auto half = [&](uint32_t a) { return byte(a) | byte(a+1) << 8; };
-    auto pack = [](uint32_t r, uint32_t g, uint32_t b) { return (r & 255) | (g & 255) << 8 | (b & 255) << 16 | 0xff000000u; };
-    size_t o = 0;
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            if (depth == 0) {
-                const uint32_t s = half(addr);
-                rgba[o++] = pack(((s>>10)&31) << 3 | concat, ((s>>5)&31) << 3 | concat, (s&31) << 3 | concat);
-                addr += 2;
-            } else if (depth == 1) {
-                const uint32_t s = half(addr);
-                rgba[o++] = pack((s>>11) << 3 | concat, ((s>>5)&63) << 2 | (concat & 3), (s&31) << 3 | concat);
-                addr += 2;
-            } else if (depth == 3) {
-                rgba[o++] = pack(byte(addr+2), byte(addr+1), byte(addr));
-                addr += 4;
+    rgba.resize(size_t(width) * height);
+    const uint8_t* memory = vram.data();
+    auto byte = [memory](uint32_t a) { return uint32_t(memory[a & kVramMask]); };
+    auto pack = [](uint32_t r, uint32_t g, uint32_t b) { return r | g << 8 | b << 16 | 0xff000000u; };
+    uint32_t* o = rgba.data();
+    // One loop per format: the format does not change inside a frame. A 16-bit row
+    // that does not wrap around VRAM is read directly, so the compiler can vectorise it.
+    const auto rows16 = [&](auto colour) {
+        for (int y = 0; y < height; ++y) {
+            const uint32_t first = addr & kVramMask;
+            if (std::endian::native == std::endian::little && first + uint32_t(width) * 2 <= kVramMask + 1) {
+                const uint8_t* in = memory + first;
+                for (int x = 0; x < width; ++x) {
+                    uint16_t s;
+                    std::memcpy(&s, in + size_t(x) * 2, 2);
+                    o[x] = colour(uint32_t(s));
+                }
             } else {
-                rgba[o++] = pack(byte(addr+2), byte(addr+1), byte(addr));
-                addr += 3;
+                for (int x = 0; x < width; ++x) {
+                    const uint32_t at = addr + uint32_t(x) * 2;
+                    o[x] = colour(byte(at) | byte(at + 1) << 8);
+                }
             }
+            o += width;
+            addr += uint32_t(width) * 2 + uint32_t(modulus * bpp);
         }
-        addr += uint32_t(modulus * bpp);
-    }
+    };
+    const auto rows = [&](auto pixel) {
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x, addr += uint32_t(bpp)) *o++ = pixel(addr);
+            addr += uint32_t(modulus * bpp);
+        }
+    };
+    if (depth == 0) rows16([=](uint32_t s) {
+        return pack(((s>>10)&31) << 3 | concat, ((s>>5)&31) << 3 | concat, (s&31) << 3 | concat);
+    });
+    else if (depth == 1) rows16([=](uint32_t s) {
+        return pack((s>>11) << 3 | concat, ((s>>5)&63) << 2 | (concat & 3), (s&31) << 3 | concat);
+    });
+    else rows([&](uint32_t a) { return pack(byte(a+2), byte(a+1), byte(a)); });
     return true;
 }
 

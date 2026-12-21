@@ -69,7 +69,7 @@ void BootFirmware::copySectors(hh::sh4::Sh4Bus& bus, uint32_t count) {
             return;
         }
         if (r.status != port::ReadStatus::Ok) throw std::runtime_error("GD-ROM sector read failed");
-        for (auto byte : userData) bus.write8(destination_++, byte);
+        for (auto byte : userData) bus.store8(destination_++, byte);
         ++readFad_;
         --remaining_;
         result_[2] += sectorBytes;
@@ -77,8 +77,7 @@ void BootFirmware::copySectors(hh::sh4::Sh4Bus& bus, uint32_t count) {
     status_ = remaining_ ? busy : complete;
 }
 
-void BootFirmware::advance(hh::sh4::Sh4Bus& bus, uint64_t cycles) {
-    clock_ += cycles;
+void BootFirmware::finishReads(hh::sh4::Sh4Bus& bus) {
     while (remaining_ && clock_ >= due_) {
         copySectors(bus, std::min(remaining_, dmaGroup));
         due_ += readDelay(remaining_);

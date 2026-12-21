@@ -11,6 +11,7 @@
 namespace ib::port {
 namespace {
 constexpr uint32_t kSector = 2048;
+constexpr uint32_t kReadAhead = 32 * kSector;
 constexpr char kMagic[8] = {'I', 'B', 'D', 'I', 'S', 'C', '0', '1'};
 
 uint32_t le32(const uint8_t* p) { return uint32_t(p[0] | p[1] << 8 | p[2] << 16 | uint32_t(p[3]) << 24); }
@@ -189,11 +190,19 @@ bool FileTreeDisc::readSector(uint32_t fad, uint8_t* out) {
         if (fad - file.fad < sectors) {
             const uint64_t offset = uint64_t(fad - file.fad) * kSector;
             const size_t want = size_t(std::min<uint64_t>(kSector, file.size - offset));
-            const auto r = native::readLocalFile(root_ / std::filesystem::u8path(file.path), offset,
-                                                 std::span<std::byte>(reinterpret_cast<std::byte*>(out), want));
-            if (r.status == native::ReadStatus::not_found) ++missing_;
-            if (r.bytesRead != want || (r.status != native::ReadStatus::complete && r.status != native::ReadStatus::end_of_file))
-                return false;
+            if (aheadFile_ != file.fad || offset != aheadNext_ || offset + want > aheadOffset_ + ahead_.size()) {
+                ahead_.resize(size_t(std::min<uint64_t>(kReadAhead, file.size - offset)));
+                const auto r = native::readLocalFile(root_ / std::filesystem::u8path(file.path), offset,
+                                                     std::as_writable_bytes(std::span(ahead_)));
+                if (r.status == native::ReadStatus::not_found) ++missing_;
+                const bool read = r.status == native::ReadStatus::complete || r.status == native::ReadStatus::end_of_file;
+                ahead_.resize(read ? std::min(ahead_.size(), size_t(r.bytesRead)) : 0);
+                aheadFile_ = file.fad;
+                aheadOffset_ = offset;
+                if (ahead_.size() < want) return false;
+            }
+            std::copy_n(ahead_.begin() + ptrdiff_t(offset - aheadOffset_), want, out);
+            aheadNext_ = offset + kSector;
             std::fill(out + want, out + kSector, uint8_t(0));
             return true;
         }

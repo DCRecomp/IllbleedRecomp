@@ -14,7 +14,7 @@ constexpr uint32_t TIMER_A = 0x2890, ARMRST = 0x2c00, REG_L = 0x2d00, REG_M = 0x
 constexpr uint32_t kRamMask = (2u << 20) - 1;
 }
 
-Aica::Aica(std::vector<uint8_t>& soundRam) : ram_(soundRam), arm_(*this) {
+Aica::Aica(std::vector<uint8_t>& soundRam) : ram_(soundRam), arm_(*this, soundRam.data(), kRamMask + 1) {
     setReg16(ARMRST, 0x0300);
 }
 

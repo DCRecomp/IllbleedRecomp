@@ -119,8 +119,7 @@ std::string HybridMachine::describe(const std::exception& error) const {
 }
 
 void HybridMachine::attachFrames(port::FrameSink& sink) {
-    bus.onDisplay = [this, &sink](bool odd, const pvr::RegisterRead& regs) {
-        std::vector<uint32_t> pixels;
+    bus.onDisplay = [this, &sink, pixels = std::vector<uint32_t>()](bool odd, const pvr::RegisterRead& regs) mutable {
         int w = 0, h = 0;
         const bool visible = pvr::readFramebuffer(regs, bus.vram, odd, pixels, w, h);
         port::FrameView view;

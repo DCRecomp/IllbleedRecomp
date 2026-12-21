@@ -7,10 +7,13 @@
 #include "legacy/pvr/pvr_render.hpp"
 #include "legacy/pvr/pvr_ta.hpp"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -71,6 +74,51 @@ void testArm() {
     check(cpu.r(8) == 0x77, "arm banked fiq register");
     cpu.step();
     check(cpu.pc() == 0x1038 && (cpu.cpsr() & 0x1f) == 0x13 && cpu.r(8) == 5, "arm fiq return restores mode and bank");
+}
+
+// Words and bytes may use the sound RAM directly; the reference reaches the same RAM
+// only through the bus.
+void testArmDirectRam() {
+    const std::vector<std::vector<uint32_t>> programs = {
+        // Waits for a flag in RAM with a call inside the loop, as a sound driver does.
+        {0xE3A00C02, 0xE5901000, 0xE3510000, 0xEB000002, 0x0AFFFFFB, 0xE2822001, 0xEAFFFFF9, 0xE1A0F00E},
+        // A counter in a register and one in memory.
+        {0xE3A00C02, 0xE2833001, 0xEAFFFFFD},
+        {0xE3A00C02, 0xE5903004, 0xE2833001, 0xE5803004, 0xEAFFFFFB},
+        // Byte and halfword traffic with a turn of 256 iterations, then a self branch.
+        {0xE3A00C02, 0xE3A03C01, 0xE5D04005, 0xE1D050B6, 0xE2533001, 0x1AFFFFFB, 0xEAFFFFFE},
+        // A counter stored as a byte and as a halfword, and read back.
+        {0xE3A00C02, 0xE2833001, 0xE5C03005, 0xE5D04005, 0xE1C030B6, 0xEAFFFFFA},
+        // Two counters that repeat after 12 turns.
+        {0xE3A00C02, 0xE3A03003, 0xE2533001, 0x03A03003, 0xE2544001, 0x43A04003, 0xEAFFFFFA},
+    };
+    for (size_t p = 0; p < programs.size(); ++p) {
+        Memory slow;
+        uint32_t at = 0;
+        for (const uint32_t word : programs[p]) { slow.write32(at, word); at += 4; }
+        Memory other = slow; // the same RAM behind the bus (halfwords) and the pointer
+        auto& ram = other.bytes;
+        ib::aica::Arm7 reference(slow), fast(other, ram.data(), uint32_t(ram.size()));
+        reference.reset();
+        fast.reset();
+        int a = 0, b = 0;
+        bool same = true;
+        for (int sample = 0; sample < 400 && same; ++sample) {
+            if (sample % 37 == 36) { // the SH-4 sets or clears the flag between samples
+                const uint32_t flag = sample % 2;
+                slow.write32(0x200, flag);
+                std::memcpy(&ram[0x200], &flag, 4);
+            }
+            a += 512;
+            b += 512;
+            while (a > 0) a -= int(reference.step());
+            while (b > 0) b -= int(fast.step());
+            same = a == b && reference.pc() == fast.pc() && reference.cpsr() == fast.cpsr() &&
+                   reference.instructions == fast.instructions && ram == slow.bytes;
+            for (unsigned r = 0; r < 15; ++r) same = same && reference.r(r) == fast.r(r);
+        }
+        check(same, ("arm with direct RAM equals the bus, program " + std::to_string(p)).c_str());
+    }
 }
 
 void testAica() {
@@ -172,6 +220,115 @@ void testTaAndRender() {
           "framebuffer readout colours");
 }
 
+// 16-bit frames have a direct loop for rows inside VRAM and a byte loop for frames that
+// wrap around its end: both must give the same image, which has pixels worked out by hand.
+void testFramebufferFormats() {
+    constexpr uint32_t width = 640, height = 32, mask = (8u << 20) - 1;
+    std::vector<uint32_t> pixels(width * height);
+    for (uint32_t i = 0; i < pixels.size(); ++i) pixels[i] = i * 0x9E3779B1u;
+    pixels[0] = 0x80C46A35u;           // A=80 B=C4 G=6A R=35
+    pixels[1] = 0x7FFF07F8u;           // A=7F B=FF G=07 R=F8
+    const uint16_t expected[4][2] = {  // KRGB1555 with K set, RGB565, ARGB4444, ARGB1555 with threshold 80
+        {0x99B8, 0xFC1F}, {0x3358, 0xF83F}, {0x836C, 0x7F0F}, {0x99B8, 0x7C1F}};
+    ib::pvr::RenderStats stats;
+    stats.width = width;
+    stats.height = height;
+    for (uint32_t mode = 0; mode < 4; ++mode) {
+        const std::string name = "framebuffer format " + std::to_string(mode);
+        std::vector<uint8_t> frames[2];
+        std::vector<uint32_t> shown[2];
+        const uint32_t bases[2] = {0x100000, mask + 1 - 1280 * 5 - 6}; // the second one wraps inside a row
+        for (int i = 0; i < 2; ++i) {
+            std::vector<uint8_t> vram(mask + 1);
+            Regs r;
+            r.values = {{0x005f8048, mode | 0x8000u | (0x80u << 16)}, {0x005f804c, 160}, {0x005f8060, bases[i]},
+                        {0x005f8068, (width - 1) << 16}, {0x005f806c, (height - 1) << 16},
+                        {0x005f8044, 1u | ((mode == 1) << 2) | (5u << 4) | (1u << 23)},
+                        {0x005f805c, (width / 2 - 1) | ((height - 1) << 10) | (1u << 20)}, {0x005f8050, bases[i]}};
+            ib::pvr::writeFrame(std::cref(r), vram, pixels, stats);
+            for (uint32_t at = 0; at < width * height * 2; ++at) frames[i].push_back(vram[(bases[i] + at) & mask]);
+            check(size_t(std::count(vram.begin(), vram.end(), 0)) >= vram.size() - width * height * 2,
+                  (name + " stays inside the frame").c_str());
+            int w = 0, h = 0;
+            check(ib::pvr::readFramebuffer(std::cref(r), vram, false, shown[i], w, h) && w == int(width) && h == int(height),
+                  (name + " readout size").c_str());
+        }
+        check(get16(frames[0], 0) == expected[mode][0] && get16(frames[0], 2) == expected[mode][1], (name + " by hand").c_str());
+        check(frames[0] == frames[1], (name + " written across the end of VRAM").c_str());
+        check(shown[0] == shown[1], (name + " read across the end of VRAM").c_str());
+        // 5 is added below each channel: R=6 G=D B=18 in 1555, R=6 G=1A B=18 in 565.
+        if (mode == 0) check(shown[0][0] == 0xFFC56D35u, "framebuffer readout 1555 by hand");
+        if (mode == 1) check(shown[0][0] == 0xFFC56935u, "framebuffer readout 565 by hand");
+    }
+}
+
+// The render in the background reads a copy of VRAM that only takes the changed pages.
+// The reference bus renders at once, from VRAM itself.
+void testBackgroundVram() {
+    auto now = std::make_unique<ib::boot::BootBus>(), later = std::make_unique<ib::boot::BootBus>();
+    later->asyncRender = true;
+    const auto both = [&](uint32_t a, uint32_t v) { now->write32(a, v); later->write32(a, v); };
+    // Background plane at PARAM_BASE + 0x1000; its colour is the picture.
+    both(0xa5001000, 0); both(0xa5001004, 0x20800000u); both(0xa5001008, 0);
+    for (uint32_t i = 0; i < 3; ++i) { both(0xa500100c + 16 * i, 0); both(0xa5001010 + 16 * i, 0); both(0xa5001014 + 16 * i, fbits(0.5f)); }
+    both(0xa05f808c, 0x400u | (1u << 24)); both(0xa05f8088, fbits(0.0001f));
+    both(0xa05f8048, 1); both(0xa05f804c, 160);
+    both(0xa05f8068, 639u << 16); both(0xa05f806c, 479u << 16);
+    both(0xa05f813c, 19u | (14u << 16)); both(0xa05f8098, 1);
+    // The plane is written by the CPU, except in the last frame: its parameters are the red
+    // picture of the frame before (0xf800f800 in every word, so the colour is green 0xf8).
+    const struct { uint32_t plane, target, colour; } frames[] = {
+        {0xa5001000, 0x200000, 0xff0000ff}, {0xa5001000, 0x200000, 0xffffffff},
+        {0xa5001000, 0x400000, 0xff0000ff}, {0xa5001000, 0x200000, 0xffff0000}, {0, 0x400000, 0}};
+    for (const auto& f : frames) {
+        if (f.plane) for (uint32_t i = 0; i < 3; ++i) both(f.plane + 0x18 + 16 * i, f.colour);
+        else both(0xa05f8020, 0x200000); // PARAM_BASE
+        both(0xa05f8060, f.target);
+        both(0xa05f8014, 1); // STARTRENDER
+        later->finishRender();
+        check(now->vram == later->vram, "background render equals the immediate one");
+    }
+    const uint32_t middle = 0x400000 + (200 * 640 + 300) * 2;
+    check(get16(later->vram, middle) == 62u << 5, "background render reads a picture it has just drawn");
+    both(0xa05f8020, 0);
+    for (uint32_t i = 0; i < 3; ++i) both(0xa5001018 + 16 * i, 0xffffffffu);
+
+    // A triangle sent by the store queues in one bus and word by word in the other. The first
+    // unit is cut in two: its beginning is already in the FIFO when the queue sends the rest.
+    const std::vector<std::array<uint32_t, 8>> units = {
+        {(4u << 29) | 2u, 7u << 29, 0x20800000u, 0, 0, 0, 0, 0},
+        {7u << 29, fbits(0), fbits(0), fbits(1), 0, 0, 0xffff0000u, 0},
+        {7u << 29, fbits(640), fbits(0), fbits(1), 0, 0, 0xffff0000u, 0},
+        {(7u << 29) | (1u << 28), fbits(0), fbits(480), fbits(1), 0, 0, 0xffff0000u, 0},
+        {0, 0, 0, 0, 0, 0, 0, 0}};
+    std::vector<uint32_t> words(units.size() * 8);
+    std::memcpy(words.data(), units.data(), words.size() * 4);
+    both(0xa05f8144, 0x80000000u); // TA_LIST_INIT
+    later->write32(0xff000038, 0x10);
+    for (unsigned lead : {8u, 4u}) { // whole units, then units across the FIFO boundary
+        both(0xa05f6900, 0xffffffffu);
+        both(0xa05f8144, 0x80000000u);
+        for (const uint32_t w : words) now->write32(0xb0000000, w);
+        size_t at = lead & 7;
+        for (size_t i = 0; i < at; ++i) later->write32(0xb0000000, words[i]);
+        for (; at + 8 <= words.size(); at += 8) {
+            for (uint32_t i = 0; i < 8; ++i) later->write32(0xe0000000 + 4 * i, words[at + i]);
+            later->prefetch(0xe0000000);
+        }
+        for (; at < words.size(); ++at) later->write32(0xb0000000, words[at]);
+        check((now->read32(0xa05f6900) & (1u << 7)) && now->read32(0xa05f6900) == later->read32(0xa05f6900),
+              "store queue ends the opaque list");
+        both(0xa05f8060, 0x200000);
+        both(0xa05f8014, 1);
+        later->finishRender();
+        check(now->vram == later->vram && get16(later->vram, 0x200000 + (10 * 640 + 10) * 2) == 0xf800,
+              "store queue triangle equals the word by word one");
+        both(0xa05f8060, 0x400000); // an empty frame, so the next triangle has to be drawn again
+        both(0xa05f8014, 1);
+        later->finishRender();
+    }
+}
+
 void testMapleAndG2() {
     ib::boot::BootBus bus;
     hh::sh4::Sh4State cpu;
@@ -201,6 +358,117 @@ void testMapleAndG2() {
     bus.write32(0xa05f7818, 1);
     check(bus.read32(0xa0800100) == 0x11111111u && bus.read32(0xa080011c) == 0x88888888u, "g2 DMA copies to sound RAM");
     check((bus.read32(0xa05f6900) & (1u << 15)) && bus.read32(0xa05f7814) == 0, "g2 DMA end interrupt and auto-disable");
+}
+
+// Time only recomputes the devices when something can happen. A bus that recomputes
+// them at every tick (a control register write does that) is the reference.
+void testCalmTicks() {
+    struct Side {
+        ib::boot::BootBus bus;
+        hh::sh4::Sh4State cpu;
+        std::vector<ib::boot::BootBus::TraceEntry> trace;
+    };
+    auto calm = std::make_unique<Side>(), busy = std::make_unique<Side>();
+    for (Side* s : {calm.get(), busy.get()}) {
+        s->cpu.reset(0x8c010000);
+        s->bus.trace = &s->trace;
+        s->bus.write16(0xffd00004, 0x7531);    // IPRA: a different level for each timer
+        s->bus.write32(0xa05f6930, 0x001fffff); // IML6NRM: every Holly event at level 6
+        s->bus.write32(0xffd80008, 999);        // TCOR0, TCNT0: underflow every 1000 ticks of 16 cycles
+        s->bus.write32(0xffd8000c, 999);
+        s->bus.write16(0xffd80010, 0x0020);     // TCR0: UNIE, peripheral clock / 4
+        s->bus.write8(0xffd80004, 1);           // TSTR: start channel 0
+    }
+    // The interrupts are masked in SR, so the underflow shows in TCR0 only.
+    uint64_t cycle = 0;
+    calm->cpu.sr = busy->cpu.sr = hh::sh4::kSrMD | 0xf0u;
+    while (cycle + 20 < 16000) { calm->bus.tick(calm->cpu, 20); cycle += 20; }
+    check(!(calm->bus.read16(0xffd80010) & 0x100), "timer before its underflow");
+    calm->bus.tick(calm->cpu, 20);
+    check((calm->bus.read16(0xffd80010) & 0x100) && calm->bus.read32(0xffd8000c) == 999, "timer underflow at 16000 cycles");
+    for (uint64_t c = 0; c < 16000; c += 20) busy->bus.tick(busy->cpu, 20);
+
+    // A register written after the next event was computed counts from that write on.
+    auto late = std::make_unique<Side>();
+    late->cpu.reset(0x8c010000);
+    late->cpu.set_sr(hh::sh4::kSrMD);
+    late->bus.write16(0xffd00004, 0x0500);     // IPRA: level 5 for channel 1
+    late->bus.write16(0xffd8001c, 0x0020);     // TCR1: UNIE
+    late->bus.write32(0xffd80018, 99);         // TCNT1: 1600 cycles
+    for (int i = 0; i < 50; ++i) late->bus.tick(late->cpu, 20);
+    late->bus.write8(0xffd80004, 2);           // TSTR: start channel 1
+    for (int i = 0; i < 79; ++i) late->bus.tick(late->cpu, 20);
+    check(late->cpu.pc == 0x8c010000, "no interrupt before the timer started late underflows");
+    late->bus.tick(late->cpu, 20);
+    check(late->cpu.pc == late->cpu.vbr + 0x600 && late->bus.read32(0xff000028) == 0x420,
+          "interrupt of a timer started late, at its cycle");
+
+    uint32_t seed = 0x1234567;
+    const auto next = [&seed](uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+    bool same = true;
+    uint64_t taken = 0;
+    for (uint32_t i = 0; i < 400000 && same; ++i) {
+        const uint32_t action = next(600), value = next(4096), channel = next(3);
+        const bool open = next(4) != 0;
+        for (Side* s : {calm.get(), busy.get()}) {
+            auto& bus = s->bus;
+            if (action == 0) bus.write32(0xffd80008 + 12 * channel, value);
+            else if (action == 1) bus.write32(0xffd8000c + 12 * channel, value);
+            else if (action == 2) bus.write16(0xffd80010 + 12 * channel, uint16_t((value & 3) | (value & 0x20)));
+            else if (action == 3) bus.write8(0xffd80004, uint8_t(value & 7));
+            else if (action == 4) bus.write16(0xffd00004, uint16_t(value * 16));
+            else if (action == 5) bus.write32(0xa05f80cc, (value % 262) | ((value * 7) % 262) << 16);
+            else if (action == 6) bus.write32(0xa05f6900, 0xffffffff);      // acknowledge
+            else if (action == 7) bus.write32(0xa05f6930, value << 3);
+            else if (action < 40 && open && s->cpu.pc == s->cpu.vbr + 0x600) { // the handler returns
+                s->cpu.set_sr(s->cpu.ssr);
+                s->cpu.pc = s->cpu.spc;
+            } else if (action == 41) s->cpu.set_sr(hh::sh4::kSrMD | (value & 0xf0u));
+            if (s == busy.get()) bus.write32(0xff000020, 0); // TRA: no effect on the devices
+            const uint32_t before = s->cpu.pc;
+            s->bus.tick(s->cpu, 20);
+            if (s == calm.get() && s->cpu.pc != before) ++taken;
+        }
+        same = calm->cpu.pc == busy->cpu.pc && calm->cpu.sr == busy->cpu.sr && calm->bus.fields == busy->bus.fields;
+        if (i % 64 == 0) {
+            for (uint32_t c = 0; c < 3; ++c)
+                same = same && calm->bus.read32(0xffd8000c + 12 * c) == busy->bus.read32(0xffd8000c + 12 * c) &&
+                       calm->bus.read16(0xffd80010 + 12 * c) == busy->bus.read16(0xffd80010 + 12 * c);
+            same = same && calm->bus.read32(0xa05f6900) == busy->bus.read32(0xa05f6900) &&
+                   calm->bus.read32(0xff000028) == busy->bus.read32(0xff000028); // INTEVT
+        }
+    }
+    check(same, "calm ticks equal recomputing at every tick");
+    check(taken > 20 && calm->bus.fields >= 2, "the comparison took interrupts and crossed fields");
+    check(!calm->trace.empty() && calm->trace == busy->trace, "the same Holly events at the same cycles");
+}
+
+// load/store reach main RAM directly; every other address must act as readN/writeN.
+void testDirectRam() {
+    ib::boot::BootBus bus;
+    bool same = true;
+    uint32_t value = 0x01020304;
+    for (const uint32_t base : {0x0c000000u, 0x8c000000u, 0xac000000u, 0x0dfffff0u, 0x8f000000u, 0x04001000u, 0xa5001000u, 0x00801000u}) {
+        bus.store32(base + 4, value);
+        same = same && bus.read32(base + 4) == value && bus.load32(base + 4) == value;
+        bus.write32(base + 8, ~value);
+        same = same && bus.load32(base + 8) == ~value && bus.load16(base + 10) == uint16_t(~value >> 16) &&
+               bus.load8(base + 9) == uint8_t(~value >> 8);
+        bus.store16(base + 6, 0xbeef);
+        bus.store8(base + 4, 0x5a);
+        same = same && bus.read16(base + 6) == 0xbeef && bus.read8(base + 4) == 0x5a &&
+               bus.read32(base + 4) == (0xbeef0000u | (value & 0xff00u) | 0x5au);
+        value = value * 3 + 1;
+    }
+    check(same, "direct RAM equals the bus");
+    bus.write32(0x0c000100, 0x11223344);
+    check(bus.load32(0x8d000100) == 0x11223344 && bus.load32(0xaf000100) == 0x11223344, "direct RAM mirrors");
+    const auto refuses = [](auto access) {
+        try { access(); } catch (const std::exception&) { return true; }
+        return false;
+    };
+    check(refuses([&] { bus.load32(0x8c000102); }) && refuses([&] { bus.store16(0x8c000101, 0); }), "misaligned RAM is refused");
+    check(refuses([&] { bus.load32(0xec000100); }), "P4 does not reach RAM");
 }
 
 void testFlash() {
@@ -263,9 +531,14 @@ void testTextureTargetAndFog() {
 
 int main() {
     testArm();
+    testArmDirectRam();
     testAica();
     testTaAndRender();
+    testFramebufferFormats();
+    testBackgroundVram();
     testMapleAndG2();
+    testCalmTicks();
+    testDirectRam();
     testFlash();
     testYuvConverter();
     testTextureTargetAndFog();

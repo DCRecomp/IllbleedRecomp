@@ -136,6 +136,55 @@ Verificação:
   Agora ela usa memória com cache, e uma imagem repetida não é copiada nem enviada de novo à GPU. Com isso, o
   jogo em 4x fica em 60 campos por segundo, sem perda de áudio.
 
+## 0.14.4 — imagem e som travando (21/12/2026)
+
+**Problema.** Três jogadores relataram imagem e som travando na 0.14.3, com processadores mais antigos ou mais
+lentos que o deste PC.
+
+**Causa.** A emulação não terminava cada campo em 16,7 ms. Nos relatos, campos e amostras de som caem na mesma
+proporção, a fila de som esvazia e nenhuma amostra é descartada. O limite é a linha de execução principal do
+processador, e não a placa de vídeo. O tempo ia para custos pequenos repetidos milhões de vezes por segundo:
+- cada leitura e escrita de memória do código do jogo passava por uma chamada virtual;
+- cada conta de ponto flutuante trocava o modo de arredondamento por funções da biblioteca C;
+- o código gerado testava, em cada instrução, uma parada que só os testes usam;
+- o driver de som, os temporizadores e a consulta de interrupções refaziam trabalho a cada passo;
+- a leitura e a cópia do quadro na VRAM iam pixel a pixel, e o disco era lido setor a setor.
+
+**Mudanças.**
+- RAM, RAM de som e VRAM são acessadas direto; registradores continuam no caminho completo.
+- O arredondamento troca só o registrador de controle da CPU, com a mesma implementação para o código gerado e
+  para o executor de referência.
+- O teste de parada só existe com `IB_IMAGE_STOP_CHECKS`, usado pelos testes de replay. Sem ele, pedir uma parada
+  gera um erro.
+- Os dispositivos só são atualizados quando há algo para fazer.
+- Os quadros são convertidos por linha, e o disco é lido em grupos de 32 setores.
+
+**Medição.** `ib_us_perf_route` roda o roteiro de entrada (2.100 campos, Vulkan e render em paralelo) sem esperar o
+relógio. As duas versões foram geradas com o compilador do jogador e alternadas em três rodadas, num
+Ryzen 7 9700X. Tempo por campo, em ms:
+
+| Trecho | 0.14.3 (3 rodadas) | 0.14.4 (3 rodadas) |
+|---|---|---|
+| Campos 1.500 a 2.000 (parte jogável), média | 11,27 / 15,83 / 15,60 | 5,93 / 5,80 / 4,21 |
+| Mesmo trecho, percentil 95 | 15,41 / 18,69 / 22,41 | 6,93 / 6,82 / 6,15 |
+| Roteiro inteiro, média | 8,42 / 11,06 / 11,74 | 4,14 / 4,32 / 4,36 |
+| Campos acima de 16,7 ms, de 2.100 | 35 / 376 / 290 | 2 / 2 / 3 |
+
+No `Illbleed.exe`, com a abertura rodando por 21 s, o tempo de processador caiu de 12,1 s para 5,4 s.
+
+**Resultado igual.** O estado final da máquina, a VRAM e o som produzido têm o mesmo hash nas duas versões, no
+Vulkan com render em paralelo (2.100 campos) e no desenho por software (700 campos).
+
+**Testes.** ctest 57/57. Os testes novos usam valores calculados à mão. Cada um foi conferido com uma cópia do
+código com um defeito colocado de propósito (19 defeitos), e todos os defeitos foram detectados.
+
+**Não verificado.**
+- Os processadores dos relatos não foram testados. Pela proporção medida aqui, dois dos três ficam com folga, e o
+  mais lento fica perto do limite.
+- Só o roteiro de entrada foi medido, não as fases mais pesadas do jogo.
+- Na primeira execução depois de instalar, os primeiros 10 s tiveram falhas de som (44 faltas). Nas execuções
+  seguintes foram 1 ou 2, contra 5 a 11 na 0.14.3.
+
 ## Limitações
 
 - Não conferi na tela os modos tela cheia e sem bordas.

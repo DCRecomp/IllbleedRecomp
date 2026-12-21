@@ -2,6 +2,7 @@
 #include "boot_bus.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +24,7 @@ constexpr uint32_t spgInterrupt = pvr + 0xcc, spgControl = pvr + 0xd0;
 constexpr uint32_t spgLoad = pvr + 0xd8, spgBlank = pvr + 0xdc, spgStatus = pvr + 0x10c;
 constexpr uint64_t fieldCycles = 3333333; // NTSC 60 Hz, 200 MHz SH-4
 constexpr uint64_t secondCycles = 200000000;
+constexpr uint32_t sampleCycles = 4535; // 200 MHz / 44.1 kHz
 constexpr uint32_t tmu = 0x1fd80000, intc = 0x1fd00000;
 constexpr uint32_t ramSize = 16u << 20, vramSize = 8u << 20;
 constexpr uint32_t irqRenderDone = 0x7, irqMaple = 1u << 12, irqAicaDma = 1u << 15, irqCh2 = 1u << 19;
@@ -42,11 +44,24 @@ uint32_t vramOffset(uint32_t p) {
 }
 
 uint32_t load(const std::vector<uint8_t>& memory, size_t offset, unsigned width) {
+    if constexpr (std::endian::native == std::endian::little) {
+        const uint8_t* at = memory.data() + offset;
+        if (width == 4) { uint32_t v; std::memcpy(&v, at, 4); return v; }
+        if (width == 2) { uint16_t v; std::memcpy(&v, at, 2); return v; }
+        return *at;
+    }
     uint32_t value = 0;
     for (unsigned i = 0; i < width; ++i) value |= uint32_t(memory[offset+i]) << (8*i);
     return value;
 }
 void store(std::vector<uint8_t>& memory, size_t offset, unsigned width, uint32_t v) {
+    if constexpr (std::endian::native == std::endian::little) {
+        uint8_t* at = memory.data() + offset;
+        if (width == 4) std::memcpy(at, &v, 4);
+        else if (width == 2) std::memcpy(at, &v, 2);
+        else *at = uint8_t(v);
+        return;
+    }
     for (unsigned i = 0; i < width; ++i) memory[offset+i] = uint8_t(v >> (8*i));
 }
 
@@ -56,7 +71,8 @@ uint64_t mapleCycles(uint32_t bytesIn, uint32_t bytesOut) {
 }
 }
 
-BootBus::BootBus() : ram(ramSize), vram(vramSize), soundRam(2u << 20) {
+BootBus::BootBus() : ram(ramSize), vram(vramSize), soundRam(2u << 20), vramDirty_(vramSize / vramPage, 1) {
+    setRamWindow(ram.data(), ramSize); // never resized
     timers_[0].control = 2;
     // These two PVR values were read at the game entry in Flycast (USA, composite).
     holly(pvr + 0x44) = 0x0d;
@@ -81,6 +97,7 @@ void BootBus::restorePvrRegisters(const uint32_t* words, size_t count) {
         if (p == pvr || p == pvr + 4 || p == spgStatus) continue; // identification and live status
         holly(p) = words[i];
     }
+    calmUntil_ = 0;
 }
 uint32_t BootBus::lineCount() {
     const uint32_t lines = ((holly(spgLoad) >> 16) & 1023) + 1;
@@ -99,7 +116,10 @@ uint16_t BootBus::read16(uint32_t a) { return uint16_t(traceRead(a, 2)); }
 uint32_t BootBus::read32(uint32_t a) { return traceRead(a, 4); }
 void BootBus::write8(uint32_t a, uint8_t v) { traceWrite(a, 1, v); }
 void BootBus::write16(uint32_t a, uint16_t v) { traceWrite(a, 2, v); }
-void BootBus::write32(uint32_t a, uint32_t v) { traceWrite(a, 4, v); }
+void BootBus::write32(uint32_t a, uint32_t v) {
+    if ((a & 0xfc000003u) == 0xe0000000u && !onAccess) { queues_[(a >> 2) & 15] = v; return; } // store queues
+    traceWrite(a, 4, v);
+}
 uint32_t BootBus::traceRead(uint32_t a, unsigned w) {
     const uint32_t v = read(a, w);
     if (onAccess && traced(a)) onAccess(1, w, a, v);
@@ -157,6 +177,7 @@ uint32_t BootBus::read(uint32_t a, unsigned w) {
     if (p == tmu && w == 1) return timerOutput_;
     if (p == tmu + 4 && w == 1) return timerStart_;
     if (p >= tmu+8 && p <= tmu+40) {
+        runTimers();
         const auto& channel = timers_[(p - tmu - 8)/12];
         switch ((p-tmu-8)%12) {
         case 0: if (w == 4) return channel.reload; break;
@@ -194,12 +215,13 @@ void BootBus::write(uint32_t a, unsigned w, uint32_t v) {
     if (external && p >= 0x00800000 && p < 0x01000000) { store(soundRam,p & 0x1fffff,w,v); return; }
     if (external && p >= 0x00700000 && p < 0x00708000) {
         if (p == 0x00702c00 && w == 4) soundControl_ = v;
+        calmUntil_ = 0;
         if (soundCpu) { soundCpu->writeRegister(p & 0x7fff, w, v); return; }
         if (p == 0x00702c00 && w == 4) return;
         unsupported(a,w,true);
     }
     if (external && p >> 26 == 1) {
-        touchVram(vramOffset(p)); store(vram,vramOffset(p),w,v); ++vramWrites; return;
+        dirtyVram(vramOffset(p)); store(vram,vramOffset(p),w,v); ++vramWrites; return;
     }
     if (a >= 0x7c000000 && a < 0x80000000) {
         if (ccr_ & 0x20)
@@ -214,6 +236,9 @@ void BootBus::write(uint32_t a, unsigned w, uint32_t v) {
     }
     if ((a & 0xfc000000) == 0xe0000000 && w == 4) { queues_[(a >> 2)&15] = v; return; }
     if (a >= 0xf0000000 && a < 0xf8000000) return;
+    // From here on: registers that can start a device or change the interrupt level.
+    if (p >= tmu && p <= tmu + 40) runTimers(); // up to now with the old setting
+    calmUntil_ = 0;
     if (p == 0x1f000010 && w == 4) {
         if (v & 1) unsupported(a,w,true); // MMU translation is outside this boot path.
         mmucr_ = v & ~4u;
@@ -303,7 +328,7 @@ void BootBus::yuvWrite(uint32_t v) {
 void BootBus::yuvMacroblock() {
     const uint8_t* uv = yuvBlock_.data();
     const uint8_t* y = yuvBlock_.data() + 128;
-    auto put = [&](uint32_t offset, uint8_t value) { touchVram(vramOffset(0x04000000u | ((yuvDest_ + offset) & (vramSize - 1)))); vram[vramOffset(0x04000000u | ((yuvDest_ + offset) & (vramSize - 1)))] = value; };
+    auto put = [&](uint32_t offset, uint8_t value) { dirtyVram(vramOffset(0x04000000u | ((yuvDest_ + offset) & (vramSize - 1)))); vram[vramOffset(0x04000000u | ((yuvDest_ + offset) & (vramSize - 1)))] = value; };
     const struct { uint32_t uv, y, out; } quads[4] = {
         {0, 0, 0}, {4, 64, 16}, {32, 128, yuvWidth_ * 16}, {36, 192, yuvWidth_ * 16 + 16}};
     for (const auto& q : quads) {
@@ -341,7 +366,7 @@ void BootBus::taWrite(uint32_t p, uint32_t v) {
 void BootBus::textureWrite(uint32_t p, unsigned w, uint32_t v) {
     const bool path64 = p & 0x02000000 ? holly(lmMode1) == 0 : holly(lmMode0) == 0;
     const uint32_t target = (p & 0x00ffffff) | (path64 ? 0x04000000u : 0x05000000u);
-    touchVram(vramOffset(target));
+    dirtyVram(vramOffset(target));
     store(vram, vramOffset(target), w, v);
     ++vramWrites;
 }
@@ -488,6 +513,8 @@ void BootBus::finishRender(unsigned reason) {
         return i < renderRegs_.size() ? renderRegs_[i] : 0u;
     };
     pvr::writeFrame(regs, vram, renderPixels_, renderStats_);
+    if (renderAnywhere_) std::fill(vramDirty_.begin(), vramDirty_.end(), uint8_t(1));
+    else for (uint32_t at = renderFirst_ / vramPage; at * vramPage < renderLast_; ++at) vramDirty_[at] = 1;
     keepHigh(renderHigh_, renderStats_, renderJobScale_, regs);
     completeRender(renderStats_, renderJobSeconds_);
     if (displayPending_) {
@@ -505,6 +532,13 @@ void BootBus::showDisplay(uint64_t field, bool odd, const std::array<uint32_t, 0
     });
 }
 
+void BootBus::copyVram() {
+    if (renderVram_.size() != vram.size()) renderVram_ = vram;
+    else for (size_t i = 0; i < vramDirty_.size(); ++i)
+        if (vramDirty_[i]) std::memcpy(renderVram_.data() + i * vramPage, vram.data() + i * vramPage, vramPage);
+    std::fill(vramDirty_.begin(), vramDirty_.end(), uint8_t(0));
+}
+
 void BootBus::startRender() {
     finishRender(1);
     auto list = ta_.take();
@@ -518,13 +552,14 @@ void BootBus::startRender() {
         const unsigned scale = renderScale.load();
         const auto stats = pvr::renderPixels(list, read, vram, renderBackend, pixels, scale, &high);
         pvr::writeFrame(read, vram, pixels, stats);
+        std::fill(vramDirty_.begin(), vramDirty_.end(), uint8_t(1));
         keepHigh(high, stats, scale, read);
         completeRender(stats, std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
         return;
     }
     // The frame reads a copy of VRAM and of the PVR registers taken now.
     for (uint32_t i = 0; i < renderRegs_.size(); ++i) renderRegs_[i] = holly(pvr + 4 * i);
-    renderVram_ = vram;
+    copyVram();
     const auto regs = [this](uint32_t r) {
         const uint32_t i = (r - pvr) / 4;
         return i < renderRegs_.size() ? renderRegs_[i] : 0u;
@@ -561,46 +596,51 @@ void BootBus::prefetch(uint32_t a) {
     if ((a & 0xfc000000) != 0xe0000000) return;
     const unsigned queue = (a >> 5) & 1;
     const uint32_t target = (qacr_[queue] << 24) | (a & 0x03ffffe0);
+    if (target >> 26 == 4 && !(target & 0x01800000) && !taWords_ && !onAccess) { // a whole unit for the TA
+        raise(ta_.write(&queues_[8 * queue]));
+        return;
+    }
     for (unsigned i=0; i<8; ++i) write32(target+4*i, queues_[8*queue+i]);
 }
 
-void BootBus::tick(hh::sh4::Sh4State& s, unsigned n) {
-    // Called after every compiled block: the arithmetic below avoids 64-bit
-    // divisions (the field position and the sample phase are kept as counters).
-    const uint64_t before = cycles_;
-    cycles_ += n;
-    if (soundCpu) {
-        soundPhase_ += n;
-        if (soundPhase_ >= 4535) { // a sample boundary: measured
-            soundPhase_ %= 4535;
-            const auto started = std::chrono::steady_clock::now();
-            soundCpu->run(n);
-            soundSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-        } else soundCpu->run(n);
-        holly(irqStatus + 4) = soundCpu->mainInterrupt() ? 2u : 0u;
-    }
-    while (const auto kind = events_.takeDue(cycles_)) runEvent(uint32_t(*kind));
-    unsigned priority = 0;
-    uint32_t event = 0;
-    for (unsigned i=0; i<timers_.size(); ++i) {
+void BootBus::runTimers() {
+    const uint64_t elapsed = cycles_ - timersAt_;
+    timersAt_ = cycles_;
+    if (!elapsed) return;
+    for (unsigned i = 0; i < timers_.size(); ++i) {
         auto& t = timers_[i];
         const unsigned source = t.control & 7;
-        if ((timerStart_ & (1u<<i)) && source < 5) {
-            const unsigned shift = 4 + 2 * source; // divider 16 << (2 * source)
-            const uint64_t total = uint64_t(t.remainder) + n;
-            const uint64_t ticks = total >> shift;
-            t.remainder = unsigned(total & ((1u << shift) - 1));
-            if (ticks <= t.count) t.count -= uint32_t(ticks);
-            else {
-                t.control |= 0x100;
-                t.count = t.reload - uint32_t((ticks-t.count-1) % (uint64_t(t.reload)+1));
-            }
-        }
-        if ((t.control & 0x120) == 0x120) {
-            const unsigned level = (intc_[1] >> (12-i*4)) & 15;
-            if (level > priority) { priority = level; event = 0x400+i*0x20; }
+        if (!(timerStart_ & (1u << i)) || source >= 5) continue;
+        const unsigned shift = 4 + 2 * source; // divider 16 << (2 * source)
+        const uint64_t total = uint64_t(t.remainder) + elapsed;
+        const uint64_t ticks = total >> shift;
+        t.remainder = unsigned(total & ((1u << shift) - 1));
+        if (ticks <= t.count) t.count -= uint32_t(ticks);
+        else {
+            t.control |= 0x100;
+            t.count = t.reload - uint32_t((ticks - t.count - 1) % (uint64_t(t.reload) + 1));
         }
     }
+}
+
+// The devices up to the current cycle, then the next cycle at which one of them can
+// act. The caller added the `n` cycles of the last block; nothing was due before it.
+void BootBus::runDevices(unsigned n) {
+    const uint64_t before = cycles_ - n;
+    if (soundCpu) {
+        const uint64_t elapsed = cycles_ - soundAt_;
+        soundPhase_ += uint32_t(elapsed);
+        if (soundPhase_ >= sampleCycles) { // a sample boundary: measured
+            soundPhase_ %= sampleCycles;
+            const auto started = std::chrono::steady_clock::now();
+            soundCpu->run(elapsed);
+            soundSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        } else soundCpu->run(elapsed);
+        holly(irqStatus + 4) = soundCpu->mainInterrupt() ? 2u : 0u;
+    }
+    soundAt_ = cycles_;
+    while (const auto kind = events_.takeDue(cycles_)) runEvent(uint32_t(*kind));
+    runTimers();
     // Line interrupts: the cycle of each line inside the field, recomputed
     // only when SPG_VBLANK_INT or the line count changes.
     const uint32_t lines = lineCount(), lineRegister = holly(spgInterrupt);
@@ -619,28 +659,14 @@ void BootBus::tick(hh::sh4::Sh4State& s, unsigned n) {
         if (due <= cycles_) raise(8u << i);
     }
     // Field boundary: display callback with the parity of the field just started.
-    if (cycles_ >= fieldStart_ + fieldCycles) {
-        fieldStart_ += fieldCycles;
-        ++fieldIndex_;
-        ++fields;
-        const bool odd = (fieldIndex_ & 1) != 0;
-        if (onVblank) {
-            finishRender(2); // the callback reads VRAM now
-            onVblank(odd);
-        }
-        if (onDisplay) {
-            if (displayPending_) finishRender(2); // at most one field late
-            std::array<uint32_t, 0x800> regs;
-            for (uint32_t i = 0; i < regs.size(); ++i) regs[i] = holly(pvr + 4 * i);
-            if (renderPending_) {
-                displayPending_ = true;
-                displayOdd_ = odd;
-                displayPendingField_ = fields;
-                displayRegs_ = regs;
-            } else {
-                showDisplay(fields, odd, regs);
-            }
-        }
+    if (cycles_ >= fieldStart_ + fieldCycles) startField();
+
+    unsigned priority = 0;
+    uint32_t event = 0;
+    for (unsigned i = 0; i < timers_.size(); ++i) {
+        if ((timers_[i].control & 0x120) != 0x120) continue;
+        const unsigned level = (intc_[1] >> (12 - i * 4)) & 15;
+        if (level > priority) { priority = level; event = 0x400 + i * 0x20; }
     }
     for (unsigned level : {6u,4u,2u}) {
         if (level <= priority) break;
@@ -649,14 +675,56 @@ void BootBus::tick(hh::sh4::Sh4State& s, unsigned n) {
                                  (holly(irqStatus + 8) & holly(mask + 8));
         if (pending) { priority = level; event = 0x3e0-0x20*level; break; }
     }
-    if (!(s.sr & hh::sh4::kSrBL) && priority > ((s.sr >> 4)&15)) {
-        intevt_ = event;
-        s.ssr = s.sr;
-        s.spc = s.pc;
-        s.sgr = s.r[15];
-        s.set_sr(s.sr | hh::sh4::kSrBL | hh::sh4::kSrRB | hh::sh4::kSrMD);
-        s.pc = s.vbr + 0x600;
+    irqPriority_ = priority;
+    irqEvent_ = event;
+
+    calmUntil_ = fieldStart_ + fieldCycles;
+    const auto until = [this](uint64_t cycle) { calmUntil_ = std::min(calmUntil_, cycle); };
+    if (soundCpu) until(cycles_ + sampleCycles - soundPhase_);
+    if (const auto next = events_.next()) until(*next);
+    for (unsigned i = 0; i < timers_.size(); ++i) {
+        const auto& t = timers_[i];
+        const unsigned source = t.control & 7;
+        if ((timerStart_ & (1u << i)) && source < 5)
+            until(cycles_ + ((uint64_t(t.count) + 1) << (4 + 2 * source)) - t.remainder);
     }
+    for (const uint64_t at : spgAt_) {
+        if (at == UINT64_MAX) continue;
+        const uint64_t due = fieldStart_ + at;
+        until(due > cycles_ ? due : due + fieldCycles);
+    }
+}
+
+void BootBus::startField() {
+    fieldStart_ += fieldCycles;
+    ++fieldIndex_;
+    ++fields;
+    const bool odd = (fieldIndex_ & 1) != 0;
+    if (onVblank) {
+        finishRender(2); // the callback reads VRAM now
+        onVblank(odd);
+    }
+    if (!onDisplay) return;
+    if (displayPending_) finishRender(2); // at most one field late
+    std::array<uint32_t, 0x800> regs;
+    for (uint32_t i = 0; i < regs.size(); ++i) regs[i] = holly(pvr + 4 * i);
+    if (renderPending_) {
+        displayPending_ = true;
+        displayOdd_ = odd;
+        displayPendingField_ = fields;
+        displayRegs_ = regs;
+    } else {
+        showDisplay(fields, odd, regs);
+    }
+}
+
+void BootBus::acceptInterrupt(hh::sh4::Sh4State& s) {
+    intevt_ = irqEvent_;
+    s.ssr = s.sr;
+    s.spc = s.pc;
+    s.sgr = s.r[15];
+    s.set_sr(s.sr | hh::sh4::kSrBL | hh::sh4::kSrRB | hh::sh4::kSrMD);
+    s.pc = s.vbr + 0x600;
 }
 
 } // namespace ib::boot

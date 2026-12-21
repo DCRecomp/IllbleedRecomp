@@ -14,7 +14,12 @@ using namespace hh::sh4;
 using ib::codegen::hex;
 namespace fs = std::filesystem;
 constexpr unsigned pageWords = 128, partWords = 8192;
-constexpr auto preamble = "#include \"sh4/image.hpp\"\n#include \"sh4/mac.hpp\"\n#include \"sh4/fpu_ops.hpp\"\n#include <stdexcept>\nnamespace ib::image {\nusing namespace hh::sh4;\n";
+constexpr auto preamble = "#include \"sh4/image.hpp\"\n#include \"sh4/mac.hpp\"\n#include \"sh4/fpu_ops.hpp\"\n#include <stdexcept>\n"
+    // One test per instruction: only the replay tests stop inside a block.
+    "#ifdef IB_IMAGE_STOP_CHECKS\n"
+    "#define IB_STOP_AT(offset) if (stop == offset) { s.pc = alias + offset; s.set_t(t); return; }\n"
+    "#else\n#define IB_STOP_AT(offset)\n#endif\n"
+    "namespace ib::image {\nusing namespace hh::sh4;\n";
 constexpr auto parameters = "(Sh4State& s, Sh4Bus& bus, unsigned index, std::uint32_t alias, std::uint32_t stop)";
 
 std::ofstream output(const fs::path& path) {
@@ -35,7 +40,7 @@ void emitAt(std::ostream& out, std::ostream& branches, const std::vector<uint16_
         out << "s.set_t(t); s.pc = " << address(pc) << "; throw std::runtime_error(\"" << message << "\");\n";
     };
     out << "case " << i % pageWords << ": {\n";
-    out << "if (stop == " << pc << "u) { s.pc = " << address(pc) << "; s.set_t(t); return; }\n";
+    out << "IB_STOP_AT(" << pc << "u)\n";
     if (!info) {
         ++counts.illegal;
         fault("illegal SH-4 instruction");
@@ -105,7 +110,7 @@ void generate(const std::vector<uint16_t>& words, const fs::path& dir) {
         out << preamble;
         for (auto page = first; page < last; page += pageWords) {
             const auto end = std::min(last, page + pageWords);
-            out << "static void page_" << page / pageWords << parameters << " {\n"
+            out << "void page_" << page / pageWords << parameters << " {\n"
                 << "auto& r = s.r; bool t = s.t();\nswitch (index % " << pageWords << ") {\n";
             for (auto i = page; i < end; ++i) {
                 try { emitAt(out, branches, words, i, counts); }
@@ -113,20 +118,19 @@ void generate(const std::vector<uint16_t>& words, const fs::path& dir) {
             }
             out << "}\ns.pc = alias + " << hex(end * 2) << "; s.set_t(t);\n}\n";
         }
-        out << "void part_" << part << parameters << " {\nswitch(index / " << pageWords << ") {\n";
-        for (auto page = first; page < last; page += pageWords)
-            out << "case " << page / pageWords << ": return page_" << page / pageWords << "(s,bus,index,alias,stop);\n";
-        out << "}\n}\n}\n";
+        out << "}\n";
         out.close();
-        router << "void part_" << part << parameters << ";\n";
     }
+    // One table of page functions: a block costs one indirect call and one jump.
+    for (unsigned page = 0; page * pageWords < total; ++page) router << "void page_" << page << parameters << ";\n";
+    router << "using Page = void(*)" << parameters << ";\nstatic constexpr Page pages[] = {\n";
+    for (unsigned page = 0; page * pageWords < total; ++page) router << "page_" << page << ",\n";
+    router << "};\n";
     router << "bool runBlock(Sh4State& s, Sh4Bus& bus, std::uint32_t base, std::uint32_t stopBefore) {\n"
+           << "#ifndef IB_IMAGE_STOP_CHECKS\nif (stopBefore != UINT32_MAX) throw std::logic_error(\"image built without stop checks\");\n#endif\n"
            << "if ((base & 3u) || s.pc < base) return false;\n"
            << "const unsigned offset = s.pc - base;\nif ((offset & 1u) || offset >= " << hex(total * 2) << ") return false;\n"
-           << "switch(offset / " << partWords * 2 << ") {\n";
-    for (unsigned i = 0; i < total; i += partWords)
-        router << "case " << i / partWords << ": part_" << i / partWords << "(s,bus,offset / 2,base,stopBefore-base); return true;\n";
-    router << "}\nreturn false;\n}\n}\n";
+           << "pages[offset / " << pageWords * 2 << "](s,bus,offset / 2,base,stopBefore-base);\nreturn true;\n}\n}\n";
     router.close();
     branches.close();
     auto report = output(dir / "coverage.pending");

@@ -139,6 +139,13 @@ void testFileTreeDisc() {
     const auto r = disc.read(1000, 3, out);
     check(r.status == ReadStatus::Ok && r.sectors == 3 && std::memcmp(out.data(), content.data(), 5000) == 0 &&
           out[5000] == 0 && out[3 * 2048 - 1] == 0, "file disc file sectors, last one padded with zeros");
+    // Sector by sector (read-ahead), in order, backwards and again after a jump.
+    for (const uint32_t fad : {1000u, 1001u, 1002u, 1001u, 1002u, 1000u, 1001u}) {
+        std::fill(out.begin(), out.end(), uint8_t(0xee));
+        const size_t at = size_t(fad - 1000) * 2048, bytes = std::min<size_t>(2048, 5000 - at);
+        check(disc.read(fad, 1, out).status == ReadStatus::Ok && std::memcmp(out.data(), content.data() + at, bytes) == 0 &&
+              (bytes == 2048 || (out[bytes] == 0 && out[2047] == 0)), "file disc single sectors");
+    }
     check(disc.read(1050, 1, out).status == ReadStatus::Ok && out[0] == 0 && out[2047] == 0, "file disc unmapped sector");
     check(disc.read(1200, 1, out).status == ReadStatus::OutOfRange, "file disc outside the data tracks");
     writeFile(3000); // short file

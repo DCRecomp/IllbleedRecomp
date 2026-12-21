@@ -48,6 +48,13 @@ private:
     std::filesystem::path root_;
     DiscIndex index_;
     uint64_t missing_ = 0;
+    // Read-ahead: the game asks for one sector at a time, and each request would
+    // otherwise open the file again. Holds bytes of the file at FAD `aheadFile_`
+    // and serves only the sector that follows the last one read, so a repeated
+    // read sees the file as it is now.
+    std::vector<uint8_t> ahead_;
+    uint32_t aheadFile_ = 0;
+    uint64_t aheadOffset_ = 0, aheadNext_ = 0;
     bool readSector(uint32_t fad, uint8_t* out);
 };
 
