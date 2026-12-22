@@ -1906,6 +1906,69 @@ void testFpuRounding(TestBus& bus) {
     c.set_fpscr(c.fpscr & ~kFpscrRM);
     fpu::arith(c, fpu::Arith::div, 2, 1);
     CHECK("fdiv RM=00 mais proximo", c.fr[2] == 0xBF124925u);
+
+    // Every operation in both modes. The exact results fall between two neighbours:
+    // 1+3*2^-25, 1-2^-25 (closer to 1), 1.5*(1+2^-23) (a tie, to even), 1/3 and
+    // sqrt(5), whose fraction goes on after 0x4001E3779B97F4A7 with C15F.
+    using fpu::Arith;
+    struct Single { Arith op; uint32_t a, b, zero, nearest; };
+    const Single singles[] = {
+        {Arith::add, 0x3F800000u, 0x33C00000u, 0x3F800000u, 0x3F800001u},
+        {Arith::add, 0xBF800000u, 0xB3C00000u, 0xBF800000u, 0xBF800001u},
+        {Arith::sub, 0x3F800000u, 0x33000000u, 0x3F7FFFFFu, 0x3F800000u},
+        {Arith::mul, 0x3FC00000u, 0x3F800001u, 0x3FC00001u, 0x3FC00002u},
+        {Arith::div, 0x3F800000u, 0x40400000u, 0x3EAAAAAAu, 0x3EAAAAABu},
+    };
+    struct Double { Arith op; uint64_t a, b, zero, nearest; };
+    const Double doubles[] = {
+        {Arith::add, 0x3FF0000000000000u, 0x3CA8000000000000u, 0x3FF0000000000000u, 0x3FF0000000000001u},
+        {Arith::sub, 0x3FF0000000000000u, 0x3C90000000000000u, 0x3FEFFFFFFFFFFFFFu, 0x3FF0000000000000u},
+        {Arith::mul, 0x3FF8000000000000u, 0x3FF0000000000001u, 0x3FF8000000000001u, 0x3FF8000000000002u},
+        {Arith::div, 0x3FF0000000000000u, 0x4024000000000000u, 0x3FB9999999999999u, 0x3FB999999999999Au},
+    };
+    const auto bits = [](double v) { return std::bit_cast<uint64_t>(v); };
+    for (const uint32_t rm : {1u, 0u}) {
+        const uint32_t control = (c.fpscr & ~(kFpscrRM | kFpscrPR)) | rm;
+        c.set_fpscr(control);
+        for (const auto& t : singles) {
+            c.fr[2] = t.a;
+            c.fr[1] = t.b;
+            fpu::arith(c, t.op, 2, 1);
+            CHECK(rm ? "simples RM=01" : "simples RM=00", c.fr[2] == (rm ? t.zero : t.nearest));
+        }
+        c.fr[2] = 0x40A00000u; // 5
+        fpu::sqrt(c, 2);
+        CHECK(rm ? "fsqrt RM=01" : "fsqrt RM=00", c.fr[2] == (rm ? 0x400F1BBCu : 0x400F1BBDu));
+        c.set_fpscr(control | kFpscrPR);
+        for (const auto& t : doubles) {
+            c.set_dr(2, std::bit_cast<double>(t.a));
+            c.set_dr(4, std::bit_cast<double>(t.b));
+            fpu::arith(c, t.op, 2, 4);
+            CHECK(rm ? "duplo RM=01" : "duplo RM=00", bits(c.get_dr(2)) == (rm ? t.zero : t.nearest));
+        }
+        c.set_dr(2, 5.0);
+        fpu::sqrt(c, 2);
+        CHECK(rm ? "fsqrt duplo RM=01" : "fsqrt duplo RM=00",
+              bits(c.get_dr(2)) == (rm ? 0x4001E3779B97F4A7u : 0x4001E3779B97F4A8u));
+    }
+    // The host mode is back to nearest after an operation in RM=01.
+    c.set_fpscr((c.fpscr & ~(kFpscrRM | kFpscrPR)) | 1u);
+    c.fr[2] = 0x3F800000u;
+    c.fr[1] = 0x33C00000u;
+    fpu::arith(c, Arith::add, 2, 1);
+    volatile float one = 1.0f, small = std::bit_cast<float>(0x33C00000u);
+    const float host = one + small;
+    CHECK("modo do computador restaurado", std::bit_cast<uint32_t>(host) == 0x3F800001u);
+
+    // FPSCR.DN: a denormal operand counts as zero with its sign.
+    const uint32_t denormal = 0x80000001u;
+    for (const bool flush : {true, false}) {
+        c.set_fpscr((c.fpscr & ~(kFpscrRM | kFpscrPR | kFpscrDN)) | (flush ? uint32_t(kFpscrDN) : 0u));
+        c.fr[2] = denormal;
+        c.fr[1] = 0x4B800000u; // 2^24
+        fpu::arith(c, Arith::mul, 2, 1);
+        CHECK("fmul com denormal", c.fr[2] == (flush ? 0x80000000u : 0x80000000u + (2u << 23))); // -2^-149 * 2^24 = -2^-125
+    }
 }
 
 // tst/and/or/xor #imm,R0 use the immediate zero-extended (SLEIGH U_0), while

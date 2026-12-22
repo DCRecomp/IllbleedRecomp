@@ -89,7 +89,7 @@ void Arm7::exception(uint32_t mode, uint32_t vector, uint32_t ret, bool disableF
     r_[15] = vector;
 }
 
-uint32_t Arm7::load32(uint32_t a) { return ror(bus_.read32(a & ~3u), (a & 3) * 8); }
+uint32_t Arm7::load32(uint32_t a) { return ror(read32(a & ~3u), (a & 3) * 8); }
 
 unsigned Arm7::step() {
     if (fiq_ && !(cpsr_ & F)) {
@@ -97,17 +97,22 @@ unsigned Arm7::step() {
         return 3;
     }
     const uint32_t addr = r_[15];
-    const uint32_t instr = bus_.read32(addr);
+    const uint32_t instr = read32(addr);
     r_[15] = addr + 4;
     ++instructions;
     if (!condition(instr >> 28)) return 1;
+    // Loads, stores, block transfers and branches first: they are most of the driver,
+    // and none of the encodings below has bits 26-27 set.
+    if (!(instr & 0x0c000000)) {
+        if ((instr & 0x02000090) != 0x00000090 && (instr & 0x01900000) != 0x01000000) return dataProcessing(instr);
+    } else return transfer(instr, addr);
     if ((instr & 0x0fc000f0) == 0x00000090) return multiply(instr);
     if ((instr & 0x0f8000f0) == 0x00800090) return multiplyLong(instr);
     if ((instr & 0x0fb00ff0) == 0x01000090) { // SWP / SWPB
         const unsigned rn = (instr >> 16) & 15, rd = (instr >> 12) & 15, rm = instr & 15;
         const uint32_t a = r_[rn], src = r_[rm];
-        if (instr & (1u << 22)) { const uint8_t old = bus_.read8(a); bus_.write8(a, uint8_t(src)); r_[rd] = old; }
-        else { const uint32_t old = load32(a); bus_.write32(a & ~3u, src); r_[rd] = old; }
+        if (instr & (1u << 22)) { const uint8_t old = read8(a); write8(a, uint8_t(src)); r_[rd] = old; }
+        else { const uint32_t old = load32(a); write32(a & ~3u, src); r_[rd] = old; }
         return 4;
     }
     if ((instr & 0x0e000090) == 0x00000090 && (instr & 0x60)) return halfwordTransfer(instr);
@@ -125,8 +130,11 @@ unsigned Arm7::step() {
         else setCpsr((cpsr_ & ~mask) | (value & mask));
         return 1;
     }
+    return dataProcessing(instr);
+}
+
+unsigned Arm7::transfer(uint32_t instr, uint32_t addr) {
     switch ((instr >> 25) & 7) {
-    case 0: case 1: return dataProcessing(instr);
     case 2: case 3:
         if ((instr & 0x02000010) == 0x02000010) { // undefined media space
             ++undefined;
@@ -260,15 +268,15 @@ unsigned Arm7::singleTransfer(uint32_t instr) {
     const uint32_t moved = up ? base + offset : base - offset;
     const uint32_t a = pre ? moved : base;
     if (load) {
-        const uint32_t v = byte ? bus_.read8(a) : load32(a);
+        const uint32_t v = byte ? read8(a) : load32(a);
         if (!pre || wb) r_[rn] = moved;
         if (rd == 15) { r_[15] = v & ~3u; return 5; }
         r_[rd] = v;
         return 3;
     }
     const uint32_t v = this->reg(rd, 12);
-    if (byte) bus_.write8(a, uint8_t(v));
-    else bus_.write32(a & ~3u, v);
+    if (byte) write8(a, uint8_t(v));
+    else write32(a & ~3u, v);
     if (!pre || wb) r_[rn] = moved;
     return 2;
 }
@@ -284,7 +292,7 @@ unsigned Arm7::halfwordTransfer(uint32_t instr) {
     if (load) {
         uint32_t v;
         if (sh == 1) v = bus_.read16(a & ~1u);
-        else if (sh == 2) v = uint32_t(int32_t(int8_t(bus_.read8(a))));
+        else if (sh == 2) v = uint32_t(int32_t(int8_t(read8(a))));
         else v = uint32_t(int32_t(int16_t(bus_.read16(a & ~1u))));
         if (!pre || wb) r_[rn] = moved;
         if (rd == 15) r_[15] = v & ~3u; else r_[rd] = v;
@@ -314,7 +322,7 @@ unsigned Arm7::blockTransfer(uint32_t instr) {
         if (wb) r_[rn] = final;
         for (unsigned i = 0; i < 16; ++i) {
             if (!(list & (1u << i))) continue;
-            const uint32_t v = bus_.read32(a & ~3u);
+            const uint32_t v = read32(a & ~3u);
             a += 4;
             if (i == 15) {
                 r_[15] = v & ~3u;
@@ -327,7 +335,7 @@ unsigned Arm7::blockTransfer(uint32_t instr) {
             if (!(list & (1u << i))) continue;
             uint32_t v = i == 15 ? r_[15] + 8 : r_[i];
             if (i == rn && !first && wb) v = final;
-            bus_.write32(a & ~3u, v);
+            write32(a & ~3u, v);
             a += 4;
             first = false;
         }

@@ -19,16 +19,16 @@ static std::string address(std::uint32_t value, bool mapped) {
 // Loads sign-extend bytes and words to 32 bits, as the SH-4 does.
 std::string load(unsigned unit, const std::string& address) {
     if (unit == 1)
-        return "static_cast<std::uint32_t>(static_cast<std::int8_t>(bus.read8(" + address + ")))";
+        return "static_cast<std::uint32_t>(static_cast<std::int8_t>(bus.load8(" + address + ")))";
     if (unit == 2)
-        return "static_cast<std::uint32_t>(static_cast<std::int16_t>(bus.read16(" + address + ")))";
-    return "bus.read32(" + address + ")";
+        return "static_cast<std::uint32_t>(static_cast<std::int16_t>(bus.load16(" + address + ")))";
+    return "bus.load32(" + address + ")";
 }
 
 std::string store(unsigned unit, const std::string& address, const std::string& value) {
-    if (unit == 1) return "bus.write8(" + address + ", static_cast<std::uint8_t>(" + value + "))";
-    if (unit == 2) return "bus.write16(" + address + ", static_cast<std::uint16_t>(" + value + "))";
-    return "bus.write32(" + address + ", " + value + ")";
+    if (unit == 1) return "bus.store8(" + address + ", static_cast<std::uint8_t>(" + value + "))";
+    if (unit == 2) return "bus.store16(" + address + ", static_cast<std::uint16_t>(" + value + "))";
+    return "bus.store32(" + address + ", " + value + ")";
 }
 
 // Returns false when the instruction does not access memory.
@@ -186,10 +186,10 @@ bool emitFpuOperation(std::ostream& source, uint16_t opcode) {
             if (info->op == Op::OP_LDS) source << "    " << assignSystemRegister(name, reg) << ";\n";
             else if (info->op == Op::OP_STS) source << "    " << reg << " = s." << name << ";\n";
             else if (info->op == Op::OP_LDS_L)
-                source << "    { const std::uint32_t v = bus.read32(" << reg << "); " << reg << " += 4; "
+                source << "    { const std::uint32_t v = bus.load32(" << reg << "); " << reg << " += 4; "
                        << assignSystemRegister(name, "v") << "; }\n";
             else
-                source << "    { const std::uint32_t v = s." << name << "; " << reg << " -= 4; bus.write32("
+                source << "    { const std::uint32_t v = s." << name << "; " << reg << " -= 4; bus.store32("
                        << reg << ", v); }\n";
             return true;
         }
@@ -383,10 +383,10 @@ bool emitIntegerOperation(std::ostream& source, const InstrInfo& info, uint16_t 
         case Op::OP_SLEEP: hook("on_sleep", ""); return true;
         case Op::OP_LDTLB: hook("on_ldtlb", ""); return true;
         case Op::OP_TAS_B:
-            line("{ const std::uint32_t a = " + n + "; const std::uint8_t v = bus.read8(a); t = v == 0; "
-                 "bus.write8(a, static_cast<std::uint8_t>(v | 0x80u)); }");
+            line("{ const std::uint32_t a = " + n + "; const std::uint8_t v = bus.load8(a); t = v == 0; "
+                 "bus.store8(a, static_cast<std::uint8_t>(v | 0x80u)); }");
             return true;
-        case Op::OP_MOVCA_L: line("bus.write32(" + n + ", r[0]);"); return true;
+        case Op::OP_MOVCA_L: line("bus.store32(" + n + ", r[0]);"); return true;
         case Op::OP_CLRMAC: line("s.mach = 0; s.macl = 0;"); return true;
         case Op::OP_CLRS: line("s.set_sr_bit(hh::sh4::kSrS, false);"); return true;
         case Op::OP_SETS: line("s.set_sr_bit(hh::sh4::kSrS, true);"); return true;
@@ -394,11 +394,11 @@ bool emitIntegerOperation(std::ostream& source, const InstrInfo& info, uint16_t 
         case Op::OP_OR_B:
         case Op::OP_XOR_B:
         case Op::OP_TST_B: {
-            const std::string head = "{ const std::uint32_t a = s.gbr + r[0]; const std::uint8_t v = bus.read8(a); ";
+            const std::string head = "{ const std::uint32_t a = s.gbr + r[0]; const std::uint8_t v = bus.load8(a); ";
             if (info.op == Op::OP_TST_B) line(head + "t = (v & " + uimm + ") == 0; }");
             else {
                 const char* operation = info.op == Op::OP_AND_B ? " & " : info.op == Op::OP_OR_B ? " | " : " ^ ";
-                line(head + "bus.write8(a, static_cast<std::uint8_t>(v" + operation + uimm + ")); }");
+                line(head + "bus.store8(a, static_cast<std::uint8_t>(v" + operation + uimm + ")); }");
             }
             return true;
         }
@@ -415,12 +415,12 @@ bool emitIntegerOperation(std::ostream& source, const InstrInfo& info, uint16_t 
             if (info.op == Op::OP_STC || info.op == Op::OP_STC_L) {
                 const auto value = isSr ? std::string("(s.set_t(t), s.sr)") : reg;
                 if (info.op == Op::OP_STC) line(n + " = " + value + ";");
-                else line("{ const std::uint32_t v = " + value + "; " + n + " -= 4; bus.write32(" + n + ", v); }");
+                else line("{ const std::uint32_t v = " + value + "; " + n + " -= 4; bus.store32(" + n + ", v); }");
             } else {
                 const auto value = info.op == Op::OP_LDC ? n : std::string("v");
                 const auto assign = isSr ? "s.set_sr(" + value + "); t = s.t();" : reg + " = " + value + ";";
                 if (info.op == Op::OP_LDC) line(assign);
-                else line("{ const std::uint32_t v = bus.read32(" + n + "); " + n + " += 4; " + assign + " }");
+                else line("{ const std::uint32_t v = bus.load32(" + n + "); " + n + " += 4; " + assign + " }");
             }
             return true;
         }

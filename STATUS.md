@@ -1,6 +1,6 @@
 # STATUS — Illbleed Recompiled
 
-Atualizado em 2026-11-29. Este arquivo é a fonte autoritativa do checkpoint. Cada fato registra o que foi verificado,
+Atualizado em 2026-12-21. Este arquivo é a fonte autoritativa do checkpoint. Cada fato registra o que foi verificado,
 como e quando.
 
 ## Estado das etapas
@@ -22,7 +22,7 @@ como e quando.
 | IB12 | CONCLUIDA | Reprodutor nativo de SFD (MPEG-1 + ADX): 239 quadros acima de 35 dB e áudio idêntico ao ffmpeg; sincronia, término, interrupção e proporção testados. [Relatório da IB12](docs/relatorios/IB12-RELATORIO.md) |
 | IB13 | CONCLUIDA | Lista de comandos de render executada por software e Vulkan (129 quadros, pior 34,1 dB); roteiro em Vulkan passa contra o Flycast; recuo para software testado. [Relatório da IB13](docs/relatorios/IB13-RELATORIO.md) |
 | IB14 | CONCLUIDA | 64 vozes do AICA (PCM, ADPCM, envelope, filtro, loop, pan) com saída SDL3; testes sintéticos de início, fim, níveis, mixagem, loops e relógio; no roteiro, níveis a 0,2 dB do Flycast e intervalos entre notas com erro mediano de 11 amostras. [Relatório da IB14](docs/relatorios/IB14-RELATORIO.md) |
-| IB14 (produto) | CONCLUIDA | Pedido de 29/11: render em paralelo e cache de texturas (Vulkan 22,1 → 8,6 ms por campo; 1061 → 24 campos acima de 16,7 ms), janela pelo Vulkan, Vulkan sem SDK, compilador portátil (Zig) conferido de ponta a ponta, opções e manifesto da Recomp Store (0 erros no esquema), tela do Recompiler e menu de configurações no jogo. Pacote 0.14.2 (`0.<etapa>.<correção>`): montado do commit 3aa02a9, 7.793.518 bytes, SHA-256 `bb66bc259bfef7f0255f9d5a57911bedf8ac2bc225b406818a7f9076a97aab17`; ctest 55/55; ponta a ponta pelo zip com os argumentos do perfil: código 0, imagem e som, jogo abre. Pacote 0.14.3 (som na velocidade certa, resolução interna 1x–4x): commit b6cbbc2, 7.797.562 bytes, SHA-256 `4d5f1df90725d34289e012ec3352f1fb13d6194ad82d253a8292e707f7c38d7e`; ctest 56/56; ponta a ponta pelo zip: código 0, imagem e som, jogo abre. [Relatório](docs/relatorios/IB14-PRODUTO-RELATORIO.md) |
+| IB14 (produto) | CONCLUIDA | Pedido de 29/11: render em paralelo e cache de texturas (Vulkan 22,1 → 8,6 ms por campo; 1061 → 24 campos acima de 16,7 ms), janela pelo Vulkan, Vulkan sem SDK, compilador portátil (Zig) conferido de ponta a ponta, opções e manifesto da Recomp Store (0 erros no esquema), tela do Recompiler e menu de configurações no jogo. Pacote 0.14.2 (`0.<etapa>.<correção>`): montado do commit 3aa02a9, 7.793.518 bytes, SHA-256 `bb66bc259bfef7f0255f9d5a57911bedf8ac2bc225b406818a7f9076a97aab17`; ctest 55/55; ponta a ponta pelo zip com os argumentos do perfil: código 0, imagem e som, jogo abre. Pacote 0.14.3 (som na velocidade certa, resolução interna 1x–4x): commit b6cbbc2, 7.797.562 bytes, SHA-256 `4d5f1df90725d34289e012ec3352f1fb13d6194ad82d253a8292e707f7c38d7e`; ctest 56/56; ponta a ponta pelo zip: código 0, imagem e som, jogo abre. Correção 0.14.4 (imagem e som travando em processadores mais lentos): na parte jogável, 14,2 → 5,3 ms por campo na média de três rodadas alternadas, com imagem, som e memória idênticos à 0.14.3; ctest 57/57; pacote ainda não montado. [Relatório](docs/relatorios/IB14-PRODUTO-RELATORIO.md) |
 | IB15–IB20 | PENDENTE | IB15 (remoção do legado) aguarda confirmação do usuário para começar. |
 
 ## Conversão integral em 28/11/2026

@@ -30,7 +30,10 @@ public:
     // Size in sectors of the boot file loaded by the disc boot (SYS_MISC init).
     void setBootSectors(uint32_t sectors) { bootSectors_ = sectors; }
     bool dispatch(hh::sh4::Sh4State& state, hh::sh4::Sh4Bus& bus);
-    void advance(hh::sh4::Sh4Bus& bus, uint64_t cycles);
+    void advance(hh::sh4::Sh4Bus& bus, uint64_t cycles) {
+        clock_ += cycles;
+        if (remaining_ && clock_ >= due_) finishReads(bus);
+    }
 
 private:
     std::unique_ptr<port::DiscSource> ownedDisc_;
@@ -46,6 +49,7 @@ private:
     uint32_t driveStatus_ = 1; // paused
     std::array<uint32_t, 4> params_{}, result_{};
     uint32_t nextId_ = 2, activeId_ = 0, command_ = 0, status_ = 0;
+    void finishReads(hh::sh4::Sh4Bus& bus);
     uint32_t remaining_ = 0, readFad_ = 0, destination_ = 0;
     uint64_t clock_ = 0, due_ = 0;
     void execute(hh::sh4::Sh4Bus& bus);

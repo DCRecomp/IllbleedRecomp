@@ -36,6 +36,7 @@ class BootBus final : public hh::sh4::Sh4Bus {
 public:
     BootBus();
 
+    // Read freely; write VRAM only through the bus, which tracks what a render must copy.
     std::vector<uint8_t> ram, vram, soundRam;
     uint64_t vramWrites = 0, videoWrites = 0, renders = 0, fields = 0;
     double renderSeconds = 0, soundSeconds = 0; // host time spent rendering and running the AICA
@@ -99,7 +100,14 @@ public:
     void write32(uint32_t a, uint32_t v) override;
 
     void prefetch(uint32_t a);
-    void tick(hh::sh4::Sh4State& state, unsigned cpuCycles);
+    // Advances time and the devices after each compiled block. Nothing can happen
+    // before calmUntil_, so most calls only add the cycles and check the pending
+    // interrupt against SR.
+    void tick(hh::sh4::Sh4State& state, unsigned cpuCycles) {
+        cycles_ += cpuCycles;
+        if (cycles_ >= calmUntil_) runDevices(cpuCycles);
+        if (irqPriority_ && !(state.sr & hh::sh4::kSrBL) && irqPriority_ > ((state.sr >> 4) & 15)) acceptInterrupt(state);
+    }
     uint32_t reg(uint32_t physical) { return holly(physical); }
     // Sets the AICA real-time clock (seconds since 1950-01-01) at the current time.
     void setClock(uint32_t seconds) { rtc_ = seconds; rtcBase_ = cycles_; }
@@ -130,6 +138,17 @@ private:
     uint32_t intevt_ = 0;
     uint16_t scifFcr_ = 0;
     uint64_t cycles_ = 0;
+    // First cycle at which a device can change state (a sample boundary, an event,
+    // a timer overflow, a line interrupt or the field end), and the interrupt that
+    // waits for SR. Register writes set calmUntil_ to 0, so the next tick recomputes both.
+    uint64_t calmUntil_ = 0;
+    unsigned irqPriority_ = 0;
+    uint32_t irqEvent_ = 0;
+    uint64_t timersAt_ = 0, soundAt_ = 0; // cycle up to which the timers and the AICA ran
+    void runDevices(unsigned cpuCycles);
+    void runTimers();
+    void startField();
+    void acceptInterrupt(hh::sh4::Sh4State& state);
     // tick() counters: start and index of the current field, sample phase,
     // and the cached cycle offsets of the two line interrupts.
     uint64_t fieldStart_ = 0, fieldIndex_ = 0;
@@ -151,11 +170,16 @@ private:
     uint32_t& holly(uint32_t physical);
     uint32_t lineCount();
     void raise(uint32_t bits) {
+        if (!bits) return;
         const uint32_t rising = bits & ~holly(0x005f6900);
         holly(0x005f6900) |= bits;
+        calmUntil_ = 0;
         if (trace && rising) trace->push_back({cycles_, rising});
     }
-    void schedule(uint64_t delay, uint32_t kind) { events_.schedule(cycles_ + delay, kind); }
+    void schedule(uint64_t delay, uint32_t kind) {
+        events_.schedule(cycles_ + delay, kind);
+        calmUntil_ = 0;
+    }
     void runEvent(uint32_t kind);
     void mapleDma();
     std::vector<uint32_t> mapleReply(uint32_t bus, const uint32_t* frame, uint32_t words);
@@ -184,6 +208,14 @@ private:
     void showDisplay(uint64_t field, bool odd, const std::array<uint32_t, 0x800>& regs);
     pvr::RenderStats renderStats_;
     double renderJobSeconds_ = 0;
+    // VRAM pages written since the last render took its copy.
+    static constexpr uint32_t vramPage = 16384;
+    std::vector<uint8_t> vramDirty_;
+    void copyVram();
+    void dirtyVram(uint32_t offset) {
+        touchVram(offset);
+        vramDirty_[offset / vramPage] = 1;
+    }
     void touchVram(uint32_t offset) {
         if (renderPending_ && (renderAnywhere_ || (offset >= renderFirst_ && offset < renderLast_))) finishRender(3);
         if (highValid_ && offset >= highFirst_ && offset < highLast_) highValid_ = false;

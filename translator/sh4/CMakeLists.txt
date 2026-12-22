@@ -100,8 +100,13 @@ if(BUILD_TESTS)
         COMMAND "${Python3_EXECUTABLE}" "${_fixture}" "$<TARGET_FILE:ib-recomp>" "${_image_dir}"
         DEPENDS ib-recomp "${_fixture}" VERBATIM)
     add_executable(ib_sh4_image_tests "${PROJECT_SOURCE_DIR}/tests/unit/sh4_image.cpp" ${_fixture_sources})
+    target_compile_definitions(ib_sh4_image_tests PRIVATE IB_IMAGE_STOP_CHECKS)
     target_link_libraries(ib_sh4_image_tests PRIVATE ib_sh4_state)
     add_test(NAME sh4_image COMMAND ib_sh4_image_tests)
+    # The same image as the product compiles it: no stop checks.
+    add_executable(ib_sh4_image_product_tests "${PROJECT_SOURCE_DIR}/tests/unit/sh4_image.cpp" ${_fixture_sources})
+    target_link_libraries(ib_sh4_image_product_tests PRIVATE ib_sh4_state)
+    add_test(NAME sh4_image_product COMMAND ib_sh4_image_product_tests)
     add_test(NAME sh4_aot_flow_cli COMMAND ${Python3_EXECUTABLE}
         "${PROJECT_SOURCE_DIR}/tests/unit/sh4_aot_flow_cli.py"
         "$<TARGET_FILE:ib-sh4-aot>"

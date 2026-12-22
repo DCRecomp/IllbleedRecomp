@@ -14,13 +14,12 @@
 #include "sh4/bus.hpp"
 #include "sh4/cpu.hpp"
 
-// FPSCR.RM is applied with fesetround. Without FENV_ACCESS the optimizer may move
-// the arithmetic outside the rounding window (seen in MSVC Release: 3 / -5.25
-// rounded to nearest with RM=01). GCC needs -frounding-math (set in CMake).
-#if defined(_MSC_VER) && !defined(__clang__)
-#pragma fenv_access(on)
-#elif defined(__clang__)
-#pragma STDC FENV_ACCESS ON
+#if defined(__x86_64__) && defined(__GNUC__)
+#include <xmmintrin.h>
+#define IB_FPU_X64_ASM 1
+#elif defined(_M_X64) && defined(_MSC_VER)
+#include <emmintrin.h>
+#define IB_FPU_X64_MSVC 1
 #endif
 
 namespace hh::sh4::fpu {
@@ -28,32 +27,99 @@ namespace hh::sh4::fpu {
 inline float f32(uint32_t u) { return std::bit_cast<float>(u); }
 inline uint32_t u32(float f) { return std::bit_cast<uint32_t>(f); }
 
-// Denormal flush (FPSCR.DN).
+// Denormal flush (FPSCR.DN): a zero exponent leaves only the sign.
 inline float dn(float v, const Sh4State& c) {
-    if (!(c.fpscr & kFpscrDN)) return v;
-    return std::fpclassify(v) == FP_SUBNORMAL ? (std::signbit(v) ? -0.0f : 0.0f) : v;
+    const uint32_t u = u32(v);
+    if (!(c.fpscr & kFpscrDN) || (u & 0x7F800000u)) return v;
+    return f32(u & 0x80000000u);
 }
 inline double dn_d(double v, const Sh4State& c) {
-    if (!(c.fpscr & kFpscrDN)) return v;
-    return std::fpclassify(v) == FP_SUBNORMAL ? (std::signbit(v) ? -0.0 : 0.0) : v;
+    const uint64_t u = std::bit_cast<uint64_t>(v);
+    if (!(c.fpscr & kFpscrDN) || (u & 0x7FF0000000000000ull)) return v;
+    return std::bit_cast<double>(u & 0x8000000000000000ull);
 }
 
-// Rounding mode (FPSCR.RM) applied around one operation; RM=0 uses the host mode.
+enum class Arith { add, sub, mul, div };
+
+// One operation in the mode of FPSCR.RM; RM=0 uses the host mode. The optimizer
+// must not move the arithmetic outside the rounding window (seen in MSVC Release:
+// 3 / -5.25 rounded to nearest with RM=01), and the window costs as much as the
+// operation, so on x86-64 it is two MXCSR loads instead of two fesetround calls,
+// which also reload the x87 control word that no operation here uses.
+// The thread runs with the default MXCSR (nothing here changes it), so the control
+// words are constants: reading it back first would cost more than the operation.
+#if defined(IB_FPU_X64_ASM) || defined(IB_FPU_X64_MSVC)
+inline constexpr unsigned kMxcsr[4] = {0x1F80, 0x7F80, 0x5F80, 0x3F80}; // near, 0, +inf, -inf
+#endif
+#if defined(IB_FPU_X64_ASM)
+// One asm statement: mode, operation and restore cannot be separated.
+#define IB_FPU_ROUNDED(insn, type)                                                            \
+    {                                                                                         \
+        type r = a;                                                                           \
+        __asm__ __volatile__("ldmxcsr %[mode]\n\t" insn " %[b], %[r]\n\tldmxcsr %[host]"      \
+                             : [r] "+x"(r) : [b] "x"(b), [mode] "m"(kMxcsr[rm]), [host] "m"(kMxcsr[0])); \
+        return r;                                                                             \
+    }
+inline float rounded(Arith op, float a, float b, unsigned rm) {
+    switch (op) {
+        case Arith::add: if (!rm) return a + b; IB_FPU_ROUNDED("addss", float)
+        case Arith::sub: if (!rm) return a - b; IB_FPU_ROUNDED("subss", float)
+        case Arith::mul: if (!rm) return a * b; IB_FPU_ROUNDED("mulss", float)
+        default: if (!rm) return a / b; IB_FPU_ROUNDED("divss", float)
+    }
+}
+inline double rounded(Arith op, double a, double b, unsigned rm) {
+    switch (op) {
+        case Arith::add: if (!rm) return a + b; IB_FPU_ROUNDED("addsd", double)
+        case Arith::sub: if (!rm) return a - b; IB_FPU_ROUNDED("subsd", double)
+        case Arith::mul: if (!rm) return a * b; IB_FPU_ROUNDED("mulsd", double)
+        default: if (!rm) return a / b; IB_FPU_ROUNDED("divsd", double)
+    }
+}
+inline float rounded_sqrt(float b, unsigned rm) { const float a = b; if (!rm) return std::sqrt(b); IB_FPU_ROUNDED("sqrtss", float) }
+inline double rounded_sqrt(double b, unsigned rm) { const double a = b; if (!rm) return std::sqrt(b); IB_FPU_ROUNDED("sqrtsd", double) }
+#undef IB_FPU_ROUNDED
+#else
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma fenv_access(on)
+#elif defined(__clang__)
+#pragma STDC FENV_ACCESS ON
+#endif // GCC needs -frounding-math (set in CMake).
 template <typename F>
-auto with_round(const Sh4State& c, F&& fn) {
-#if defined(FE_TOWARDZERO) && defined(FE_UPWARD) && defined(FE_DOWNWARD)
-    const int rm = int(c.fpscr & kFpscrRM);
+auto in_mode(unsigned rm, F&& fn) {
     if (rm == 0) return fn();
+#if defined(IB_FPU_X64_MSVC)
+    _mm_setcsr(kMxcsr[rm]);
+    auto r = fn();
+    _mm_setcsr(kMxcsr[0]);
+    return r;
+#elif defined(FE_TOWARDZERO) && defined(FE_UPWARD) && defined(FE_DOWNWARD)
     const int saved = std::fegetround();
     std::fesetround(rm == 1 ? FE_TOWARDZERO : rm == 2 ? FE_UPWARD : FE_DOWNWARD);
     auto r = fn();
     std::fesetround(saved);
     return r;
 #else
-    (void)c;
     return fn();
 #endif
 }
+template <typename T>
+T rounded(Arith op, T a, T b, unsigned rm) {
+    switch (op) {
+        case Arith::add: return in_mode(rm, [&] { return a + b; });
+        case Arith::sub: return in_mode(rm, [&] { return a - b; });
+        case Arith::mul: return in_mode(rm, [&] { return a * b; });
+        default: return in_mode(rm, [&] { return a / b; });
+    }
+}
+template <typename T>
+T rounded_sqrt(T v, unsigned rm) { return in_mode(rm, [&] { return std::sqrt(v); }); }
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma fenv_access(off)
+#elif defined(__clang__)
+#pragma STDC FENV_ACCESS OFF
+#endif
+#endif
 
 // ftrc saturation (float/double -> int32, manual).
 inline uint32_t ftrc_sat(double v) {
@@ -77,29 +143,14 @@ inline const float* fsca_table() {
     return table;
 }
 
-enum class Arith { add, sub, mul, div };
-
 inline void arith(Sh4State& c, Arith op, unsigned n, unsigned m) {
+    const unsigned rm = c.fpscr & kFpscrRM;
     if (c.pr_bit()) {
-        const double a = dn_d(c.get_dr(n), c);
-        const double b = dn_d(c.get_dr(m), c);
-        switch (op) {
-            case Arith::add: c.set_dr(n, with_round(c, [&] { return a + b; })); break;
-            case Arith::sub: c.set_dr(n, with_round(c, [&] { return a - b; })); break;
-            case Arith::mul: c.set_dr(n, with_round(c, [&] { return a * b; })); break;
-            case Arith::div: c.set_dr(n, with_round(c, [&] { return a / b; })); break;
-        }
-        c.set_dr(n, dn_d(c.get_dr(n), c)); // result flush (FTZ)
+        // The result is flushed too (FTZ).
+        c.set_dr(n, dn_d(rounded(op, dn_d(c.get_dr(n), c), dn_d(c.get_dr(m), c), rm), c));
         return;
     }
-    const float a = dn(f32(c.fr[n]), c);
-    const float b = dn(f32(c.fr[m]), c);
-    switch (op) {
-        case Arith::add: c.set_fr(n, u32(with_round(c, [&] { return a + b; }))); break;
-        case Arith::sub: c.set_fr(n, u32(with_round(c, [&] { return a - b; }))); break;
-        case Arith::mul: c.set_fr(n, u32(with_round(c, [&] { return a * b; }))); break;
-        case Arith::div: c.set_fr(n, u32(with_round(c, [&] { return a / b; }))); break;
-    }
+    c.set_fr(n, u32(rounded(op, dn(f32(c.fr[n]), c), dn(f32(c.fr[m]), c), rm)));
 }
 
 // Comparisons return the new T bit.
@@ -122,13 +173,12 @@ inline void mac(Sh4State& c, unsigned n, unsigned m) {
 }
 
 inline void sqrt(Sh4State& c, unsigned n) {
+    const unsigned rm = c.fpscr & kFpscrRM;
     if (c.pr_bit()) {
-        c.set_dr(n, with_round(c, [&] { return std::sqrt(dn_d(c.get_dr(n), c)); }));
-        c.set_dr(n, dn_d(c.get_dr(n), c));
+        c.set_dr(n, dn_d(rounded_sqrt(dn_d(c.get_dr(n), c), rm), c));
         return;
     }
-    c.set_fr(n, u32(with_round(c, [&] { return std::sqrt(dn(f32(c.fr[n]), c)); })));
-    c.set_fr(n, u32(dn(f32(c.fr[n]), c)));
+    c.set_fr(n, u32(dn(rounded_sqrt(dn(f32(c.fr[n]), c), rm), c)));
 }
 
 inline void srra(Sh4State& c, unsigned n) {
@@ -204,22 +254,22 @@ inline void store_words(Sh4State& c, Sh4Bus& bus, uint32_t a, unsigned m) {
     if (c.sz_bit()) {
         const uint32_t* s = c.fpair(m);
         const uint32_t v0 = s[0], v1 = s[1];
-        bus.write32(a, v0);
-        bus.write32(a + 4, v1);
+        bus.store32(a, v0);
+        bus.store32(a + 4, v1);
         return;
     }
-    bus.write32(a, c.fr[m & 0xF]);
+    bus.store32(a, c.fr[m & 0xF]);
 }
 inline void load_words(Sh4State& c, Sh4Bus& bus, uint32_t a, unsigned n) {
     if (c.sz_bit()) {
         uint32_t* d = c.fpair(n);
-        const uint32_t v0 = bus.read32(a);
-        const uint32_t v1 = bus.read32(a + 4);
+        const uint32_t v0 = bus.load32(a);
+        const uint32_t v1 = bus.load32(a + 4);
         d[0] = v0;
         d[1] = v1;
         return;
     }
-    c.fr[n & 0xF] = bus.read32(a);
+    c.fr[n & 0xF] = bus.load32(a);
 }
 
 inline void mov_store(Sh4State& c, Sh4Bus& bus, unsigned n, unsigned m) { store_words(c, bus, c.r[n], m); }
@@ -243,8 +293,5 @@ inline void mov_load_post(Sh4State& c, Sh4Bus& bus, unsigned n, unsigned m) {
 
 } // namespace hh::sh4::fpu
 
-#if defined(_MSC_VER) && !defined(__clang__)
-#pragma fenv_access(off)
-#elif defined(__clang__)
-#pragma STDC FENV_ACCESS OFF
-#endif
+#undef IB_FPU_X64_ASM
+#undef IB_FPU_X64_MSVC

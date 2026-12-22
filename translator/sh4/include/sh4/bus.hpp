@@ -8,7 +8,9 @@
 // implementa o clock do barramento).
 #pragma once
 
+#include <bit>
 #include <cstdint>
+#include <cstring>
 
 namespace hh::sh4 {
 
@@ -22,6 +24,51 @@ public:
     virtual void write8(uint32_t addr, uint8_t value) = 0;
     virtual void write16(uint32_t addr, uint16_t value) = 0;
     virtual void write32(uint32_t addr, uint32_t value) = 0;
+
+    // Same accesses as above for the generated code: aligned main RAM (area 3 of
+    // every segment below P4) goes straight to the window set by the bus, and
+    // everything else, including misaligned addresses, takes the virtual call.
+    uint8_t load8(uint32_t a) { return direct(a, 0) ? window_[a & windowMask_] : read8(a); }
+    uint16_t load16(uint32_t a) {
+        if (!direct(a, 1)) return read16(a);
+        uint16_t v;
+        std::memcpy(&v, window_ + (a & windowMask_), 2);
+        return v;
+    }
+    uint32_t load32(uint32_t a) {
+        if (!direct(a, 3)) return read32(a);
+        uint32_t v;
+        std::memcpy(&v, window_ + (a & windowMask_), 4);
+        return v;
+    }
+    void store8(uint32_t a, uint8_t v) {
+        if (direct(a, 0)) window_[a & windowMask_] = v;
+        else write8(a, v);
+    }
+    void store16(uint32_t a, uint16_t v) {
+        if (direct(a, 1)) std::memcpy(window_ + (a & windowMask_), &v, 2);
+        else write16(a, v);
+    }
+    void store32(uint32_t a, uint32_t v) {
+        if (direct(a, 3)) std::memcpy(window_ + (a & windowMask_), &v, 4);
+        else write32(a, v);
+    }
+
+protected:
+    // `size` is a power of two; the memory must not move while the bus is in use.
+    void setRamWindow(uint8_t* memory, uint32_t size) {
+        if constexpr (std::endian::native != std::endian::little) return;
+        window_ = memory;
+        windowMask_ = size - 1;
+        windowKey_ = 0x0c000000u;
+    }
+
+private:
+    bool direct(uint32_t a, uint32_t align) const {
+        return (a & (0x1c000000u | align)) == windowKey_ && a < 0xe0000000u;
+    }
+    uint8_t* window_ = nullptr;
+    uint32_t windowMask_ = 0, windowKey_ = 0xffffffffu; // no window: never matches
 };
 
 } // namespace hh::sh4
