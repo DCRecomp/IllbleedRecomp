@@ -39,6 +39,21 @@ struct InputSnapshot {
     std::array<int16_t, size_t(PadAxis::Count)> axes{};            // sticks -32768..32767, triggers 0..32767
 };
 
+// Inputs still pressed when the settings menu closes: the game sees them only
+// after they are released, so the press that closed the menu is not also a command.
+class HeldInputs {
+public:
+    void hold(const InputSnapshot& now);
+    void filter(InputSnapshot& in);
+
+private:
+    std::array<bool, 256> keys_{};
+    std::array<bool, size_t(PadInput::ButtonCount)> buttons_{};
+};
+
+// Face buttons of the gamepad: by position (A = bottom), or A/B and X/Y swapped.
+enum class ButtonLayout : uint8_t { Standard, Swapped, Custom };
+
 struct DeadZones {
     float stick = 0.24f;    // fraction of full deflection, radial
     float trigger = 0.12f;  // fraction of full travel
@@ -55,6 +70,10 @@ public:
     std::string save() const;
     const std::vector<Binding>& bindings(Action a) const { return bindings_[size_t(a)]; }
     void bind(Action a, std::vector<Binding> b) { bindings_[size_t(a)] = std::move(b); }
+
+    ButtonLayout buttonLayout() const;
+    // Replaces the gamepad inputs of A, B, X and Y; the keyboard keys stay. Custom changes nothing.
+    void setButtonLayout(ButtonLayout layout);
 
     port::PadState map(const InputSnapshot& in, const DeadZones& zones = {}) const;
 

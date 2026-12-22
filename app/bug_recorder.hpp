@@ -58,6 +58,9 @@ public:
     void setDetails(std::function<native::ReportLines()> details) { details_ = std::move(details); }
 
     void error(const std::string& text);
+    // A short text over the game; never replaces the one of a recording.
+    void notice(const std::wstring& text, double seconds) { if (!recording_.active()) notice_.show(text, false, seconds); }
+    void endNotice() { if (!recording_.active()) notice_.hide(); }
     void toggle(const native::Picture& picture); // F5
     // Ends a recording in progress when the game closes or stops with an error.
     void finish(const native::Picture& picture);

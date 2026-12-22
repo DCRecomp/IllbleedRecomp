@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ib/vulkan_present.hpp"
+#include "ib/picture_area.hpp"
 
 #define NOMINMAX
 #define VK_USE_PLATFORM_WIN32_KHR
@@ -29,7 +30,7 @@ struct VulkanPresenter::State {
     VkFormat format = VK_FORMAT_B8G8R8A8_UNORM;
     VkExtent2D extent{};
     std::vector<VkImage> images;
-    bool stale = true, vsync = false, smooth = true, ready = false, inFlight = false;
+    bool stale = true, vsync = false, smooth = true, stretch = false, ready = false, inFlight = false;
     std::string name;
     // Upload path: a host-visible buffer and the frame image it is copied into.
     VkBuffer staging = VK_NULL_HANDLE;
@@ -292,6 +293,7 @@ void VulkanPresenter::setVsync(bool on) {
     if (s_->vsync != on) { s_->vsync = on; s_->stale = true; }
 }
 void VulkanPresenter::setSmooth(bool on) { s_->smooth = on; }
+void VulkanPresenter::setStretch(bool on) { s_->stretch = on; }
 
 bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t height, uint64_t content) {
     State& s = *s_;
@@ -341,11 +343,7 @@ bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t hei
     const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     if (!blank) {
-        // 4:3 picture centred in the window.
-        const uint32_t W = s.extent.width, H = s.extent.height;
-        uint32_t w = W, h = W * 3 / 4;
-        if (h > H) { h = H; w = H * 4 / 3; }
-        const int32_t x = int32_t((W - w) / 2), y = int32_t((H - h) / 2);
+        const PictureArea area = pictureArea(int(s.extent.width), int(s.extent.height), s.stretch);
         // The clear finishes before the blit writes over it.
         transition(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -354,8 +352,8 @@ bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t hei
         blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         blit.srcOffsets[1] = {int32_t(width), int32_t(height), 1};
         blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        blit.dstOffsets[0] = {x, y, 0};
-        blit.dstOffsets[1] = {x + int32_t(w), y + int32_t(h), 1};
+        blit.dstOffsets[0] = {area.x, area.y, 0};
+        blit.dstOffsets[1] = {area.x + area.width, area.y + area.height, 1};
         vkCmdBlitImage(cmd, s.frame, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                        s.smooth ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     }
