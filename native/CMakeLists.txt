@@ -53,6 +53,12 @@ if(IB_ENABLE_VULKAN)
     endif()
 endif()
 
+# Diagnostic recording of the player (F5): portable core, no window code.
+add_library(ib_native_diagnostics STATIC diagnostic_recording.cpp)
+target_include_directories(ib_native_diagnostics PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(ib_native_diagnostics PUBLIC cxx_std_20)
+target_link_libraries(ib_native_diagnostics PUBLIC ib_port)
+
 # Controls (IB10): bindings, dead zones and the SDL3 gamepad layer.
 add_library(ib_native_controls STATIC input_map.cpp)
 target_include_directories(ib_native_controls PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

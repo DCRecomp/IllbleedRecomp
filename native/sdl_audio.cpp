@@ -3,6 +3,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace ib::native {
@@ -27,6 +28,10 @@ SdlAudio::~SdlAudio() {
 
 void SdlAudio::setGain(float gain) {
     if (stream_) SDL_SetAudioStreamGain(stream_, gain < 0 ? 0.f : gain > 1 ? 1.f : gain);
+}
+
+double SdlAudio::queuedMs() const {
+    return stream_ ? std::max(0, SDL_GetAudioStreamQueued(stream_)) * 1000.0 / (kRate * 4) : 0;
 }
 
 void SdlAudio::play(const port::AudioBlock& block) {

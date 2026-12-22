@@ -59,8 +59,8 @@ if(IB_GENERATED_DIR)
   endif()
   # The installed game (IB06): recompiled image on the hybrid boot.
   if(WIN32)
-    add_executable(Illbleed WIN32 app/illbleed_main.cpp app/settings_menu.cpp)
-    target_link_libraries(Illbleed PRIVATE ib_game_image ib_legacy_hybrid ib_native_controls ib_native_files user32 gdi32)
+    add_executable(Illbleed WIN32 app/illbleed_main.cpp app/settings_menu.cpp app/bug_recorder.cpp)
+    target_link_libraries(Illbleed PRIVATE ib_game_image ib_legacy_hybrid ib_native_controls ib_native_files ib_native_diagnostics user32 gdi32 advapi32)
     target_compile_definitions(Illbleed PRIVATE IB_VERSION_TEXT="${IB_VERSION}") # VERSION.txt: 0.<etapa>.<correcao>
     if(WIN32 AND NOT MSVC)
       # MinGW (portable compiler): wWinMain is the entry point; the runtime is linked statically.

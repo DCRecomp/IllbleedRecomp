@@ -26,6 +26,8 @@ public:
     void setMuted(bool muted) { muted_ = muted; }
     // Output level, 0..1 (the player volume).
     void setGain(float gain);
+    // Sound waiting to be played, in milliseconds.
+    double queuedMs() const;
 
     uint64_t framesQueued = 0, framesDropped = 0, underruns = 0;
 
