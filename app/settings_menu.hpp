@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// In-game settings menu (F1 or the gamepad's Back button): Video, Sound and
+// In-game settings menu (Esc, F1, F10 or the gamepad's Back button): Video, Sound and
 // Controls pages over the paused picture. The model holds the pages and the
 // values; drawMenu() renders it into the frame with GDI text, so it works with
 // both the Vulkan and the GDI presentation. Changes go to configuracoes.toml
@@ -19,6 +19,14 @@ enum class MenuKey { Up, Down, Left, Right, Confirm, Back };
 class SettingsMenu {
 public:
     SettingsMenu(native::GameSettings& settings, native::InputMap& controls, bool portuguese);
+
+    // What works on this machine now; options without effect say so instead of changing.
+    struct Support {
+        bool vulkanRender = true;  // the game is drawn by Vulkan
+        bool vulkanWindow = true;  // the window is shown by Vulkan
+        int windowHeight = 1 << 30; // largest window picture that fits the monitor
+    };
+    void setSupport(const Support& support) { support_ = support; }
 
     bool isOpen() const { return open_; }
     void open();
@@ -47,7 +55,7 @@ public:
     std::wstring hint() const;
 
 private:
-    enum class Page { Main, Video, Sound, Controls };
+    enum class Page { Main, Video, Sound, Controls, Quit };
     struct Item;
     std::vector<Item> items() const;
     std::wstring L(const wchar_t* pt, const wchar_t* en) const { return portuguese_ ? pt : en; }
@@ -60,7 +68,9 @@ private:
     bool startVulkan_;
     bool quit_ = false;
     Page page_ = Page::Main;
-    int selected_ = 0;
+    int selected_ = 0, mainRow_ = 0; // mainRow_: where the main page goes back to
+    native::Action captureAction_ = native::Action::Start;
+    Support support_;
 };
 
 // Draws the menu over `rgba` (byte order R, G, B, A; width x height), dimming the picture.

@@ -57,6 +57,30 @@
       "defaults": { "tela/modo": "\"janela\"" }
     },
     {
+      "id": "window_size",
+      "label": "Window size",
+      "group": "Video",
+      "help": "Used by Window and Borderless. A size that doesn't fit your monitor is reduced.",
+      "choices": [
+        { "label": "640x480", "set": { "tela/tamanho": "\"640x480\"" } },
+        { "label": "960x720", "set": { "tela/tamanho": "\"960x720\"" } },
+        { "label": "1280x960", "set": { "tela/tamanho": "\"1280x960\"" } },
+        { "label": "1600x1200", "set": { "tela/tamanho": "\"1600x1200\"" } },
+        { "label": "1920x1440", "set": { "tela/tamanho": "\"1920x1440\"" } }
+      ],
+      "defaults": { "tela/tamanho": "\"640x480\"" }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "group": "Video",
+      "choices": [
+        { "label": "4:3 (original)", "set": { "tela/proporcao": "\"4:3\"" } },
+        { "label": "Fill (stretched)", "set": { "tela/proporcao": "\"preencher\"" } }
+      ],
+      "defaults": { "tela/proporcao": "\"4:3\"" }
+    },
+    {
       "id": "vsync",
       "label": "VSync",
       "group": "Video",
@@ -117,6 +141,15 @@
         { "label": "Muted", "set": { "audio/mudo": "true" } }
       ],
       "defaults": { "audio/mudo": "false" }
+    },
+    {
+      "id": "dead_zone",
+      "label": "Stick dead zone (%)",
+      "group": "Controls",
+      "help": "Raise it if the character walks alone. Keys and buttons are changed in the game: press Esc or F10.",
+      "in": "main",
+      "slider": { "key": "controles/zona_morta", "min": 5, "max": 60, "step": 5, "format": "%g" },
+      "defaults": { "controles/zona_morta": "24" }
     }
   ],
   "system": { "windows": { "version": "10" } }

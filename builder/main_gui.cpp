@@ -89,13 +89,13 @@ const std::map<std::string, Entry> kText = {
                   L"2. Escolha a pasta de instalação. O jogo fica em <pasta>\\Illbleed.\n"
                   L"3. Clique em Recompilar. O programa confere a edição, traduz o jogo para C++, compila, testa e instala.\n\n"
                   L"Sem o Visual Studio, marque o compilador portátil (o download é feito uma vez).\n"
-                  L"No jogo: F1 abre as configurações, Alt+Enter alterna a tela cheia.\n"
+                  L"No jogo: Esc ou F10 abre as configurações, Alt+Enter alterna a tela cheia.\n"
                   L"Não distribua a pasta instalada: os arquivos em data\\ vêm do seu disco.",
                   L"1. Choose the image of YOUR Illbleed disc (USA edition, .gdi or .chd).\n"
                   L"2. Choose the install folder. The game goes to <folder>\\Illbleed.\n"
                   L"3. Click Recompile. The program checks the edition, translates the game to C++, compiles, tests and installs it.\n\n"
                   L"Without Visual Studio, tick the portable compiler (downloaded once).\n"
-                  L"In the game: F1 opens the settings, Alt+Enter toggles fullscreen.\n"
+                  L"In the game: Esc or F10 opens the settings, Alt+Enter toggles fullscreen.\n"
                   L"Do not share the installed folder: the files in data\\ come from your disc."}},
 };
 std::wstring T(const std::string& key) {

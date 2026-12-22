@@ -2,7 +2,7 @@
 #pragma once
 // Vulkan presentation of the game window (IB14 performance): each displayed
 // field is uploaded once and scaled on the GPU into the window's swapchain,
-// kept at 4:3 with black borders. Mailbox presentation (no tearing, no wait
+// kept at 4:3 with black borders or stretched. Mailbox presentation (no tearing, no wait
 // for the monitor) when the driver offers it, unless vsync is requested.
 // The caller falls back to GDI when available() is false.
 #include <cstdint>
@@ -32,6 +32,8 @@ public:
     void setVsync(bool on);
     // Linear (smooth) or nearest (sharp pixels) scaling.
     void setSmooth(bool on);
+    // Fill the window instead of keeping 4:3.
+    void setStretch(bool on);
 
 private:
     struct State;

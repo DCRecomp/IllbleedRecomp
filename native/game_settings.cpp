@@ -51,7 +51,16 @@ bool readBool(const std::string& v, bool& out) {
     return false;
 }
 
+std::string windowSizeText(int height) { return std::to_string(height * 4 / 3) + "x" + std::to_string(height); }
+
 } // namespace
+
+int GameSettings::fitWindowHeight(int wanted, int available) {
+    int best = kWindowHeights[0];
+    for (int h : kWindowHeights)
+        if (h <= wanted && h <= available) best = h;
+    return best;
+}
 
 bool GameSettings::parse(const std::string& text, std::string* problems) {
     const auto values = readToml(text);
@@ -71,6 +80,17 @@ bool GameSettings::parse(const std::string& text, std::string* problems) {
     };
     flag("tela/vsync", vsync);
     flag("tela/suave", smooth);
+    if (auto v = get("tela/proporcao")) {
+        if (*v == "4:3") stretch = false;
+        else if (*v == "preencher") stretch = true;
+        else bad += "tela/proporcao: " + *v + "\n";
+    }
+    if (auto v = get("tela/tamanho")) {
+        bool found = false;
+        for (int h : kWindowHeights)
+            if (*v == windowSizeText(h)) { windowHeight = h; found = true; }
+        if (!found) bad += "tela/tamanho: " + *v + "\n";
+    }
     if (auto v = get("render/backend")) {
         if (*v == "vulkan") vulkan = true;
         else if (*v == "software") vulkan = false;
@@ -91,6 +111,13 @@ bool GameSettings::parse(const std::string& text, std::string* problems) {
         }
     }
     flag("audio/mudo", mute);
+    if (auto v = get("controles/zona_morta")) {
+        try {
+            deadZone = std::clamp(std::stoi(*v), 5, 60);
+        } catch (...) {
+            bad += "controles/zona_morta: " + *v + "\n";
+        }
+    }
     if (problems) *problems = bad;
     return bad.empty();
 }
@@ -104,7 +131,11 @@ std::string GameSettings::text() const {
         << "# esperar o monitor (sem rasgos, um pouco mais de atraso)\n"
         << "vsync = " << (vsync ? "true" : "false") << "\n"
         << "# imagem suavizada ao ampliar (false = pixels nitidos)\n"
-        << "suave = " << (smooth ? "true" : "false") << "\n\n"
+        << "suave = " << (smooth ? "true" : "false") << "\n"
+        << "# 4:3 (original) ou preencher (estica a imagem ate as bordas)\n"
+        << "proporcao = \"" << (stretch ? "preencher" : "4:3") << "\"\n"
+        << "# tamanho da janela: 640x480, 960x720, 1280x960, 1600x1200 ou 1920x1440\n"
+        << "tamanho = \"" << windowSizeText(windowHeight) << "\"\n\n"
         << "[render]\n"
         << "# vulkan (placa de video) ou software\n"
         << "backend = \"" << (vulkan ? "vulkan" : "software") << "\"\n"
@@ -113,7 +144,10 @@ std::string GameSettings::text() const {
         << "[audio]\n"
         << "# 0 a 100\n"
         << "volume = " << volume << "\n"
-        << "mudo = " << (mute ? "true" : "false") << "\n";
+        << "mudo = " << (mute ? "true" : "false") << "\n\n"
+        << "[controles]\n"
+        << "# zona morta do analogico, em % (5 a 60): aumente se o personagem anda sozinho\n"
+        << "zona_morta = " << deadZone << "\n";
     return out.str();
 }
 

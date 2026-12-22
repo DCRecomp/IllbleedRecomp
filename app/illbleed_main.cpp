@@ -2,14 +2,18 @@
 // Illbleed.exe: the installed game. The recompiled C++ runs on the hybrid
 // boot (legacy hardware providers) from the disc tracks installed next to the
 // executable. Keyboard: Enter = Start, Z = A, X = B, A = X, S = Y,
-// arrows = analog stick, I/J/K/L = directional pad, Esc or F1 = menu,
+// arrows = analog stick, I/J/K/L = directional pad, Esc, F1 or F10 = menu,
 // F5 = start and end a diagnostic recording (bugs\bug-<time>).
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 
 #include "ib/port/file_disc.hpp"
 #include "ib/port/providers.hpp"
 #include "ib/input_map.hpp"
 #include "ib/game_settings.hpp"
+#include "ib/picture_area.hpp"
 #include "ib/save_store.hpp"
 #ifdef IB_HAS_SDL3
 #include "ib/sdl_audio.hpp"
@@ -36,6 +40,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -50,6 +55,8 @@ bool running = true;
 std::vector<UINT> keyPresses;
 // The displayed field as RGBA (byte order R, G, B, A) for the Vulkan presenter.
 std::vector<uint32_t> frameRgba;
+bool stretchPicture = false;  // [tela] proporcao, for the GDI painting
+bool toggleFullscreen = false; // Alt+Enter, handled by the loop
 bool screenDirty = false; // frameRgba changed since the GDI copy was made
 uint64_t frameContent = 0; // identity of frameRgba (0: unknown)
 #ifdef IB_HAS_VULKAN
@@ -95,7 +102,13 @@ struct Controls {
 #endif
         return in;
     }
-    ib::port::PadState poll() { return map.map(snapshot()); }
+    ib::native::HeldInputs held;     // pressed while the menu closed
+    ib::native::DeadZones zones;
+    ib::port::PadState poll() {
+        auto in = snapshot();
+        held.filter(in);
+        return map.map(in, zones);
+    }
 };
 
 void loadControls(Controls& c, const fs::path& file) {
@@ -133,11 +146,42 @@ public:
 };
 
 // Window modes (configuracoes.toml [tela] modo): a framed window, a borderless
-// window that covers the monitor (fullscreen), or a borderless window of the
-// current size. Alt+Enter switches between the window and fullscreen.
+// window that covers the monitor (fullscreen), or a borderless window. Both
+// windows use the size of [tela] tamanho; the player can still drag the framed
+// one. Alt+Enter switches between the window and fullscreen.
 ib::native::GameSettings::Window windowMode = ib::native::GameSettings::Window::Windowed;
 WINDOWPLACEMENT windowedPlacement{sizeof(WINDOWPLACEMENT)};
-void applyWindowMode(HWND window, ib::native::GameSettings::Window mode) {
+MONITORINFO monitorOf(HWND window) {
+    MONITORINFO info{sizeof(MONITORINFO)};
+    GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info);
+    return info;
+}
+SIZE frameSize() { // borders and title of the framed window
+    RECT r{};
+    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    return {r.right - r.left, r.bottom - r.top};
+}
+// Largest picture height whose framed window fits the monitor.
+int maxWindowHeight(HWND window) {
+    const RECT work = monitorOf(window).rcWork;
+    const SIZE frame = frameSize();
+    return std::min(int(work.bottom - work.top - frame.cy), int(work.right - work.left - frame.cx) * 3 / 4);
+}
+// Gives the framed window a picture of that height, moved only as needed to stay on the monitor.
+void resizeWindowed(HWND window, int height) {
+    if (windowMode == ib::native::GameSettings::Window::Windowed) GetWindowPlacement(window, &windowedPlacement);
+    const MONITORINFO info = monitorOf(window);
+    const SIZE frame = frameSize();
+    const LONG w = height * 4 / 3 + frame.cx, h = height + frame.cy;
+    RECT& r = windowedPlacement.rcNormalPosition; // relative to the work area of the monitor
+    r.left = std::max(info.rcMonitor.left, std::min(r.left, info.rcMonitor.left + (info.rcWork.right - info.rcWork.left) - w));
+    r.top = std::max(info.rcMonitor.top, std::min(r.top, info.rcMonitor.top + (info.rcWork.bottom - info.rcWork.top) - h));
+    r.right = r.left + w;
+    r.bottom = r.top + h;
+    windowedPlacement.showCmd = SW_SHOWNORMAL;
+    if (windowMode == ib::native::GameSettings::Window::Windowed) SetWindowPlacement(window, &windowedPlacement);
+}
+void applyWindowMode(HWND window, ib::native::GameSettings::Window mode, int height) {
     using W = ib::native::GameSettings::Window;
     if (windowMode == W::Windowed) GetWindowPlacement(window, &windowedPlacement);
     windowMode = mode;
@@ -147,16 +191,13 @@ void applyWindowMode(HWND window, ib::native::GameSettings::Window mode) {
         SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
         return;
     }
-    RECT area{};
-    if (mode == W::Fullscreen) {
-        MONITORINFO info{sizeof(MONITORINFO)};
-        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info);
-        area = info.rcMonitor;
-    } else {
-        GetClientRect(window, &area);
-        POINT origin{0, 0};
-        ClientToScreen(window, &origin);
-        OffsetRect(&area, origin.x, origin.y);
+    RECT area = monitorOf(window).rcMonitor;
+    if (mode == W::Borderless) { // centred
+        const LONG w = height * 4 / 3;
+        area.left += (area.right - area.left - w) / 2;
+        area.top += (area.bottom - area.top - height) / 2;
+        area.right = area.left + w;
+        area.bottom = area.top + height;
     }
     SetWindowLongW(window, GWL_STYLE, WS_POPUP | WS_VISIBLE);
     SetWindowPos(window, HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top,
@@ -167,8 +208,11 @@ LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam)
     switch (msg) {
     case WM_SYSKEYDOWN:
         if (wParam == VK_RETURN && (lParam & (1 << 29))) { // Alt+Enter
-            using W = ib::native::GameSettings::Window;
-            applyWindowMode(window, windowMode == W::Fullscreen ? W::Windowed : W::Fullscreen);
+            if (!(lParam & (1 << 30))) toggleFullscreen = true;
+            return 0;
+        }
+        if (wParam == VK_F10) { // arrives as a system key
+            if (!(lParam & (1 << 30))) keyPresses.push_back(VK_F10);
             return 0;
         }
         keys[wParam & 255] = true;
@@ -215,7 +259,12 @@ LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam)
         info.bmiHeader.biBitCount = 32;
         info.bmiHeader.biCompression = BI_RGB;
         SetStretchBltMode(dc, COLORONCOLOR);
-        StretchDIBits(dc, 0, 0, area.right, area.bottom, 0, 0, screenWidth, screenHeight, screen.data(), &info,
+        const auto at = ib::native::pictureArea(area.right, area.bottom, stretchPicture);
+        const HBRUSH black = HBRUSH(GetStockObject(BLACK_BRUSH));
+        const RECT bars[] = {{0, 0, area.right, at.y}, {0, at.y + at.height, area.right, area.bottom},
+                             {0, at.y, at.x, at.y + at.height}, {at.x + at.width, at.y, area.right, at.y + at.height}};
+        for (const RECT& bar : bars) if (bar.right > bar.left && bar.bottom > bar.top) FillRect(dc, &bar, black);
+        StretchDIBits(dc, at.x, at.y, at.width, at.height, 0, 0, screenWidth, screenHeight, screen.data(), &info,
                       DIB_RGB_COLORS, SRCCOPY);
         EndPaint(window, &paint);
         return 0;
@@ -376,11 +425,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 presenter = vulkanWindow.get();
                 presenter->setVsync(settings.vsync);
                 presenter->setSmooth(settings.smooth);
+                presenter->setStretch(settings.stretch);
             } else recorder.error("a janela nao abriu com o Vulkan; usado o GDI");
         }
 #endif
         recorder.attach(window, instance);
-        applyWindowMode(window, settings.window);
+        int windowHeight = ib::native::GameSettings::fitWindowHeight(settings.windowHeight, maxWindowHeight(window));
+        if (windowHeight != kHeight) resizeWindowed(window, windowHeight);
+        if (settings.window != windowMode) applyWindowMode(window, settings.window, windowHeight);
+        stretchPicture = settings.stretch;
+        controls.zones.stick = float(settings.deadZone) / 100.f;
+        recorder.notice(portuguese ? L"Esc, F10 ou botão Back do controle: configurações" : L"Esc, F10 or the gamepad's Back button: settings", 6);
+        bool startNotice = true; // that text is still the one on the screen
 
         using clock = std::chrono::steady_clock;
         const auto field = std::chrono::nanoseconds(16683350); // 59.94 Hz
@@ -390,17 +446,25 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         std::ofstream diag(dir / "logs" / "illbleed.log", std::ios::trunc);
         auto diagStart = clock::now();
         uint64_t diagFields = m.bus.fields, diagSamples = m.aica.samples;
-        // Settings menu (Esc, F1 or the gamepad's Back button).
+        // Settings menu (Esc, F1, F10 or the gamepad's Back button).
         ib::app::SettingsMenu menu(settings, controls.map, portuguese);
         ib::native::InputSnapshot lastPad;
         auto applySettings = [&] {
             settings.save(settingsFile);
             m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4));
-            if (settings.window != windowMode) applyWindowMode(window, settings.window);
+            const int height = ib::native::GameSettings::fitWindowHeight(settings.windowHeight, maxWindowHeight(window));
+            const bool resized = height != windowHeight;
+            windowHeight = height;
+            if (resized) resizeWindowed(window, height);
+            if (settings.window != windowMode || (resized && windowMode == ib::native::GameSettings::Window::Borderless))
+                applyWindowMode(window, settings.window, height);
+            stretchPicture = settings.stretch;
+            controls.zones.stick = float(settings.deadZone) / 100.f;
 #ifdef IB_HAS_VULKAN
             if (presenter) {
                 presenter->setVsync(settings.vsync);
                 presenter->setSmooth(settings.smooth);
+                presenter->setStretch(settings.stretch);
             }
 #endif
 #ifdef IB_HAS_SDL3
@@ -452,6 +516,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             d.push_back({"onde o jogo esta", place});
             return d;
         });
+        auto openMenu = [&] {
+            ib::app::SettingsMenu::Support support;
+            support.vulkanRender = useVulkan;
+            support.vulkanWindow = false;
+#ifdef IB_HAS_VULKAN
+            support.vulkanWindow = presenter != nullptr;
+#endif
+            support.windowHeight = maxWindowHeight(window);
+            menu.setSupport(support);
+            if (std::exchange(startNotice, false)) recorder.endNotice();
+            menu.open();
+        };
         auto menuInput = [&] {
             using K = ib::app::MenuKey;
             const auto pad = controls.snapshot();
@@ -460,17 +536,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             };
             auto presses = std::exchange(keyPresses, {});
             // F5 belongs to the recording everywhere, also while a key is being chosen.
-            for (size_t n = std::erase(presses, UINT(VK_F5)); n; --n) recorder.toggle(picture());
+            for (size_t n = std::erase(presses, UINT(VK_F5)); n; --n) { startNotice = false; recorder.toggle(picture()); }
             if (!menu.isOpen()) {
                 for (UINT vk : presses)
-                    if (vk == VK_ESCAPE || vk == VK_F1) menu.open();
-                if (pressed(ib::native::PadInput::Back)) menu.open();
+                    if (vk == VK_ESCAPE || vk == VK_F1 || vk == VK_F10) openMenu();
+                if (pressed(ib::native::PadInput::Back)) openMenu();
                 lastPad = pad;
                 return;
             }
             if (menu.capturing()) {
                 for (UINT vk : presses) {
-                    if (vk == VK_ESCAPE) menu.cancelCapture();
+                    if (vk == VK_ESCAPE || vk == VK_F1 || vk == VK_F10) menu.cancelCapture(); // the menu keys stay free
                     else menu.capture({ib::native::Binding::Kind::Key, uint16_t(vk)});
                     break;
                 }
@@ -493,7 +569,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 case VK_RIGHT: menu.press(K::Right); break;
                 case VK_RETURN: case VK_SPACE: menu.press(K::Confirm); break;
                 case VK_ESCAPE: case VK_BACK: menu.press(K::Back); break;
-                case VK_F1: menu.close(); break;
+                case VK_F1: case VK_F10: menu.close(); break;
                 default: break;
                 }
             }
@@ -505,6 +581,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             if (pressed(P::South)) menu.press(K::Confirm);
             if (pressed(P::East)) menu.press(K::Back);
             if (pressed(P::Back)) menu.close();
+            using A = ib::native::PadAxis;
+            auto pushed = [&](A axis, int sign) {
+                return pad.axes[size_t(axis)] * sign > 20000 && lastPad.axes[size_t(axis)] * sign <= 20000;
+            };
+            if (pushed(A::LeftY, -1)) menu.press(K::Up);
+            if (pushed(A::LeftY, 1)) menu.press(K::Down);
+            if (pushed(A::LeftX, -1)) menu.press(K::Left);
+            if (pushed(A::LeftX, 1)) menu.press(K::Right);
+            if (!menu.isOpen()) controls.held.hold(pad);
             lastPad = pad;
         };
         auto showFrame = [&](const std::vector<uint32_t>& rgba, int w, int h) {
@@ -537,14 +622,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             }
             if (!running) break;
             menuInput();
+            if (std::exchange(toggleFullscreen, false)) {
+                using W = ib::native::GameSettings::Window;
+                settings.window = windowMode == W::Fullscreen ? W::Windowed : W::Fullscreen;
+                applySettings();
+            }
+            // Also when the menu closed in this same field.
+            if (menu.takeSettingsChange()) applySettings();
+            if (menu.takeControlsChange())
+                std::ofstream(dir / "controles.txt", std::ios::trunc)
+                    << "# Illbleed: controles (acao = entradas). Entradas: key:<tecla>, button:<botao>, axis:<eixo>[+|-]\n"
+                    << controls.map.save();
             if (menu.quitRequested()) { DestroyWindow(window); continue; }
             if (menu.isOpen()) {
                 // Paused: the last picture, dimmed, with the menu on top.
-                if (menu.takeSettingsChange()) applySettings();
-                if (menu.takeControlsChange())
-                    std::ofstream(dir / "controles.txt", std::ios::trunc)
-                        << "# Illbleed: controles (acao = entradas). Entradas: key:<tecla>, button:<botao>, axis:<eixo>[+|-]\n"
-                        << controls.map.save();
                 std::vector<uint32_t> dimmed = frameRgba;
                 int w = screenWidth, h = screenHeight;
                 if (dimmed.empty()) { w = kWidth; h = kHeight; }

@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: MIT
+// Player settings: file values, picture area, button layouts, the inputs held
+// when the menu closes and, on Windows, the pages of the in-game menu.
+#include "ib/game_settings.hpp"
+#include "ib/input_map.hpp"
+#include "ib/picture_area.hpp"
+#ifdef _WIN32
+#include "settings_menu.hpp"
+#endif
+
+#include <iostream>
+#include <string>
+
+using namespace ib::native;
+
+namespace {
+int failures = 0;
+void check(bool ok, const std::string& what) {
+    if (!ok) { std::cerr << "FAIL: " << what << '\n'; ++failures; }
+}
+
+void testFile() {
+    // A file from 0.14.5 has none of the new keys: everything stays as it was.
+    GameSettings old;
+    check(old.parse("[tela]\nmodo = \"tela_cheia\"\nvsync = true\n[audio]\nvolume = 40\n"), "0.14.5 file is accepted");
+    check(!old.stretch && old.windowHeight == 480 && old.deadZone == 24, "missing keys keep the old behaviour");
+    check(old.window == GameSettings::Window::Fullscreen && old.vsync && old.volume == 40, "known keys are read");
+
+    GameSettings s;
+    s.window = GameSettings::Window::Borderless;
+    s.stretch = true;
+    s.windowHeight = 1200;
+    s.deadZone = 35;
+    GameSettings back;
+    check(back.parse(s.text()) && back == s, "text() and parse() round trip");
+    check(s.text().find("tamanho = \"1600x1200\"") != std::string::npos, "size is written as width x height");
+    for (int h : GameSettings::kWindowHeights) {
+        s.windowHeight = h;
+        check(back.parse(s.text()) && back.windowHeight == h, "every offered size round trips");
+    }
+
+    GameSettings bad;
+    std::string problems;
+    check(!bad.parse("[tela]\nproporcao = \"16:9\"\ntamanho = \"800x600\"\n[controles]\nzona_morta = x\n", &problems), "bad values are reported");
+    check(bad == GameSettings{}, "bad values change nothing");
+    for (const char* key : {"tela/proporcao: 16:9", "tela/tamanho: 800x600", "controles/zona_morta: x"})
+        check(problems.find(key) != std::string::npos, std::string("reported: ") + key);
+    check(bad.parse("[controles]\nzona_morta = 0\n") && bad.deadZone == 5, "dead zone lower limit");
+    check(bad.parse("[controles]\nzona_morta = 100\n") && bad.deadZone == 60, "dead zone upper limit");
+
+    check(GameSettings::fitWindowHeight(1440, 1000) == 960, "size reduced to the monitor");
+    check(GameSettings::fitWindowHeight(960, 960) == 960 && GameSettings::fitWindowHeight(960, 959) == 720, "exact limit");
+    check(GameSettings::fitWindowHeight(720, 5000) == 720, "never above the choice");
+    check(GameSettings::fitWindowHeight(1440, 100) == 480, "480 at least");
+}
+
+void testArea() {
+    check(pictureArea(1920, 1080, false) == PictureArea{240, 0, 1440, 1080}, "wide window: bars at the sides");
+    check(pictureArea(600, 800, false) == PictureArea{0, 175, 600, 450}, "tall window: bars above and below");
+    check(pictureArea(1280, 960, false) == PictureArea{0, 0, 1280, 960}, "4:3 window: no bars");
+    check(pictureArea(1920, 1080, true) == PictureArea{0, 0, 1920, 1080}, "fill uses the whole window");
+    check(pictureArea(0, 0, false) == PictureArea{} && pictureArea(-3, -5, true) == PictureArea{}, "minimised window");
+}
+
+ib::port::PadState pressed(const InputMap& map, PadInput button) {
+    InputSnapshot in;
+    in.gamepad = true;
+    in.buttons[size_t(button)] = true;
+    return map.map(in);
+}
+
+void testLayouts() {
+    InputMap map = InputMap::defaults();
+    check(map.buttonLayout() == ButtonLayout::Standard, "defaults are the standard layout");
+    map.setButtonLayout(ButtonLayout::Swapped);
+    check(map.buttonLayout() == ButtonLayout::Swapped, "swapped is recognised");
+    check(pressed(map, PadInput::South).buttons == ib::port::PadB && pressed(map, PadInput::East).buttons == ib::port::PadA, "A and B swapped");
+    check(pressed(map, PadInput::West).buttons == ib::port::PadY && pressed(map, PadInput::North).buttons == ib::port::PadX, "X and Y swapped");
+    InputSnapshot z;
+    z.keys['Z'] = true;
+    check(map.map(z).buttons == ib::port::PadA, "the keyboard keeps its keys");
+    InputMap loaded;
+    std::string error;
+    check(loaded.load(map.save(), error) && loaded.buttonLayout() == ButtonLayout::Swapped, "layout survives controles.txt");
+    map.bind(Action::A, {{Binding::Kind::Button, uint16_t(PadInput::LeftShoulder)}});
+    check(map.buttonLayout() == ButtonLayout::Custom, "another button is a custom layout");
+    const auto before = map.save();
+    map.setButtonLayout(ButtonLayout::Custom);
+    check(map.save() == before, "custom changes nothing");
+    map.setButtonLayout(ButtonLayout::Standard);
+    check(map.buttonLayout() == ButtonLayout::Standard, "back to standard");
+    check(map.bindings(Action::Start) == InputMap::defaults().bindings(Action::Start), "other actions untouched");
+}
+
+void testHeld() {
+    HeldInputs held;
+    InputSnapshot in;
+    in.keys[13] = true;
+    in.buttons[size_t(PadInput::South)] = true;
+    held.hold(in);
+    InputSnapshot now = in;
+    now.keys['Z'] = true;
+    held.filter(now);
+    check(!now.keys[13] && !now.buttons[size_t(PadInput::South)], "the press that closed the menu is hidden");
+    check(now.keys['Z'], "a new press passes");
+    now = in;
+    held.filter(now);
+    check(!now.keys[13], "still hidden while held");
+    now = InputSnapshot{};
+    held.filter(now); // released
+    now = in;
+    held.filter(now);
+    check(now.keys[13] && now.buttons[size_t(PadInput::South)], "the next press reaches the game");
+}
+
+#ifdef _WIN32
+using ib::app::MenuKey;
+using ib::app::SettingsMenu;
+
+struct Fixture {
+    GameSettings settings;
+    InputMap controls = InputMap::defaults();
+    SettingsMenu menu{settings, controls, false};
+    Fixture() { menu.open(); }
+    std::wstring value(const std::wstring& label) const {
+        for (const auto& r : menu.rows()) if (r.label == label) return r.value;
+        return L"(missing)";
+    }
+    std::wstring selected() const {
+        for (const auto& r : menu.rows()) if (r.selected) return r.label;
+        return {};
+    }
+    void go(const std::wstring& label) {
+        for (size_t i = 0; i < menu.rows().size() && selected() != label; ++i) menu.press(MenuKey::Down);
+        check(selected() == label, "row exists");
+    }
+    void enter(const std::wstring& label) { go(label); menu.press(MenuKey::Confirm); }
+};
+
+void testMenu() {
+    {   // Quit asks first, and "no" is the default answer.
+        Fixture f;
+        f.enter(L"Quit to desktop");
+        check(!f.menu.quitRequested(), "one press does not quit");
+        f.menu.press(MenuKey::Confirm);
+        check(!f.menu.quitRequested() && f.menu.isOpen() && f.selected() == L"Quit to desktop", "the default answer goes back to its row");
+        f.menu.press(MenuKey::Confirm);
+        f.menu.press(MenuKey::Back);
+        check(!f.menu.quitRequested() && f.menu.isOpen(), "Esc does not quit");
+        f.menu.press(MenuKey::Confirm);
+        f.enter(L"Yes, quit");
+        check(f.menu.quitRequested(), "yes quits");
+    }
+    {   // Window size: only what fits, and not in fullscreen.
+        Fixture f;
+        f.menu.setSupport({true, true, 1000});
+        f.enter(L"Video");
+        f.go(L"Window size");
+        for (int i = 0; i < 8; ++i) f.menu.press(MenuKey::Right);
+        check(f.settings.windowHeight == 960 && f.value(L"Window size") == L"1280x960", "stops at the monitor");
+        for (int i = 0; i < 8; ++i) f.menu.press(MenuKey::Left);
+        check(f.settings.windowHeight == 480, "stops at 640x480");
+        check(f.menu.takeSettingsChange() && !f.menu.takeSettingsChange(), "one change is reported once");
+        f.settings.window = GameSettings::Window::Fullscreen;
+        f.menu.press(MenuKey::Right);
+        check(f.settings.windowHeight == 480 && f.value(L"Window size") == L"window only" && !f.menu.takeSettingsChange(), "no effect in fullscreen");
+        f.go(L"Aspect ratio");
+        f.menu.press(MenuKey::Right);
+        check(f.settings.stretch && f.menu.takeSettingsChange(), "aspect ratio changes");
+    }
+    {   // Options without effect say so and do not change.
+        Fixture f;
+        f.menu.setSupport({false, false, 1000});
+        f.enter(L"Video");
+        const GameSettings before = f.settings;
+        for (const wchar_t* row : {L"VSync", L"Picture scaling", L"Internal resolution"}) {
+            f.go(row);
+            f.menu.press(MenuKey::Right);
+            check(f.value(row) == L"Vulkan only", "shown as Vulkan only");
+        }
+        check(f.settings == before && !f.menu.takeSettingsChange(), "nothing changed without Vulkan");
+    }
+    {   // Controls: layout, dead zone, and rebinding the chosen action.
+        Fixture f;
+        f.enter(L"Controls");
+        f.go(L"Gamepad buttons");
+        f.menu.press(MenuKey::Right);
+        check(f.controls.buttonLayout() == ButtonLayout::Swapped && f.menu.takeControlsChange(), "layout changes");
+        f.go(L"Stick dead zone");
+        f.menu.press(MenuKey::Right);
+        check(f.settings.deadZone == 25, "24 goes up to 25");
+        f.settings.deadZone = 24;
+        f.menu.press(MenuKey::Left);
+        check(f.settings.deadZone == 20, "24 goes down to 20");
+        for (int i = 0; i < 20; ++i) f.menu.press(MenuKey::Left);
+        check(f.settings.deadZone == 5, "dead zone lower limit in the menu");
+        for (int i = 0; i < 20; ++i) f.menu.press(MenuKey::Right);
+        check(f.settings.deadZone == 60, "dead zone upper limit in the menu");
+        f.enter(L"Trigger R");
+        check(f.menu.capturing(), "waits for the new input");
+        f.menu.capture({Binding::Kind::Key, uint16_t('P')});
+        const auto& r = f.controls.bindings(Action::TriggerR);
+        check(!f.menu.capturing() && r.size() == 2 && r[0] == Binding{Binding::Kind::Key, uint16_t('P')} &&
+                  r[1] == InputMap::defaults().bindings(Action::TriggerR)[1], "the chosen action gets the key and keeps the gamepad");
+        check(f.controls.bindings(Action::Start) == InputMap::defaults().bindings(Action::Start), "no other action changes");
+        f.enter(L"Restore defaults");
+        check(f.controls.save() == InputMap::defaults().save() && f.settings.deadZone == 24, "restore defaults");
+        f.menu.press(MenuKey::Back);
+        check(f.selected() == L"Controls", "back to the same row");
+    }
+}
+#endif
+} // namespace
+
+int main() {
+    testFile();
+    testArea();
+    testLayouts();
+    testHeld();
+#ifdef _WIN32
+    testMenu();
+#endif
+    if (!failures) std::cout << "game settings ok\n";
+    return failures ? 1 : 0;
+}

@@ -80,6 +80,46 @@ std::string bindingText(const Binding& b) {
 bool isTrigger(uint16_t axis) { return axis == uint16_t(PadAxis::LeftTrigger) || axis == uint16_t(PadAxis::RightTrigger); }
 }
 
+void HeldInputs::hold(const InputSnapshot& now) {
+    keys_ = now.keys;
+    buttons_ = now.buttons;
+}
+
+void HeldInputs::filter(InputSnapshot& in) {
+    for (size_t i = 0; i < keys_.size(); ++i)
+        if (keys_[i]) { keys_[i] = in.keys[i]; in.keys[i] = false; }
+    for (size_t i = 0; i < buttons_.size(); ++i)
+        if (buttons_[i]) { buttons_[i] = in.buttons[i]; in.buttons[i] = false; }
+}
+
+namespace {
+struct FaceButton { Action action; PadInput standard, swapped; };
+constexpr FaceButton kFaceButtons[] = {{Action::A, PadInput::South, PadInput::East}, {Action::B, PadInput::East, PadInput::South},
+                                       {Action::X, PadInput::West, PadInput::North}, {Action::Y, PadInput::North, PadInput::West}};
+}
+
+ButtonLayout InputMap::buttonLayout() const {
+    bool standard = true, swapped = true;
+    for (const auto& face : kFaceButtons) {
+        std::vector<Binding> pad;
+        for (const auto& b : bindings(face.action)) if (b.kind != Binding::Kind::Key) pad.push_back(b);
+        auto only = [&](PadInput p) { return pad.size() == 1 && pad[0] == Binding{Binding::Kind::Button, uint16_t(p)}; };
+        standard = standard && only(face.standard);
+        swapped = swapped && only(face.swapped);
+    }
+    return standard ? ButtonLayout::Standard : swapped ? ButtonLayout::Swapped : ButtonLayout::Custom;
+}
+
+void InputMap::setButtonLayout(ButtonLayout layout) {
+    if (layout == ButtonLayout::Custom) return;
+    for (const auto& face : kFaceButtons) {
+        std::vector<Binding> next;
+        for (const auto& b : bindings(face.action)) if (b.kind == Binding::Kind::Key) next.push_back(b);
+        next.push_back({Binding::Kind::Button, uint16_t(layout == ButtonLayout::Standard ? face.standard : face.swapped)});
+        bind(face.action, std::move(next));
+    }
+}
+
 const char* actionName(Action a) { return kActions[size_t(a)]; }
 
 InputMap InputMap::defaults() {

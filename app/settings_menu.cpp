@@ -40,7 +40,7 @@ SettingsMenu::SettingsMenu(native::GameSettings& settings, native::InputMap& con
 void SettingsMenu::open() {
     open_ = true;
     page_ = Page::Main;
-    selected_ = 0;
+    selected_ = mainRow_ = 0;
     capturing_ = false;
 }
 
@@ -90,7 +90,13 @@ std::wstring SettingsMenu::bindingText(Action a) const {
 std::vector<SettingsMenu::Item> SettingsMenu::items() const {
     auto* self = const_cast<SettingsMenu*>(this);
     std::vector<Item> list;
-    auto go = [self](Page p) { return [self, p] { self->page_ = p; self->selected_ = 0; }; };
+    auto go = [self](Page p) {
+        return [self, p] {
+            if (self->page_ == Page::Main) self->mainRow_ = self->selected_;
+            self->page_ = p;
+            self->selected_ = p == Page::Main ? self->mainRow_ : 0;
+        };
+    };
     auto back = [&](Page p) { list.push_back({L(L"Voltar", L"Back"), L"", nullptr, go(p)}); };
     auto onOff = [&](bool v) { return v ? L(L"ligado", L"on") : L(L"desligado", L"off"); };
     switch (page_) {
@@ -99,23 +105,46 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
         list.push_back({L(L"Som", L"Sound"), L">", nullptr, go(Page::Sound)});
         list.push_back({L(L"Controles", L"Controls"), L">", nullptr, go(Page::Controls)});
         list.push_back({L(L"Voltar ao jogo", L"Return to game"), L"", nullptr, [self] { self->close(); }});
-        list.push_back({L(L"Sair do jogo", L"Quit the game"), L"", nullptr, [self] { self->quit_ = true; }});
+        list.push_back({L(L"Sair para a área de trabalho", L"Quit to desktop"), L">", nullptr, go(Page::Quit)});
         break;
     case Page::Video: {
         const std::wstring mode = settings_.window == W::Fullscreen ? L(L"tela cheia", L"fullscreen")
-                                  : settings_.window == W::Borderless ? L(L"sem bordas", L"borderless")
+                                  : settings_.window == W::Borderless ? L(L"janela sem bordas", L"borderless window")
                                                                        : L(L"janela", L"window");
         list.push_back({L(L"Modo de tela", L"Display mode"), mode, [self](int d) {
                             const int n = (int(self->settings_.window) + d + 3) % 3;
                             self->settings_.window = W(n);
                             self->settingsDirty_ = true;
                         }});
-        list.push_back({L"VSync", onOff(settings_.vsync), [self](int) {
+        {
+            const bool windowed = settings_.window != W::Fullscreen;
+            const int now = native::GameSettings::fitWindowHeight(settings_.windowHeight, support_.windowHeight);
+            const std::wstring value = windowed ? std::to_wstring(now * 4 / 3) + L"x" + std::to_wstring(now)
+                                                : L(L"só em janela", L"window only");
+            list.push_back({L(L"Tamanho da janela", L"Window size"), value, [self, windowed, now](int d) {
+                                if (!windowed) return;
+                                const auto& all = native::GameSettings::kWindowHeights;
+                                const int i = int(std::find(std::begin(all), std::end(all), now) - std::begin(all)) + d;
+                                if (i < 0 || i >= int(std::size(all)) || all[i] > self->support_.windowHeight) return;
+                                self->settings_.windowHeight = all[i];
+                                self->settingsDirty_ = true;
+                            }});
+        }
+        list.push_back({L(L"Proporção da imagem", L"Aspect ratio"),
+                        settings_.stretch ? L(L"preencher (estica a imagem)", L"fill (stretches the picture)") : L(L"4:3 (original)", L"4:3 (original)"),
+                        [self](int) {
+                            self->settings_.stretch = !self->settings_.stretch;
+                            self->settingsDirty_ = true;
+                        }});
+        list.push_back({L"VSync", support_.vulkanWindow ? onOff(settings_.vsync) : L(L"só com Vulkan", L"Vulkan only"), [self](int) {
+                            if (!self->support_.vulkanWindow) return;
                             self->settings_.vsync = !self->settings_.vsync;
                             self->settingsDirty_ = true;
                         }});
-        list.push_back({L(L"Imagem ampliada", L"Picture scaling"), settings_.smooth ? L(L"suave", L"smooth") : L(L"pixels nítidos", L"sharp pixels"),
+        list.push_back({L(L"Imagem ampliada", L"Picture scaling"), !support_.vulkanWindow ? L(L"só com Vulkan", L"Vulkan only")
+                        : settings_.smooth ? L(L"suave", L"smooth") : L(L"pixels nítidos", L"sharp pixels"),
                         [self](int) {
+                            if (!self->support_.vulkanWindow) return;
                             self->settings_.smooth = !self->settings_.smooth;
                             self->settingsDirty_ = true;
                         }});
@@ -123,9 +152,9 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
             static const wchar_t* const sizes[] = {L"640x480", L"1280x960", L"1920x1440", L"2560x1920"};
             const int sc = std::clamp(settings_.scale, 1, 4);
             std::wstring value = (sc == 1 ? L(L"original", L"original") : std::to_wstring(sc) + L"x") + L" (" + sizes[sc - 1] + L")";
-            if (!settings_.vulkan) value = L(L"só com Vulkan", L"Vulkan only");
+            if (!support_.vulkanRender) value = L(L"só com Vulkan", L"Vulkan only");
             list.push_back({L(L"Resolução interna", L"Internal resolution"), value, [self](int d) {
-                                if (!self->settings_.vulkan) return;
+                                if (!self->support_.vulkanRender) return;
                                 self->settings_.scale = std::clamp(self->settings_.scale + d, 1, 4);
                                 self->settingsDirty_ = true;
                             }});
@@ -150,18 +179,40 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
                         }});
         back(Page::Main);
         break;
-    case Page::Controls:
+    case Page::Controls: {
+        using Layout = native::ButtonLayout;
+        const Layout layout = controls_.buttonLayout();
+        list.push_back({L(L"Botões do controle", L"Gamepad buttons"),
+                        layout == Layout::Standard  ? L(L"padrão", L"standard")
+                        : layout == Layout::Swapped ? L(L"A/B e X/Y trocados", L"A/B and X/Y swapped")
+                                                    : L(L"personalizado", L"custom"),
+                        [self, layout](int) {
+                            self->controls_.setButtonLayout(layout == Layout::Standard ? Layout::Swapped : Layout::Standard);
+                            self->controlsDirty_ = true;
+                        }});
+        list.push_back({L(L"Zona morta do analógico", L"Stick dead zone"), std::to_wstring(settings_.deadZone) + L"%", [self](int d) {
+                            const int next = d > 0 ? self->settings_.deadZone / 5 * 5 + 5 : (self->settings_.deadZone + 4) / 5 * 5 - 5;
+                            self->settings_.deadZone = std::clamp(next, 5, 60);
+                            self->settingsDirty_ = true;
+                        }});
         for (const auto& row : kActions) {
             const Action a = row.action;
-            list.push_back({portuguese_ ? row.pt : row.en, bindingText(a), nullptr, [self] { self->capturing_ = true; }});
+            list.push_back({portuguese_ ? row.pt : row.en, bindingText(a), nullptr, [self, a] { self->capturing_ = true; self->captureAction_ = a; }});
         }
         list.push_back({L(L"Restaurar padrões", L"Restore defaults"), L"", nullptr, [self] {
                             const auto defaults = native::InputMap::defaults();
                             for (size_t i = 0; i < size_t(Action::Count); ++i)
                                 self->controls_.bind(Action(i), defaults.bindings(Action(i)));
                             self->controlsDirty_ = true;
+                            self->settings_.deadZone = native::GameSettings{}.deadZone;
+                            self->settingsDirty_ = true;
                         }});
         back(Page::Main);
+        break;
+    }
+    case Page::Quit:
+        list.push_back({L(L"Não, continuar jogando", L"No, keep playing"), L"", nullptr, go(Page::Main)});
+        list.push_back({L(L"Sim, sair", L"Yes, quit"), L"", nullptr, [self] { self->quit_ = true; }});
         break;
     }
     return list;
@@ -183,7 +234,7 @@ void SettingsMenu::press(MenuKey key) {
         break;
     case MenuKey::Back:
         if (page_ == Page::Main) close();
-        else { page_ = Page::Main; selected_ = 0; }
+        else { page_ = Page::Main; selected_ = mainRow_; }
         break;
     }
 }
@@ -191,9 +242,8 @@ void SettingsMenu::press(MenuKey key) {
 void SettingsMenu::capture(const Binding& input) {
     if (!capturing_ || page_ != Page::Controls) return;
     capturing_ = false;
-    if (selected_ >= int(std::size(kActions))) return;
     // The new input replaces the bindings of the same kind (keyboard or gamepad), keeping the other kind.
-    const Action a = kActions[selected_].action;
+    const Action a = captureAction_;
     const bool keyboard = input.kind == Binding::Kind::Key;
     std::vector<Binding> kept;
     for (const auto& b : controls_.bindings(a))
@@ -211,6 +261,7 @@ std::wstring SettingsMenu::title() const {
     case Page::Video: return L(L"Vídeo", L"Video");
     case Page::Sound: return L(L"Som", L"Sound");
     case Page::Controls: return L(L"Controles", L"Controls");
+    case Page::Quit: return L(L"Sair do jogo?", L"Quit the game?");
     default: return L(L"Configurações", L"Settings");
     }
 }
@@ -224,7 +275,8 @@ std::vector<SettingsMenu::Row> SettingsMenu::rows() const {
 
 std::wstring SettingsMenu::hint() const {
     if (capturing_) return L(L"Pressione a tecla ou o botão novo (Esc cancela)", L"Press the new key or button (Esc cancels)");
-    if (page_ == Page::Controls) return L(L"Enter: trocar   Esc: voltar", L"Enter: change   Esc: back");
+    if (page_ == Page::Quit) return L(L"O que não foi salvo no jogo será perdido.", L"Anything not saved in the game will be lost.");
+    if (page_ == Page::Controls) return L(L"Setas: escolher e mudar   Enter: trocar   Esc: voltar", L"Arrows: choose and change   Enter: rebind   Esc: back");
     return L(L"Setas: escolher e mudar   Enter: confirmar   Esc: voltar", L"Arrows: choose and change   Enter: confirm   Esc: back");
 }
 

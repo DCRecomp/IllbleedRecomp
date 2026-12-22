@@ -16,12 +16,20 @@ struct GameSettings {
     Window window = Window::Windowed;
     bool vsync = false;      // wait for the monitor (FIFO) instead of mailbox
     bool smooth = true;      // linear scaling of the picture
+    bool stretch = false;    // fill the window instead of keeping 4:3
+    int windowHeight = 480;  // picture height of the window modes, one of kWindowHeights (width = 4/3)
     // [render]
     bool vulkan = true;      // Vulkan when available, software otherwise
     int scale = 1;           // internal resolution: 1 (640x480) to 4 (2560x1920), Vulkan only
     // [audio]
     int volume = 100;        // 0..100
     bool mute = false;
+    // [controles]
+    int deadZone = 24;       // analog stick, % of the travel that is ignored: 5..60
+
+    static constexpr int kWindowHeights[] = {480, 720, 960, 1200, 1440};
+    // The largest offered height that is not above `wanted` or `available` (480 at least).
+    static int fitWindowHeight(int wanted, int available);
 
     bool operator==(const GameSettings&) const = default;
 

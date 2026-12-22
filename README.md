@@ -31,6 +31,18 @@ O código do jogo executa nativamente, sem um interpretador SH-4.
 
 Detalhes: `STATUS.md` (estado oficial) e `ROADMAP.md` (plano completo).
 
+## Configurações dentro do jogo
+
+Aperte **Esc**, **F1**, **F10** ou o botão **Back** do controle. O jogo pausa e abre um menu com:
+
+- **Vídeo:** tela cheia, janela ou janela sem bordas, tamanho da janela, proporção, VSync, resolução interna de 1x a 4x.
+- **Som:** volume e mudo.
+- **Controles:** teclas e botões, A/B e X/Y trocados, zona morta do analógico.
+- **Sair para a área de trabalho.**
+
+As mudanças valem na hora e ficam salvas; só a troca do renderizador espera o próximo início. **Alt+Enter** alterna a
+tela cheia. As opções de vídeo, o som e a zona morta também aparecem no RecompLauncher.
+
 ## Problema no jogo? Grave com F5
 
 Aperte **F5** quando o problema aparecer, jogue mais alguns segundos e aperte **F5** de novo. O jogo mostra a pasta
@@ -94,6 +106,8 @@ Illbleed (Sega Dreamcast, 2001) running **natively on PC**, with no emulator. Th
 code to C++ and compiles it on your PC from **your own disc** (USA, GDI or CHD). This repository contains no game data.
 **State: pre-release (0.14.x)**: the game boots, plays its opening and reaches the controllable area with sound, Vulkan
 and saves; it still runs on transitional hardware models. Download the package from [Releases](../../releases).
+**Settings:** press **Esc**, **F1**, **F10** or the gamepad's **Back** button in the game: display mode, window size,
+aspect ratio, VSync, internal resolution, volume, key and button bindings, stick dead zone and quit to desktop.
 **Found a problem?** Press **F5** in the game when it happens, play a few more seconds and press **F5** again. The game
 shows the folder of the report to send (`bugs\bug-<number>\`). Nothing is sent over the internet.
 

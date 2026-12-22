@@ -74,6 +74,16 @@ add_executable(ib_native_saves_tests unit/native_saves.cpp)
 target_link_libraries(ib_native_saves_tests PRIVATE ib_native_files ib_legacy_boot)
 add_test(NAME native_saves COMMAND ib_native_saves_tests)
 
+# Player settings, picture area, button layouts and the in-game menu.
+add_executable(ib_game_settings_tests unit/game_settings.cpp)
+target_link_libraries(ib_game_settings_tests PRIVATE ib_native_files ib_native_controls)
+if(WIN32)
+    target_sources(ib_game_settings_tests PRIVATE "${PROJECT_SOURCE_DIR}/app/settings_menu.cpp")
+    target_include_directories(ib_game_settings_tests PRIVATE "${PROJECT_SOURCE_DIR}/app")
+    target_link_libraries(ib_game_settings_tests PRIVATE user32 gdi32)
+endif()
+add_test(NAME game_settings COMMAND ib_game_settings_tests)
+
 # Diagnostic recording (F5): history, limits, report, files and privacy.
 add_executable(ib_diagnostic_recording_tests unit/diagnostic_recording.cpp)
 target_link_libraries(ib_diagnostic_recording_tests PRIVATE ib_native_diagnostics)
