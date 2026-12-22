@@ -74,6 +74,11 @@ add_executable(ib_native_saves_tests unit/native_saves.cpp)
 target_link_libraries(ib_native_saves_tests PRIVATE ib_native_files ib_legacy_boot)
 add_test(NAME native_saves COMMAND ib_native_saves_tests)
 
+# Diagnostic recording (F5): history, limits, report, files and privacy.
+add_executable(ib_diagnostic_recording_tests unit/diagnostic_recording.cpp)
+target_link_libraries(ib_diagnostic_recording_tests PRIVATE ib_native_diagnostics)
+add_test(NAME diagnostic_recording COMMAND ib_diagnostic_recording_tests)
+
 add_executable(ib_native_movie_tests unit/native_movie.cpp)
 target_link_libraries(ib_native_movie_tests PRIVATE ib_native_movie)
 add_test(NAME native_movie COMMAND ib_native_movie_tests)

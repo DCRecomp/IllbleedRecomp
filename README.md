@@ -31,6 +31,12 @@ O código do jogo executa nativamente, sem um interpretador SH-4.
 
 Detalhes: `STATUS.md` (estado oficial) e `ROADMAP.md` (plano completo).
 
+## Problema no jogo? Grave com F5
+
+Aperte **F5** quando o problema aparecer, jogue mais alguns segundos e aperte **F5** de novo. O jogo mostra a pasta
+do relatório (`bugs\bug-<número>\`, dentro da pasta do jogo). Envie os arquivos dessa pasta com o seu relato. Os 10
+segundos anteriores ao F5 também entram. Nada é enviado pela internet.
+
 ---
 
 ## Para desenvolvedores
@@ -88,5 +94,7 @@ Illbleed (Sega Dreamcast, 2001) running **natively on PC**, with no emulator. Th
 code to C++ and compiles it on your PC from **your own disc** (USA, GDI or CHD). This repository contains no game data.
 **State: pre-release (0.14.x)**: the game boots, plays its opening and reaches the controllable area with sound, Vulkan
 and saves; it still runs on transitional hardware models. Download the package from [Releases](../../releases).
+**Found a problem?** Press **F5** in the game when it happens, play a few more seconds and press **F5** again. The game
+shows the folder of the report to send (`bugs\bug-<number>\`). Nothing is sent over the internet.
 
 License: MIT (`LICENSE`).

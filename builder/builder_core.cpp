@@ -459,6 +459,7 @@ Result build(const Request& input, const Callbacks& cb) {
             std::ofstream notes(stage / L"LEIA-ME.txt", std::ios::trunc);
             notes << "Illbleed Recompiled - instalado pelo Illbleed-Recompiler\n"
                      "Controles: Enter = Start, Z = A, X = B, A = X, S = Y, setas = analogico, I/J/K/L = direcional, Esc = sair.\n"
+                     "F5 grava um relatorio de problema (F5 de novo termina e salva em bugs\\); nada e enviado pela internet.\n"
                      "Som pelo dispositivo padrao do Windows; Illbleed.exe --mute desliga o som.\n"
                      "Os arquivos em data\\ vem do seu disco; nao distribua esta pasta.\n";
         }
