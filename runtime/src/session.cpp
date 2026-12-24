@@ -125,7 +125,7 @@ Session readSession(const std::filesystem::path& file) {
     for (unsigned number = 0; at < text.size() || number < 8; ++number) {
         const size_t stop = text.find('\n', at);
         if (stop == std::string::npos) {
-            if (number < 8) throw std::runtime_error(file.string() + ": the beginning of the recording is incomplete");
+            if (number < 8) throw std::runtime_error(file.filename().string() + ": the beginning of the recording is incomplete");
             s.torn = true;
             break;
         }
@@ -137,7 +137,7 @@ Session readSession(const std::filesystem::path& file) {
             else if (number < 8) headerLine(s.header, number - 1, {line});
             else bodyLine(s, {line});
         } catch (const std::exception& error) {
-            throw std::runtime_error(file.string() + ", line " + std::to_string(number + 1) + ": " + error.what());
+            throw std::runtime_error(file.filename().string() + ", line " + std::to_string(number + 1) + ": " + error.what());
         }
     }
     // Inputs after the last state line of an interrupted session belong to fields that were lost.

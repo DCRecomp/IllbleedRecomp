@@ -162,13 +162,19 @@ endif()
 # IB16.0: a recorded session plays again as the same game, and a changed one is reported where it changed.
 if(TARGET ib_game_image)
     add_executable(ib16_session ib16_session.cpp)
-    target_link_libraries(ib16_session PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid ib_native_files)
+    target_link_libraries(ib16_session PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid ib_native_files ib_campaign)
     if(IB_US_GDI)
         add_test(NAME ib16_session_replay
                  COMMAND ib16_session check "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" 1500
                          "${CMAKE_CURRENT_BINARY_DIR}/ib16-session")
         set_tests_properties(ib16_session_replay PROPERTIES TIMEOUT 900 PROCESSORS 4 ENVIRONMENT "IB_COMPILED=1"
                              PASS_REGULAR_EXPRESSION "session ok" FAIL_REGULAR_EXPRESSION "WRONG;FAILED")
+        # IB16.1: linked sessions, one of them cut, checked as a campaign.
+        add_test(NAME ib16_campaign_check
+                 COMMAND ib16_session campaign "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" 600
+                         "${CMAKE_CURRENT_BINARY_DIR}/ib16-campaign")
+        set_tests_properties(ib16_campaign_check PROPERTIES TIMEOUT 900 PROCESSORS 3 ENVIRONMENT "IB_COMPILED=1"
+                             PASS_REGULAR_EXPRESSION "campaign ok" FAIL_REGULAR_EXPRESSION "FAILED")
     endif()
 endif()
 # IB11: route with a memory card from the save store.

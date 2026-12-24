@@ -77,7 +77,7 @@ struct ReplayResult {
 struct ReplayOptions {
     // Renderer of the replay; none: nothing is drawn, which the game cannot notice.
     native::render::Backend* backend = nullptr;
-    std::function<void(uint64_t field, uint64_t of)> progress; // each 3600 fields
+    std::function<void(uint64_t field, uint64_t of)> progress; // each 60 fields; what it throws ends the replay
     std::function<void(uint64_t field, VmuDevice& card)> beforeField; // tests: a card write no route makes
 };
 // Plays the session again without a window, as fast as it goes. `in` brings the disc and the
