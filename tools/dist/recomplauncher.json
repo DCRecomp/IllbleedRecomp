@@ -13,7 +13,7 @@
   ],
   "prepare": {
     "program": ["ib-builder.exe"],
-    "args": ["--disc", "{input:disc}", "--out", "{install}/jogo", "--documentos", "--progresso-launcher"],
+    "args": ["--disc", "{input:disc}", "--out", "{install}/jogo", "--documentos", "--edicao", "original", "--progresso-launcher"],
     "label": "Recompiling Illbleed from your disc",
     "done": ["{install}/jogo/Illbleed/Illbleed.exe"],
     "options": [
@@ -24,6 +24,13 @@
         "os": ["windows"],
         "args": ["--compilador-portatil"],
         "default": true
+      },
+      {
+        "id": "remastered",
+        "label": "Remastered edition",
+        "note": "The same game and saves, with a sharper picture already on. Everything can be changed later in the game's menu.",
+        "args": ["--edicao", "remastered"],
+        "default": false
       }
     ]
   },

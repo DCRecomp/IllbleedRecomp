@@ -35,6 +35,16 @@ O código do jogo executa nativamente, sem um interpretador SH-4.
 
 Detalhes: `STATUS.md` (estado oficial) e `ROADMAP.md` (plano completo).
 
+## Edições
+
+O instalador pergunta qual edição você quer. O jogo é o mesmo nas duas, e os saves servem nas duas.
+
+- **Original:** começa com a imagem do Dreamcast.
+- **Remastered:** começa com a imagem melhorada.
+
+Tudo pode ser ligado ou desligado no menu do jogo, nas duas. Para trocar de edição, instale de novo na mesma pasta: os
+saves e as suas configurações ficam.
+
 ## Configurações dentro do jogo
 
 Aperte **Esc**, **F1**, **F10** ou o botão **Back** do controle. O jogo pausa e abre um menu com:

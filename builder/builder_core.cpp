@@ -420,7 +420,27 @@ Result build(const Request& input, const Callbacks& cb) {
         }
 
         step(Step::Recompile);
-        const fs::path image = work / L"1ST_READ.BIN", generated = work / L"generated";
+        const fs::path cache = cacheDir(out);
+        // The CMake cache belongs to one kit folder and one compiler: a new Recompiler
+        // folder (an update) or the other compiler starts it again.
+        {
+            const std::string identity = "kit=" + text(kit) + "\ncompiler=" +
+                                         (tc.toolchainFile.empty() ? text(tc.vsRoot) : text(tc.toolchainFile)) + "\n";
+            std::string previous;
+            if (std::ifstream stamp{cache / L"ib-cache-identity.txt", std::ios::binary})
+                previous.assign(std::istreambuf_iterator<char>(stamp), std::istreambuf_iterator<char>());
+            if (previous != identity && fs::exists(cache)) {
+                log("build cache made for another kit or compiler: starting it again");
+                std::error_code ec;
+                fs::remove_all(cache, ec);
+            }
+            fs::create_directories(cache);
+            std::ofstream(cache / L"ib-cache-identity.txt", std::ios::binary | std::ios::trunc) << identity;
+        }
+        // Inside the build folder CMake names the object files by a short relative path. Outside it the names carry
+        // the whole path of the installation, and Microsoft's lib.exe cannot open them when it has an accent.
+        const fs::path image = work / L"1ST_READ.BIN", generated = cache / L"generated";
+        fs::remove_all(work / L"generated"); // where versions up to 0.15.0 kept it
         auto writeBytes = [](const fs::path& path, const std::vector<uint8_t>& bytes) {
             std::ofstream f(path, std::ios::binary | std::ios::trunc);
             f.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
@@ -472,23 +492,6 @@ Result build(const Request& input, const Callbacks& cb) {
         } else log("generated C++ is current");
 
         step(Step::Configure);
-        const fs::path cache = cacheDir(out);
-        // The CMake cache belongs to one kit folder and one compiler: a new Recompiler
-        // folder (an update) or the other compiler starts it again.
-        {
-            const std::string identity = "kit=" + text(kit) + "\ncompiler=" +
-                                         (tc.toolchainFile.empty() ? text(tc.vsRoot) : text(tc.toolchainFile)) + "\n";
-            std::string previous;
-            if (std::ifstream stamp{cache / L"ib-cache-identity.txt", std::ios::binary})
-                previous.assign(std::istreambuf_iterator<char>(stamp), std::istreambuf_iterator<char>());
-            if (previous != identity && fs::exists(cache)) {
-                log("build cache made for another kit or compiler: starting it again");
-                std::error_code ec;
-                fs::remove_all(cache, ec);
-            }
-            fs::create_directories(cache);
-            std::ofstream(cache / L"ib-cache-identity.txt", std::ios::binary | std::ios::trunc) << identity;
-        }
         // Vulkan renderer (IB13): always built (headers in the kit, vulkan-1.dll loaded at run
         // time); the game falls back to software and GDI on machines without a Vulkan driver.
         log("vulkan renderer: enabled (vulkan-1.dll at run time)");
