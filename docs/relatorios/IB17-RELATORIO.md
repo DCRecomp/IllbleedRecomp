@@ -8,7 +8,7 @@
 | IB17.0 Perfil da edição | feita (24/12/2026) |
 | IB17.1 Escolha no instalador | feita (24/12/2026) |
 | IB17.2 Linha PC SETTINGS na tela OPTIONS | feita (24/12/2026) |
-| IB17.3 Imagem larga | pendente |
+| IB17.3 Imagem larga | feita (24/12/2026) |
 | IB17.4 Suavização, filtro, sombra e níveis | pendente |
 | IB17.5 Texturas em alta definição | pendente |
 | IB17.6 60 imagens por segundo nas duas edições | pendente |
@@ -184,3 +184,77 @@ As imagens de conferência ficam em `tmp/`.
 ### 9. Próximos passos
 
 IB17.3: imagem larga.
+
+## IB17.3: imagem larga (16:9)
+
+### 1. Objetivo e escopo
+
+Mostrar mais do mundo dos lados numa tela larga, sem esticar a imagem e sem mudar o jogo.
+
+- `[tela] proporcao` tem três valores: `4:3`, `16:9` e `preencher` (estica a imagem de 4:3, como antes).
+- A Remastered começa em 16:9 e a Original em 4:3. As duas podem trocar no menu Vídeo.
+
+### 2. Arquivos alterados
+
+- `system/pvr/wide_picture.*`: as regras do que é desenhado plano sobre a imagem.
+- `system/pvr/pvr_render.*`, `system/bus/boot_bus.*`: 107 colunas a mais de cada lado (854x480 na escala 1x).
+- `native/include/ib/picture_area.hpp`, `native/vulkan_present.*`, `native/game_settings.*`, `app/settings_menu.*`,
+  `app/illbleed_main.cpp`: a janela e a opção.
+- `tests/unit/wide_picture.cpp` (`wide_picture`), `tests/integration/ib17_wide.cpp` (`ib17_wide`) e `ib_dev_shots.cpp` (só
+  para desenvolvimento).
+
+### 3. Evidências e decisões
+
+- **O mundo já existe fora do 4:3.** O jogo manda desenhar a parte 3D além das bordas. A imagem larga só deixa de cortar.
+  Nenhum endereço do jogo é mudado.
+- **O console continua com a imagem dele.** O meio da imagem larga vai para a memória de vídeo, ponto por ponto igual à de
+  4:3. O jogo é o mesmo em todos os campos, e uma gravação feita em 16:9 é reproduzida igual em 4:3.
+- **Três regras para o que é plano.** Escurecer ou clarear a tela inteira cobre também os lados. Um pedaço do mostrador
+  guardado ao lado da imagem de 4:3 continua escondido. O resto do mostrador e as telas 2D ficam no meio.
+- **Um desenho que o jogo usa como textura não muda de tamanho.**
+- **Transparências dos lados.** Uma faixa que só aparece nas colunas novas é ordenada pela distância dela ali. A ordem do meio
+  é a mesma de 4:3.
+- **As fases foram abertas direto.** O jogo guarda uma tabela com o lugar de partida de cada fase. A ferramenta de
+  desenvolvimento troca o lugar de partida de um jogo novo, e o próprio jogo faz a entrada normal da fase.
+
+### 4. Comandos e resultados
+
+```text
+wide_picture   -> regras do que é plano, meio igual ao 4:3, ordem dos lados, textura sem mudança: ok
+ib17_wide      -> mesmo jogo em 3089 campos; 2166 imagens largas, 1949 com algo dos dois lados: ok
+game_settings  -> a opção vai e volta do arquivo, com o padrão de cada edição: ok
+```
+
+Olhado em imagem, em 16:9, com o jogo compilado e o desenho por software:
+
+| O quê | Resultado |
+|---|---|
+| Parque | cenário até as bordas, mostrador no meio |
+| Seis fases (HB, HC, HS, HT, HK, HM), cerca de um minuto andando em cada uma | cenário até as bordas, com um combate na HS; nenhum erro e nenhum acesso a aparelho desconhecido |
+| Cenas de menu, jornal, situação, itens e créditos | no meio, com os lados pretos |
+
+### 5. Comparação com a referência
+
+O Blue Stinger tem imagem larga por outro caminho. O código daqui é novo.
+
+### 6. Riscos e limitações
+
+- Das fases só foi vista a entrada. Salas internas, chefes e cenas de história não foram vistos em 16:9.
+- Algumas cenas do jogo não foram olhadas: 28, 29, 30, 32, 35 e 37. A 14 e a 31 encerram o jogo quando abertas fora de hora;
+  com as regras do jogador, a saída termina bem.
+- Objetos que o jogo deixa de desenhar fora do 4:3 podem surgir nas bordas. No parque isso não acontece. Nas fases, nada
+  sumiu nas imagens vistas.
+
+### 7. Dados privados não versionados
+
+As imagens de conferência ficam em `tmp/`.
+
+### 8. Critérios de saída
+
+- [x] O jogo é igual com e sem a imagem larga.
+- [x] Cena e mostrador separados no parque, na entrada das seis fases e nas telas de menu vistas.
+- [ ] Todas as telas da campanha: IB16.6, na partida gravada.
+
+### 9. Próximos passos
+
+IB17.4: suavização, filtro, sombra e níveis.

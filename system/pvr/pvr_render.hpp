@@ -16,6 +16,8 @@ struct RenderStats {
     uint32_t unsupportedTextures = 0, fogTable = 0, sortedTranslucent = 0, modifierVolumes = 0;
     const char* backend = "software";
     uint32_t fallbacks = 0; // frames the selected backend could not render
+    // The large picture, when there is one: columns added on each side of the console's picture and pixels per column.
+    uint32_t side = 0, highScale = 1;
 };
 
 using RegisterRead = std::function<uint32_t(uint32_t physical)>;
@@ -35,9 +37,12 @@ using RenderEdit = std::function<void(native::render::RenderList&)>;
 
 // The same render in two halves, for a render that runs beside the CPU:
 // the pixels (reads VRAM, writes nothing), then their write into VRAM.
+// `high` gets the picture for the window when it is not the console's: `scale` times larger, or with `side` more
+// columns on each side (wide_picture.hpp), or both. `pixels` is always the console's picture.
 RenderStats renderPixels(const DisplayList& list, const RegisterRead& reg, const std::vector<uint8_t>& vram,
                          native::render::Backend* backend, std::vector<uint32_t>& pixels,
-                         unsigned scale = 1, std::vector<uint32_t>* high = nullptr, const RenderEdit& edit = {});
+                         unsigned scale = 1, std::vector<uint32_t>* high = nullptr, const RenderEdit& edit = {},
+                         uint32_t side = 0);
 void writeFrame(const RegisterRead& reg, std::vector<uint8_t>& vram, const std::vector<uint32_t>& pixels,
                 const RenderStats& stats);
 // VRAM bytes [first, last) that writeFrame can touch; false when the target

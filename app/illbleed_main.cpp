@@ -38,6 +38,7 @@
 #include "ib/vulkan_present.hpp"
 #endif
 #include "system/pvr/pvr_render.hpp"
+#include "system/pvr/wide_picture.hpp"
 #include "bug_recorder.hpp"
 #include "campaign_window.hpp"
 #include "settings_menu.hpp"
@@ -72,6 +73,8 @@ std::vector<UINT> keyPresses;
 // The displayed field as RGBA (byte order R, G, B, A) for the Vulkan presenter.
 std::vector<uint32_t> frameRgba;
 bool stretchPicture = false;  // [tela] proporcao, for the GDI painting
+bool wideWindow = false;      // the same: the window is made for a 16:9 picture
+bool screenWide = false;      // the picture on the screen is a 16:9 one
 bool toggleFullscreen = false; // Alt+Enter, handled by the loop
 bool screenDirty = false; // frameRgba changed since the GDI copy was made
 uint64_t frameContent = 0; // identity of frameRgba (0: unknown)
@@ -144,6 +147,7 @@ public:
         if (f.rgba.empty()) {
             frameRgba.clear();
             frameContent = 0;
+            screenWide = false;
         } else if (f.content && f.content == frameContent && frameRgba.size() == f.rgba.size()) {
             // The same high-resolution picture as the last field: nothing to copy.
         } else {
@@ -151,6 +155,7 @@ public:
             frameRgba.assign(f.rgba.begin(), f.rgba.end());
             screenWidth = f.width;
             screenHeight = f.height;
+            screenWide = f.wide;
         }
         screenDirty = true;
         presented = true;
@@ -178,14 +183,14 @@ SIZE frameSize() { // borders and title of the framed window
 int maxWindowHeight(HWND window) {
     const RECT work = monitorOf(window).rcWork;
     const SIZE frame = frameSize();
-    return std::min(int(work.bottom - work.top - frame.cy), int(work.right - work.left - frame.cx) * 3 / 4);
+    return std::min(int(work.bottom - work.top - frame.cy), int(work.right - work.left - frame.cx) * (wideWindow ? 9 : 3) / (wideWindow ? 16 : 4));
 }
 // Gives the framed window a picture of that height, moved only as needed to stay on the monitor.
 void resizeWindowed(HWND window, int height) {
     if (windowMode == ib::native::GameSettings::Window::Windowed) GetWindowPlacement(window, &windowedPlacement);
     const MONITORINFO info = monitorOf(window);
     const SIZE frame = frameSize();
-    const LONG w = height * 4 / 3 + frame.cx, h = height + frame.cy;
+    const LONG w = ib::native::pictureWidth(height, wideWindow) + frame.cx, h = height + frame.cy;
     RECT& r = windowedPlacement.rcNormalPosition; // relative to the work area of the monitor
     r.left = std::max(info.rcMonitor.left, std::min(r.left, info.rcMonitor.left + (info.rcWork.right - info.rcWork.left) - w));
     r.top = std::max(info.rcMonitor.top, std::min(r.top, info.rcMonitor.top + (info.rcWork.bottom - info.rcWork.top) - h));
@@ -206,7 +211,7 @@ void applyWindowMode(HWND window, ib::native::GameSettings::Window mode, int hei
     }
     RECT area = monitorOf(window).rcMonitor;
     if (mode == W::Borderless) { // centred
-        const LONG w = height * 4 / 3;
+        const LONG w = ib::native::pictureWidth(height, wideWindow);
         area.left += (area.right - area.left - w) / 2;
         area.top += (area.bottom - area.top - height) / 2;
         area.right = area.left + w;
@@ -215,6 +220,18 @@ void applyWindowMode(HWND window, ib::native::GameSettings::Window mode, int hei
     SetWindowLongW(window, GWL_STYLE, WS_POPUP | WS_VISIBLE);
     SetWindowPos(window, HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top,
                  SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+}
+
+void useShape(const ib::native::GameSettings& settings) {
+    using S = ib::native::GameSettings::Shape;
+    stretchPicture = settings.shape == S::Fill;
+    wideWindow = settings.shape == S::Wide;
+#ifdef IB_HAS_VULKAN
+    if (presenter) presenter->setStretch(stretchPicture);
+#endif
+}
+uint32_t sideOf(const ib::native::GameSettings& settings) {
+    return settings.shape == ib::native::GameSettings::Shape::Wide ? ib::pvr::kWideSide : 0;
 }
 
 LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -272,7 +289,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam)
         info.bmiHeader.biBitCount = 32;
         info.bmiHeader.biCompression = BI_RGB;
         SetStretchBltMode(dc, COLORONCOLOR);
-        const auto at = ib::native::pictureArea(area.right, area.bottom, stretchPicture);
+        const auto at = ib::native::pictureArea(area.right, area.bottom, stretchPicture, screenWide);
         const HBRUSH black = HBRUSH(GetStockObject(BLACK_BRUSH));
         const RECT bars[] = {{0, 0, area.right, at.y}, {0, at.y + at.height, area.right, area.bottom},
                              {0, at.y, at.x, at.y + at.height}, {at.x + at.width, at.y, area.right, at.y + at.height}};
@@ -483,6 +500,7 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
         ib::boot::SessionReplay replay(in, session, flash.data, card.data);
         auto& m = replay.machine();
         m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4));
+        m.bus.renderSide = sideOf(settings);
         WindowFrames frames;
 #ifdef IB_HAS_SDL3
         ib::native::SdlAudio sound;
@@ -504,7 +522,6 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
                                     rect.bottom - rect.top, nullptr, nullptr, instance, nullptr);
         if (!window) throw std::runtime_error("a janela nao abriu");
         ShowWindow(window, SW_SHOWNORMAL);
-        stretchPicture = settings.stretch;
         const Unset unset;
 #ifdef IB_HAS_VULKAN
         auto vulkanWindow = std::make_unique<ib::native::VulkanPresenter>(window, instance);
@@ -512,15 +529,15 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
             presenter = vulkanWindow.get();
             presenter->setVsync(settings.vsync);
             presenter->setSmooth(settings.smooth);
-            presenter->setStretch(settings.stretch);
         }
 #endif
+        useShape(settings);
         const int height = ib::native::GameSettings::fitWindowHeight(settings.windowHeight, maxWindowHeight(window));
-        if (height != kHeight) resizeWindowed(window, height);
+        if (height != kHeight || wideWindow) resizeWindowed(window, height);
         auto show = [&] {
 #ifdef IB_HAS_VULKAN
             if (presenter && presenter->present(frameRgba.empty() ? nullptr : frameRgba.data(), uint32_t(frameRgba.empty() ? 0 : screenWidth),
-                                                uint32_t(frameRgba.empty() ? 0 : screenHeight), frameContent))
+                                                uint32_t(frameRgba.empty() ? 0 : screenHeight), frameContent, screenWide))
                 return;
             presenter = nullptr;
 #endif
@@ -716,6 +733,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         if (useVulkan) m.bus.renderBackend = &vulkan;
 #endif
         m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4)); // internal resolution
+        m.bus.renderSide = sideOf(settings);
         m.bus.editRender = [&]() -> ib::pvr::RenderEdit {
             if (!settings.optionsLine) return {};
             return [&optionsLine, look = optionsLine.look()](ib::native::render::RenderList& list) {
@@ -786,15 +804,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 presenter = vulkanWindow.get();
                 presenter->setVsync(settings.vsync);
                 presenter->setSmooth(settings.smooth);
-                presenter->setStretch(settings.stretch);
             } else recorder.error("a janela nao abriu com o Vulkan; usado o GDI");
         }
 #endif
         recorder.attach(window, instance);
+        useShape(settings);
         int windowHeight = ib::native::GameSettings::fitWindowHeight(settings.windowHeight, maxWindowHeight(window));
-        if (windowHeight != kHeight) resizeWindowed(window, windowHeight);
+        if (windowHeight != kHeight || wideWindow) resizeWindowed(window, windowHeight);
         if (settings.window != windowMode) applyWindowMode(window, settings.window, windowHeight);
-        stretchPicture = settings.stretch;
         controls.zones.stick = float(settings.deadZone) / 100.f;
         recorder.notice(portuguese ? L"Esc, F10 ou botão Back do controle: configurações" : L"Esc, F10 or the gamepad's Back button: settings", 6);
         bool startNotice = true; // that text is still the one on the screen
@@ -813,19 +830,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         auto applySettings = [&] {
             settings.save(settingsFile);
             m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4));
+            m.bus.renderSide = sideOf(settings);
+            const bool wasWide = wideWindow;
+            useShape(settings);
             const int height = ib::native::GameSettings::fitWindowHeight(settings.windowHeight, maxWindowHeight(window));
-            const bool resized = height != windowHeight;
+            const bool resized = height != windowHeight || wideWindow != wasWide;
             windowHeight = height;
             if (resized) resizeWindowed(window, height);
             if (settings.window != windowMode || (resized && windowMode == ib::native::GameSettings::Window::Borderless))
                 applyWindowMode(window, settings.window, height);
-            stretchPicture = settings.stretch;
             controls.zones.stick = float(settings.deadZone) / 100.f;
 #ifdef IB_HAS_VULKAN
             if (presenter) {
                 presenter->setVsync(settings.vsync);
                 presenter->setSmooth(settings.smooth);
-                presenter->setStretch(settings.stretch);
             }
 #endif
 #ifdef IB_HAS_SDL3
@@ -962,7 +980,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         auto showFrame = [&](const std::vector<uint32_t>& rgba, int w, int h) {
 #ifdef IB_HAS_VULKAN
             if (presenter && presenter->present(rgba.empty() ? nullptr : rgba.data(), uint32_t(rgba.empty() ? 0 : w),
-                                                uint32_t(rgba.empty() ? 0 : h)))
+                                                uint32_t(rgba.empty() ? 0 : h), 0, screenWide))
                 return;
             if (presenter) recorder.error("a exibicao pelo Vulkan falhou; usado o GDI");
             presenter = nullptr;
@@ -1054,7 +1072,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
 #ifdef IB_HAS_VULKAN
             const bool shown = presenter && presenter->present(frameRgba.empty() ? nullptr : frameRgba.data(),
                                                                uint32_t(frameRgba.empty() ? 0 : screenWidth),
-                                                               uint32_t(frameRgba.empty() ? 0 : screenHeight), frameContent);
+                                                               uint32_t(frameRgba.empty() ? 0 : screenHeight), frameContent, screenWide);
             if (!shown && presenter) recorder.error("a exibicao pelo Vulkan falhou; usado o GDI");
             if (!shown) { presenter = nullptr; InvalidateRect(window, nullptr, FALSE); }
 #else

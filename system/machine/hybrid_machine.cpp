@@ -254,6 +254,7 @@ void HybridMachine::attachFrames(port::FrameSink& sink) {
                 if (shown < view.height && 2 * shown > view.height) view.height = shown;
                 view.rgba = std::span(high->rgba).first(size_t(view.width) * size_t(view.height));
                 view.content = high->serial;
+                view.wide = high->side != 0;
             }
         }
         sink.present(view);

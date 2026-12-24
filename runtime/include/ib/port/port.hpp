@@ -59,6 +59,7 @@ struct FrameView {
     // Nonzero: identifies the pixels; the same value again means the same picture
     // (a sink can skip copying it). Zero: unknown, always copy.
     uint64_t content = 0;
+    bool wide = false; // a 16:9 picture; otherwise it is a 4:3 one, whatever its size
 };
 class FrameSink {
 public:

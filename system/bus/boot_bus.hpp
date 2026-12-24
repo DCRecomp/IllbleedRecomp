@@ -71,9 +71,12 @@ public:
     // with the VRAM range it was written to; a CPU write or another render there discards it.
     // The game shows one buffer while it draws the other, so more than one is kept.
     std::atomic<unsigned> renderScale{1};
+    // Columns added on each side of the picture (IB17.3, pvr::kWideSide for 16:9; 0: the console's 4:3). Only the
+    // picture for the window changes; VRAM gets the 4:3 one.
+    std::atomic<uint32_t> renderSide{0};
     struct HighFrame {
         std::vector<uint32_t> rgba;
-        uint32_t width = 0, height = 0, scale = 1, address = 0;
+        uint32_t width = 0, height = 0, scale = 1, side = 0, address = 0;
         uint64_t serial = 0;
     };
     // The large picture when the display reads from `address` (FB_R_SOF1), or nullptr.
@@ -259,6 +262,7 @@ private:
     std::array<uint32_t, 0x800> renderRegs_{};
     std::vector<uint32_t> renderPixels_, renderHigh_;
     unsigned renderJobScale_ = 1;
+    uint32_t renderJobSide_ = 0;
     struct KeptHigh {
         HighFrame frame;
         bool valid = false;
@@ -269,7 +273,7 @@ private:
     void dropHigh(uint32_t first, uint32_t last) {
         for (auto& k : high_) k.valid = k.valid && (last <= k.first || first >= k.last);
     }
-    void keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stats, unsigned scale, const pvr::RegisterRead& regs);
+    void keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stats, const pvr::RegisterRead& regs);
     // Field display waiting for the render in flight.
     bool displayPending_ = false, displayOdd_ = false;
     uint64_t displayPendingField_ = 0;

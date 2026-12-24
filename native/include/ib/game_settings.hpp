@@ -28,13 +28,15 @@ struct Installation {
 
 struct GameSettings {
     enum class Window { Windowed, Fullscreen, Borderless };
+    // The console's 4:3 picture, a 16:9 one that shows more of the world at the sides (IB17.3), or the 4:3 one stretched.
+    enum class Shape { Original, Wide, Fill };
     // [tela]
     Window window = Window::Windowed;
     bool vsync = false;      // wait for the monitor (FIFO) instead of mailbox
     bool smooth = true;      // linear scaling of the picture
-    bool stretch = false;    // fill the window instead of keeping 4:3
+    Shape shape = Shape::Original;
     bool optionsLine = false; // "PC SETTINGS" in the game's OPTIONS screen (IB17.2), Vulkan only
-    int windowHeight = 480;  // picture height of the window modes, one of kWindowHeights (width = 4/3)
+    int windowHeight = 480;  // picture height of the window modes, one of kWindowHeights (the width follows the shape)
     // [render]
     bool vulkan = true;      // Vulkan when available, software otherwise
     int scale = 1;           // internal resolution: 1 (640x480) to 4 (2560x1920), Vulkan only

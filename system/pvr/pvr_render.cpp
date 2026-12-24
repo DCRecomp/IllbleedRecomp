@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "pvr_render.hpp"
+#include "wide_picture.hpp"
 
 #include <algorithm>
 #include <array>
@@ -526,8 +527,8 @@ using DrawOrder = std::vector<std::pair<const Strip*, uint32_t>>;
 // The nearest depth (1/w) of the part of a strip that is inside the picture; 0 when nothing is. The console orders the
 // translucent surfaces pixel by pixel, so what a strip has outside the picture must not count: a piece of ground that goes
 // past the camera has a corner nearer than the status bars, thousands of pixels away from them.
-float nearestInside(const Strip& s, float width, float height) {
-    const auto inside = [&](const Vertex& v) { return v.x >= 0 && v.x <= width && v.y >= 0 && v.y <= height; };
+float nearestInside(const Strip& s, float width, float height, float side = 0) {
+    const auto inside = [&](const Vertex& v) { return v.x >= -side && v.x <= width + side && v.y >= 0 && v.y <= height; };
     float all = 0;
     bool whole = true, finite = true;
     for (const auto& v : s.vertices) {
@@ -556,8 +557,8 @@ float nearestInside(const Strip& s, float width, float height) {
             std::swap(shape, cut);
             n = m;
         };
-        clip([](const Point& p) { return p.x; });
-        clip([&](const Point& p) { return width - p.x; });
+        clip([&](const Point& p) { return p.x + side; });
+        clip([&](const Point& p) { return width + side - p.x; });
         clip([](const Point& p) { return p.y; });
         clip([&](const Point& p) { return height - p.y; });
         for (size_t k = 0; k < n; ++k) nearest = std::max(nearest, shape[k].z);
@@ -567,14 +568,20 @@ float nearestInside(const Strip& s, float width, float height) {
 
 // Draw order: background, opaque, punch-through, then translucent (sorted
 // farther first when the ISP auto-sorts; 1/w grows toward the viewer).
-DrawOrder drawOrder(const DisplayList& list, const RegFile& reg, const Strip& bg, RenderStats& stats) {
+// side: columns added on each side of the picture. The 4:3 part keeps its own order, so the wide picture shows the same there.
+DrawOrder drawOrder(const DisplayList& list, const RegFile& reg, const Strip& bg, RenderStats& stats, uint32_t side = 0) {
     DrawOrder order{{&bg, 0}};
     for (uint32_t pass : {0u, 4u})
         for (const auto& s : list.strips) if (s.list == pass) order.emplace_back(&s, pass);
     std::vector<std::pair<float, const Strip*>> translucent;
     const bool sorted = !(reg(ISP_FEED_CFG) & 1);
-    for (const auto& s : list.strips)
-        if (s.list == 2) translucent.emplace_back(sorted ? nearestInside(s, float(stats.width), float(stats.height)) : 0.f, &s);
+    for (const auto& s : list.strips) {
+        if (s.list != 2) continue;
+        const float width = float(stats.width), height = float(stats.height);
+        float nearest = sorted ? nearestInside(s, width, height) : 0.f;
+        if (sorted && side && nearest <= 0) nearest = nearestInside(s, width, height, float(side)); // only at the sides
+        translucent.emplace_back(nearest, &s);
+    }
     if (sorted) {
         std::stable_sort(translucent.begin(), translucent.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         stats.sortedTranslucent = uint32_t(translucent.size());
@@ -836,27 +843,53 @@ std::vector<uint32_t> renderSoftware(const DisplayList& list, const RegisterRead
 
 RenderStats renderPixels(const DisplayList& list, const RegisterRead& read, const std::vector<uint8_t>& vram,
                          native::render::Backend* backend, std::vector<uint32_t>& pixels, unsigned scale,
-                         std::vector<uint32_t>* high, const RenderEdit& edit) {
+                         std::vector<uint32_t>* high, const RenderEdit& edit, uint32_t side) {
     if (high) high->clear();
     const RegFile reg = snapshot(read);
     RenderStats stats;
     stats.modifierVolumes = uint32_t(list.modifierVolumes);
     frameSize(reg, stats);
-    const Strip bg = background(reg, vram);
-    const auto order = drawOrder(list, reg, bg, stats);
+    Strip bg = background(reg, vram);
+    // Only the picture of the screen gets wider, not one that the game draws to use as a texture.
+    if (!high || stats.width != 640 || stats.height != 480 || (read(FB_W_SOF1) & 0x01000000u)) side = 0;
+    DisplayList wide;
+    if (side) wide = widened(list, side);
+    const auto order = drawOrder(side ? wide : list, reg, bg, stats, side);
+    RenderStats drawnSize = stats;
+    drawnSize.width += 2 * side;
+    // The picture without the scale: the one of the window is kept and its middle is the console's.
+    const auto middle = [&] {
+        if (!side) return;
+        if (high->empty()) *high = pixels;
+        for (size_t y = 0; y < stats.height; ++y)
+            std::copy_n(pixels.begin() + ptrdiff_t(y * drawnSize.width + side), stats.width, pixels.begin() + ptrdiff_t(y * stats.width));
+        pixels.resize(size_t(stats.width) * stats.height);
+        stats.side = side;
+    };
     if (backend) {
         auto commands = buildList(order, reg, vram, stats);
         if (edit) edit(commands);
+        if (side) {
+            commands.frame.width = drawnSize.width;
+            for (auto& v : commands.vertices) v.x += float(side);
+        }
         const bool drawn = high && scale > 1 ? backend->renderHigh(commands, scale, pixels, *high)
                                              : backend->render(commands, pixels);
         if (!drawn && high) high->clear();
-        if (drawn && pixels.size() == size_t(stats.width) * stats.height) {
+        if (drawn && pixels.size() == size_t(drawnSize.width) * stats.height) {
             stats.backend = backend->name();
+            if (high && !high->empty()) stats.highScale = scale;
+            middle();
             return stats;
         }
         stats.fallbacks = 1; // the backend could not run: software renders this frame
     }
-    pixels = rasterize(order, reg, vram, stats);
+    if (side) {
+        for (auto& s : wide.strips) for (auto& v : s.vertices) v.x += float(side);
+        for (auto& v : bg.vertices) v.x += float(side);
+    }
+    pixels = rasterize(order, reg, vram, drawnSize);
+    middle();
     stats.backend = "software";
     return stats;
 }

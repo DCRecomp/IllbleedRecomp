@@ -49,7 +49,8 @@ saves e as suas configurações ficam.
 
 Aperte **Esc**, **F1**, **F10** ou o botão **Back** do controle. O jogo pausa e abre um menu com:
 
-- **Vídeo:** tela cheia, janela ou janela sem bordas, tamanho da janela, proporção, VSync, resolução interna de 1x a 4x.
+- **Vídeo:** tela cheia, janela ou janela sem bordas, tamanho da janela, proporção (4:3, 16:9 com mais cenário
+  dos lados, ou esticada), VSync, resolução interna de 1x a 4x.
 - **Som:** volume e mudo.
 - **Controles:** teclas e botões, A/B e X/Y trocados, zona morta do analógico.
 - **Sair para a área de trabalho.**

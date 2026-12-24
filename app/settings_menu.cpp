@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "settings_menu.hpp"
+#include "ib/picture_area.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -14,6 +15,7 @@ namespace {
 using native::Action;
 using native::Binding;
 using W = native::GameSettings::Window;
+using S = native::GameSettings::Shape;
 
 struct ActionRow { Action action; const wchar_t* pt; const wchar_t* en; };
 constexpr ActionRow kActions[] = {
@@ -119,7 +121,7 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
         {
             const bool windowed = settings_.window != W::Fullscreen;
             const int now = native::GameSettings::fitWindowHeight(settings_.windowHeight, support_.windowHeight);
-            const std::wstring value = windowed ? std::to_wstring(now * 4 / 3) + L"x" + std::to_wstring(now)
+            const std::wstring value = windowed ? std::to_wstring(native::pictureWidth(now, settings_.shape == S::Wide)) + L"x" + std::to_wstring(now)
                                                 : L(L"só em janela", L"window only");
             list.push_back({L(L"Tamanho da janela", L"Window size"), value, [self, windowed, now](int d) {
                                 if (!windowed) return;
@@ -131,9 +133,11 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
                             }});
         }
         list.push_back({L(L"Proporção da imagem", L"Aspect ratio"),
-                        settings_.stretch ? L(L"preencher (estica a imagem)", L"fill (stretches the picture)") : L(L"4:3 (original)", L"4:3 (original)"),
-                        [self](int) {
-                            self->settings_.stretch = !self->settings_.stretch;
+                        settings_.shape == S::Wide ? L(L"16:9 (mostra mais dos lados)", L"16:9 (shows more at the sides)")
+                        : settings_.shape == S::Fill ? L(L"preencher (estica a imagem)", L"fill (stretches the picture)")
+                                                     : L(L"4:3 (original)", L"4:3 (original)"),
+                        [self](int d) {
+                            self->settings_.shape = S((int(self->settings_.shape) + d + 3) % 3);
                             self->settingsDirty_ = true;
                         }});
         list.push_back({L"VSync", support_.vulkanWindow ? onOff(settings_.vsync) : L(L"só com Vulkan", L"Vulkan only"), [self](int) {

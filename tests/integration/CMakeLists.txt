@@ -190,6 +190,16 @@ if(TARGET ib_game_image)
                              PASS_REGULAR_EXPRESSION "options line ok" FAIL_REGULAR_EXPRESSION "FAILED")
     endif()
 endif()
+# IB17.3: the 16:9 picture shows more of the world and does not change the game.
+if(TARGET ib_game_image)
+    add_executable(ib17_wide ib17_wide.cpp)
+    target_link_libraries(ib17_wide PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid)
+    if(IB_US_GDI)
+        add_test(NAME ib17_wide COMMAND ib17_wide "${PROJECT_SOURCE_DIR}/config/ib15_route_park_us.txt" "${IB_US_GDI}" 2900)
+        set_tests_properties(ib17_wide PROPERTIES TIMEOUT 900 PROCESSORS 2 ENVIRONMENT "IB_COMPILED=1"
+                             PASS_REGULAR_EXPRESSION "wide picture ok" FAIL_REGULAR_EXPRESSION "FAILED")
+    endif()
+endif()
 # IB16.0: a recorded session plays again as the same game, and a changed one is reported where it changed.
 if(TARGET ib_game_image)
     add_executable(ib16_session ib16_session.cpp)

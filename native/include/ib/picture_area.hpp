@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Where the 4:3 picture goes in the window: centred with black borders, or
-// stretched over the whole window ([tela] proporcao).
+// Where the picture goes in the window ([tela] proporcao): a 4:3 or a 16:9 one centred with black borders, or
+// stretched over the whole window. And the width of a window made for a picture of some height.
 #include <algorithm>
 
 namespace ib::native {
@@ -11,11 +11,14 @@ struct PictureArea {
     bool operator==(const PictureArea&) const = default;
 };
 
-inline PictureArea pictureArea(int windowWidth, int windowHeight, bool stretch) {
+inline int pictureWidth(int height, bool wide) { return wide ? int((height * 16LL + 8) / 9) : height * 4 / 3; }
+
+inline PictureArea pictureArea(int windowWidth, int windowHeight, bool stretch, bool wide = false) {
     const int W = std::max(windowWidth, 0), H = std::max(windowHeight, 0);
     if (stretch) return {0, 0, W, H};
-    int w = W, h = int(W * 3LL / 4);
-    if (h > H) { h = H; w = int(H * 4LL / 3); }
+    const long long across = wide ? 16 : 4, down = wide ? 9 : 3;
+    int w = W, h = int(W * down / across);
+    if (h > H) { h = H; w = int(H * across / down); }
     return {(W - w) / 2, (H - h) / 2, w, h};
 }
 

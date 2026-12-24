@@ -295,7 +295,7 @@ void VulkanPresenter::setVsync(bool on) {
 void VulkanPresenter::setSmooth(bool on) { s_->smooth = on; }
 void VulkanPresenter::setStretch(bool on) { s_->stretch = on; }
 
-bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t height, uint64_t content) {
+bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t height, uint64_t content, bool wide) {
     State& s = *s_;
     if (!s.ready) return false;
     if (IsIconic(s.window)) return true;
@@ -343,7 +343,7 @@ bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t hei
     const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     if (!blank) {
-        const PictureArea area = pictureArea(int(s.extent.width), int(s.extent.height), s.stretch);
+        const PictureArea area = pictureArea(int(s.extent.width), int(s.extent.height), s.stretch, wide);
         // The clear finishes before the blit writes over it.
         transition(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
