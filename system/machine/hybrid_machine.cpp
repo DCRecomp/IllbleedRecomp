@@ -36,7 +36,8 @@ std::vector<uint8_t> readAll(const std::filesystem::path& path) {
 }
 
 HybridMachine::HybridMachine(const Inputs& in)
-    : bootstrap_(in.bootstrap), copies_(in.codeCopies) {
+    : blockCycles_(in.blockCycles ? in.blockCycles : kBlockCycles), idleCycles_(in.idleCycles),
+      bootstrap_(in.bootstrap), copies_(in.codeCopies) {
     bus.soundCpu = &aica;
     if (in.soundDriver) aica.cpu().setCompiled(in.soundDriver);
     if (in.disc) firmware.setDisc(*in.disc);
@@ -97,6 +98,7 @@ void HybridMachine::step() {
     ++blocks;
     if (state.pc == 0xac010000u) entered_ = true; // the game entry: the bootstrap is over
     if (onBlock) onBlock(state.pc);
+    const bool idlePass = (state.pc & 0x1fffffffu) == kIdlePass;
     const auto base = (state.pc & 0xe0000000u) | 0x0c010000u;
     outsideSteps_ = 1;
     const uint32_t word = ((state.pc & 0x1fffffffu) - 0x0c010000u) / 2;
@@ -120,8 +122,25 @@ void HybridMachine::step() {
         }
         if (bus.outsideContract != before) noteOutside(pc);
     }
-    bus.tick(state, kBlockCycles * outsideSteps_);
-    firmware.advance(bus, kBlockCycles * outsideSteps_);
+    bus.tick(state, blockCycles_ * outsideSteps_);
+    firmware.advance(bus, blockCycles_ * outsideSteps_);
+    if (idlePass) {
+        ++idlePasses;
+        idle(idleCycles_);
+    }
+}
+
+void HybridMachine::idle(unsigned cycles) {
+    const uint32_t pc = state.pc;
+    while (cycles && state.pc == pc) {
+        if (bus.deviceDeadline() <= bus.cycles()) bus.tick(state, 0); // recomputes the deadline
+        if (state.pc != pc) return;
+        const uint64_t now = bus.cycles(), due = std::max(bus.deviceDeadline(), now + 1);
+        const auto n = unsigned(std::min<uint64_t>(cycles, due - now));
+        bus.tick(state, n);
+        firmware.advance(bus, n);
+        cycles -= n;
+    }
 }
 
 void HybridMachine::noteOutside(uint32_t block) {
@@ -134,8 +153,8 @@ void HybridMachine::boundary(uint32_t next, bool report) {
     state.pc = next;
     if (report && onBlock) onBlock(next); // validation: the same block sequence as the compiled code
     ++blocks;
-    bus.tick(state, kBlockCycles);
-    firmware.advance(bus, kBlockCycles);
+    bus.tick(state, blockCycles_);
+    firmware.advance(bus, blockCycles_);
     while (state.pc != next) step(); // the interrupt handler, until its rte comes back here
 }
 

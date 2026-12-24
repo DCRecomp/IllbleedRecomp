@@ -148,6 +148,17 @@ if(TARGET ib_game_image)
         endif()
     endif()
 endif()
+# IB15.5b: distinct pictures per second of game time on the park route; the old cost per block must fail.
+if(TARGET ib_game_image)
+    add_executable(ib15_rate ib15_rate.cpp)
+    target_link_libraries(ib15_rate PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid)
+    if(IB_US_GDI AND IB_US_FLASH)
+        add_test(NAME ib15_park_rate
+                 COMMAND ib15_rate check "${PROJECT_SOURCE_DIR}/config/ib15_route_park_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}" 48 27 60)
+        set_tests_properties(ib15_park_rate PROPERTIES TIMEOUT 900 ENVIRONMENT "IB_COMPILED=1"
+                             PASS_REGULAR_EXPRESSION "rate ok")
+    endif()
+endif()
 # IB11: route with a memory card from the save store.
 if(TARGET ib_game_image)
     add_executable(ib_us_save_route us_save_route.cpp)

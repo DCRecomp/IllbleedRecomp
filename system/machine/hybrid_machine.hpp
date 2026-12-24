@@ -45,6 +45,16 @@ inline const std::vector<CodeCopy>& usCodeCopies() {
 
 class HybridMachine {
 public:
+    // Generated blocks do not report instruction counts; time advances by a
+    // fixed cost per executed block or interpreted instruction. A block of this game has 9 to 11
+    // instructions on average, and the processor starts up to two per cycle: 10 cycles. The 20 used
+    // until IB15.5 left no time for the work of the busiest park scenes in one field (IB15.5b).
+    static constexpr unsigned kBlockCycles = 10;
+    // USA edition: the start of each pass of the endless loop that the game runs only while
+    // nothing else is ready (the frame is done, it waits for the next field). IB15.5b.
+    static constexpr uint32_t kIdlePass = 0x0c1005f8;
+    static constexpr unsigned kIdleCycles = 12000; // 60 microseconds, about one video line
+
     struct Inputs {
         // start.regs, start.ram and start.pvr at the game entry; empty to boot
         // from the disc through the firmware model (IP.BIN bootstrap first).
@@ -72,10 +82,11 @@ public:
         bool strictContract = false;
         // Installs the native replacements of the SDK's hardware functions (ib::sdk::installUs).
         void (*sdk)(HybridMachine&) = nullptr;
+        // Processor cycles charged per block (20 until IB15.5).
+        unsigned blockCycles = kBlockCycles;
+        // Cycles that each pass of the game's background loop waits (0 until IB15.5).
+        unsigned idleCycles = kIdleCycles;
     };
-    // Generated blocks do not report instruction counts; time advances by a
-    // fixed cost per executed block or interpreted instruction.
-    static constexpr unsigned kBlockCycles = 20;
 
     explicit HybridMachine(const Inputs& inputs);
     HybridMachine(const HybridMachine&) = delete;
@@ -116,6 +127,7 @@ public:
     legacy::BootFirmware firmware;
     hh::sh4::Sh4State state;
     uint64_t blocks = 0, interpreted = 0;
+    uint64_t idlePasses = 0;
     std::set<uint32_t> interpretedPcs;
     // Blocks run from the compiled bootstrap and from code copied to RAM.
     uint64_t bootstrapBlocks = 0, copiedBlocks = 0;
@@ -123,6 +135,10 @@ public:
     std::function<void(uint32_t pc, uint16_t opcode)> onInterpret;
 
 private:
+    unsigned blockCycles_, idleCycles_;
+    // Advances the clock without running game code, device event by device event, until an
+    // interrupt takes the processor.
+    void idle(unsigned cycles);
     std::array<uint32_t, 16> recent_{};
     CompiledImage bootstrap_;
     bool bootstrapChecked_ = false, entered_ = false;
