@@ -1,5 +1,5 @@
 # Native port boundaries (IB07): typed interfaces and generic providers.
-add_library(ib_port STATIC src/providers.cpp src/file_disc.cpp)
+add_library(ib_port STATIC src/providers.cpp src/file_disc.cpp src/session.cpp)
 target_include_directories(ib_port PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(ib_port PUBLIC ib_native_files)
 target_compile_features(ib_port PUBLIC cxx_std_20)

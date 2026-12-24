@@ -4,10 +4,14 @@
 // executable. Keyboard: Enter = Start, Z = A, X = B, A = X, S = Y,
 // arrows = analog stick, I/J/K/L = directional pad, Esc, F1 or F10 = menu,
 // F5 = start and end a diagnostic recording (bugs\bug-<time>).
+// Illbleed.exe --gravar FOLDER plays and records the session there, with its own
+// saves; Illbleed.exe --reproduzir FOLDER plays it again without a window and
+// says whether it was the same game (IB16.0).
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
 
 #include "ib/port/file_disc.hpp"
 #include "ib/port/providers.hpp"
@@ -21,6 +25,7 @@
 #endif
 #include "system/aica/sound_driver.hpp"
 #include "system/machine/hybrid_machine.hpp"
+#include "system/machine/session_run.hpp"
 #include "system/sdk/sdk_us.hpp"
 #include "sh4/image.hpp"
 #ifdef IB_HAS_VULKAN
@@ -39,8 +44,10 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -327,6 +334,65 @@ int verify(const fs::path& dir, uint64_t budget) {
                     static_cast<unsigned long long>(m.bus.fields), int(drawn), int(soundField != 0));
     return ok ? 0 : 1;
 }
+
+// Saves (IB11): the console flash and the memory card of slot A1.
+ib::native::SaveStore flashIn(const fs::path& folder) { return {folder, "flash", 0x48534c46 /* FLSH */, 128 * 1024}; }
+ib::native::SaveStore cardIn(const fs::path& folder) { return {folder, "vmu_a1", 0x31554d56 /* VMU1 */, ib::boot::VmuDevice::kSize}; }
+
+// A recorded session (IB16.0) is a folder: gravacao.txt, the saves it started from (inicio)
+// and the ones it left (fim). The player's own saves are never read or written.
+const char* const kSessionFile = "gravacao.txt";
+
+int replay(const fs::path& dir, const fs::path& folder) {
+    try {
+        const auto session = ib::port::readSession(folder / kSessionFile);
+        const auto flash = flashIn(folder / "inicio").load(), card = cardIn(folder / "inicio").load();
+        auto disc = openDisc(dir);
+        ib::boot::HybridMachine::Inputs in;
+        in.disc = disc.get();
+        compiledCode(in);
+        std::printf("gravacao: versao %s, %llu campos, %llu leituras do controle, %zu saves%s\n", session.header.version.c_str(),
+                    static_cast<unsigned long long>(session.digests.size()), static_cast<unsigned long long>(session.polls),
+                    session.saves.size(), session.end ? "" : ", interrompida");
+        std::fflush(stdout);
+        ib::boot::ReplayOptions options;
+        options.progress = [](uint64_t field, uint64_t of) {
+            std::printf("campo %llu de %llu\n", static_cast<unsigned long long>(field), static_cast<unsigned long long>(of));
+            std::fflush(stdout);
+        };
+        const auto r = ib::boot::replaySession(in, session, flash.data, card.data, options);
+        if (!r.error.empty()) std::printf("erro repetido no fim: %s\n", r.error.c_str());
+        if (r.same) {
+            std::printf("reproducao igual: %llu campos, %llu leituras do controle\n", static_cast<unsigned long long>(r.fields),
+                        static_cast<unsigned long long>(r.polls));
+            return 0;
+        }
+        std::printf("reproducao diferente no campo %llu, leitura %llu do controle: %s\n", static_cast<unsigned long long>(r.field),
+                    static_cast<unsigned long long>(r.pollAt), r.what.c_str());
+        return 1;
+    } catch (const std::exception& error) {
+        std::printf("nao reproduzida: %s\n", error.what());
+        return 2;
+    }
+}
+
+// The value after `name` in the command line, or nothing. Throws when the value is missing.
+std::optional<fs::path> folderArgument(const wchar_t* name) {
+    int count = 0;
+    std::optional<fs::path> found;
+    wchar_t** words = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!words) return found;
+    bool missing = false;
+    for (int i = 1; i < count; ++i)
+        if (std::wstring_view(words[i]) == name) {
+            if (i + 1 < count && words[i + 1][0] && words[i + 1][0] != L'-') found = fs::absolute(words[i + 1]);
+            else missing = true;
+            break;
+        }
+    LocalFree(words);
+    if (missing) throw std::runtime_error(fs::path(name).string() + " precisa de uma pasta");
+    return found;
+}
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) {
@@ -352,6 +418,24 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             std::printf("Illbleed Recompiled %s (hybrid boot)\n", IB_VERSION_TEXT);
             return 0;
         }
+        std::optional<fs::path> replayFolder;
+        try {
+            replayFolder = folderArgument(L"--reproduzir");
+        } catch (const std::exception& error) { // no message box: a script may be waiting
+            console();
+            std::printf("nao reproduzida: %s\n", error.what());
+            std::fflush(stdout);
+            return 2;
+        }
+        if (replayFolder) {
+            console();
+            const int result = replay(dir, *replayFolder);
+            std::fflush(stdout);
+            return result;
+        }
+        const auto recordFolder = folderArgument(L"--gravar");
+        if (recordFolder && fs::exists(*recordFolder / kSessionFile))
+            throw std::runtime_error("Ja existe uma gravacao em " + recordFolder->string() + ". Escolha outra pasta.");
         const bool portuguese = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE;
         ib::app::BugRecorder recorder(dir, portuguese);
         struct Unset { ~Unset() { bugs = nullptr; } } unset;
@@ -365,11 +449,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         if (!fs::exists(settingsFile)) settings.save(settingsFile);
         else if (const auto problems = settings.load(settingsFile); !problems.empty())
             message("configuracoes.toml: valores ignorados:\n" + problems);
-        const fs::path saves = ib::native::savesFolder(dir);
-        ib::native::SaveStore flashStore(saves, "flash", 0x48534c46 /* FLSH */, 128 * 1024);
-        ib::native::SaveStore cardStore(saves, "vmu_a1", 0x31554d56 /* VMU1 */, ib::boot::VmuDevice::kSize);
-        const auto flashSave = flashStore.load();
-        const auto cardSave = cardStore.load();
+        // A recorded session starts from its own folder and leaves its saves there.
+        const fs::path saves = recordFolder ? *recordFolder / "fim" : ib::native::savesFolder(dir);
+        const fs::path startSaves = recordFolder ? *recordFolder / "inicio" : saves;
+        ib::native::SaveStore flashStore = flashIn(saves), cardStore = cardIn(saves);
+        const auto flashSave = flashIn(startSaves).load();
+        const auto cardSave = cardIn(startSaves).load();
         ib::boot::VmuDevice card;
         if (!cardSave.data.empty()) card.flash = cardSave.data;
         if (!flashSave.note.empty() || !cardSave.note.empty())
@@ -378,6 +463,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         ib::boot::HybridMachine::Inputs in;
         in.disc = &recorder.meter(*disc);
         in.flashImage = flashSave.data;
+        const ib::port::FixedClock powerOn(ib::port::HostClock().secondsSince1950());
+        in.clock = &powerOn; // the only time the console takes from the computer
         compiledCode(in);
         bool useVulkan = false;
 #ifdef IB_HAS_VULKAN
@@ -397,11 +484,25 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         m.bus.onRender = [&](const ib::pvr::RenderStats& stats) {
             if (stats.fallbacks && !softwareFrames++) recorder.error("o Vulkan nao desenhou um quadro; usado o desenho por software");
         };
-        uint64_t cardWrites = 0, quietFields = 0;
+        std::unique_ptr<ib::boot::SessionRecorder> session;
+        if (recordFolder) {
+            fs::create_directories(startSaves);
+            fs::create_directories(saves);
+            for (const auto& folder : {startSaves, saves})
+                if (flashIn(folder).save(m.firmware.flash()) || cardIn(folder).save(card.flash))
+                    throw std::runtime_error("Nao foi possivel escrever em " + folder.string());
+            session = std::make_unique<ib::boot::SessionRecorder>(*recordFolder / kSessionFile, IB_VERSION_TEXT,
+                                                                  powerOn.secondsSince1950(), in, m, card);
+        }
+        ib::boot::CardSaver cardSaver;
         Controls controls;
         loadControls(controls, dir / "controles.txt");
         ib::port::PadState lastPoll;
-        ib::port::FunctionPad pad([&] { return lastPoll = controls.poll(); });
+        ib::port::FunctionPad pad([&] {
+            lastPoll = controls.poll();
+            if (session) session->poll(lastPoll);
+            return lastPoll;
+        });
         m.bus.pad = &pad;
         m.bus.asyncRender = true; // render beside the CPU
         WindowFrames frames;
@@ -423,7 +524,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         RegisterClassW(&cls);
         RECT rect{0, 0, kWidth, kHeight};
         AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-        HWND window = CreateWindowW(cls.lpszClassName, L"Illbleed", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+        HWND window = CreateWindowW(cls.lpszClassName, session ? L"Illbleed (gravando)" : L"Illbleed", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                     rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, instance, nullptr);
         ShowWindow(window, show);
 #ifdef IB_HAS_VULKAN
@@ -623,6 +724,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             InvalidateRect(window, nullptr, FALSE);
         };
         size_t outsideLogged = 0;
+        auto ended = ib::port::SessionEnd::Closed;
         try {
         while (running) {
             recorder.begin(counters());
@@ -660,10 +762,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             // One emulated field per period. Displays can arrive late (a render in flight),
             // so the loop counts fields, not presented pictures; the period is the time
             // of the samples the AICA produced, which keeps the sound at its real speed.
-            const uint64_t targetField = m.bus.fields + 1, samplesBefore = m.aica.samples;
+            const uint64_t samplesBefore = m.aica.samples;
             recorder.emulating();
-            while (m.bus.fields < targetField) m.step();
+            ib::boot::runField(m);
             recorder.emulated();
+            if (session) session->field(m);
             // A device access the native services do not name was served; the log keeps where.
             for (; outsideLogged < m.outsideAccesses.size(); ++outsideLogged) {
                 const auto& o = m.outsideAccesses[outsideLogged];
@@ -675,8 +778,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             }
             const auto produced = std::chrono::nanoseconds(int64_t((m.aica.samples - samplesBefore) * 1000000000ull / 44100));
             // Write the card once the game has stopped writing for a second.
-            if (card.blockWrites != cardWrites) { cardWrites = card.blockWrites; quietFields = 0; }
-            else if (card.dirty && ++quietFields >= 60) {
+            if (cardSaver.field(card)) {
+                if (session) session->save(card);
                 if (!cardStore.save(card.flash)) card.dirty = false;
             }
 #ifdef IB_HAS_VULKAN
@@ -715,10 +818,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         } catch (const ib::legacy::ReturnToConsole&) {
             // The game's own exit (on the console, back to its menu): close as the window does.
             if (diag) diag << "o jogo pediu para sair" << std::endl;
+            ended = ib::port::SessionEnd::GameExit;
             if (IsWindow(window)) DestroyWindow(window);
         } catch (const std::exception& error) {
             recorder.error(error.what());
             recorder.finish(picture());
+            // What was played is kept: the recording says how it ended, and the saves go to the files.
+            if (session) {
+                if (card.dirty) cardStore.save(card.flash);
+                flashStore.save(m.firmware.flash());
+                try { session->end(ib::port::SessionEnd::Error, card, m, m.describe(error)); } catch (const std::exception&) {}
+            }
             throw;
         }
         recorder.finish(picture()); // closed while recording
@@ -727,6 +837,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         presenter = nullptr;
 #endif
         flashStore.save(m.firmware.flash());
+        if (session) session->end(ended, card, m);
         return 0;
     } catch (const std::exception& error) {
         message(error.what());
