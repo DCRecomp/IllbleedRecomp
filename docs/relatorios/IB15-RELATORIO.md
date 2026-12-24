@@ -6,11 +6,12 @@
 | Subetapa | Situação |
 |---|---|
 | IB15.1 Referências com relógio fixo | feita (24/12/2026) |
-| IB15.2 Trechos interpretados viram C++ gerado na instalação | próxima |
-| IB15.3 a IB15.6 | a fazer |
+| IB15.2 Trechos interpretados viram C++ gerado na instalação | feita (24/12/2026) |
+| IB15.3 Produto e validação separados | próxima |
+| IB15.4 a IB15.6 | a fazer |
 
-**O que ainda falta no jogo:** nada foi removido do produto na IB15.1. O `Illbleed.exe` continua com os
-interpretadores do SH-4 e do ARM7 até a IB15.2 e a IB15.3.
+**O que ainda falta no jogo:** desde a IB15.2, o roteiro inteiro roda sem interpretar nada. Os interpretadores do SH-4 e
+do ARM7 continuam dentro do `Illbleed.exe`, como rede de segurança contada. Eles saem na IB15.3.
 
 ## IB15.1: referências com relógio fixo
 
@@ -74,3 +75,86 @@ O arquivo de referência, o GDI, a flash e o C++ gerado ficam em `tmp/`, ignorad
 
 IB15.2: o início do disco (IP.BIN), as duas rotinas copiadas para a RAM e o driver de som passam a ser C++ gerado na
 instalação. A mesma referência tem de sair igual, com zero instrução interpretada.
+
+## IB15.2: tudo o que o jogo executa é C++ gerado na instalação
+
+### 1. Objetivo e escopo
+
+Três trechos ainda eram interpretados. Agora são gerados e compilados pelo Builder, como o resto do jogo:
+
+| Trecho | Antes, no roteiro de 2400 campos | Agora |
+|---|---|---|
+| Início do disco (IP.BIN) | 26.272.626 instruções SH-4 interpretadas | 0 |
+| Duas rotinas que o jogo copia para a RAM (`0x8c00f400` e `0x8c00fa00`) | 235.773 instruções SH-4 interpretadas | 0 |
+| Driver de som `AMAZON/MANATEE.DRV` | 378.470.256 instruções ARM7 interpretadas | 0 |
+
+Fica fora: mover o código para `system/` e tirar os interpretadores do executável (IB15.3).
+
+### 2. Arquivos alterados
+
+- `translator/sh4/src/recomp.cpp` e `image.hpp`: opções `--namespace` (IP.BIN) e `--arm7` (driver de som); a imagem
+  gerada leva também as palavras originais, para conferência.
+- `legacy/aica/arm7.*`, `aica.hpp` e `sound_driver.hpp`: as contas das instruções ARM7 passaram para o header, sem
+  mudança. O driver compilado e o interpretador usam as mesmas contas.
+- `legacy/boot/hybrid_machine.*`: roda o IP.BIN, as rotinas copiadas e o driver compilados.
+- `CMakeLists.txt`: bibliotecas `ib_boot_image` e `ib_sound_driver`. Sem elas, a configuração para com erro.
+- `app/illbleed_main.cpp`: o jogo usa os três. `--verify` falha se algo for interpretado. Se acontecer com o jogador, a
+  primeira vez entra no relatório do F5.
+- `builder/builder_core.cpp` e `tools/recompile_us.py`: conferem os SHA-256 do IP.BIN e do driver e geram os dois.
+- Testes: `ib15_compiled_code.cpp`, `compiled_inputs.hpp`, `ib15_refs.cpp`, `us_disc_entry.cpp`, `us_audio_route.cpp`,
+  `us_input_route.cpp` e o `CMakeLists.txt` deles.
+
+### 3. Evidências e decisões
+
+- O código veio do trabalho local do mantenedor, com autorização dele, e foi conferido de novo sobre a versão atual.
+- **IP.BIN:** antes de usar, a máquina compara os 32 KB na RAM com o que foi traduzido. Ele só vale até a entrada do jogo.
+- **Rotinas copiadas:** a cada entrada, os bytes na RAM são comparados com os do jogo. Se diferirem, o código compilado
+  não é usado.
+- **Driver de som:** cada instrução confere a palavra na memória de som antes de rodar.
+- **Tempo:** o interpretador cobrava 20 ciclos por instrução. O código compilado desses trechos cobra o mesmo, por
+  contagem do bloco. Sem isso, o jogo sairia diferente.
+- **Atualização:** a identidade do código gerado inclui agora o SHA-256 do tradutor. Uma versão nova gera de novo sozinha.
+- O C++ do `1ST_READ.BIN` não mudou: 85 de 85 partes idênticas. Só o `dispatch.cpp` ganhou a tabela de palavras.
+
+### 4. Comandos e resultados
+
+```
+recompile_us.py <1ST_READ.BIN> <IP.BIN> <MANATEE.DRV> <ib-recomp> <saida>   -> ok em 2 s; IP.BIN errado e recusado
+ctest -E "<GPU>|builder_install"  -> 59/59 em 344 s
+ctest -R builder_install          -> 1/1 em 246 s
+ctest -R "<GPU>"                  -> 7/7 em 55 s
+```
+
+Tempo do mesmo trecho (900 campos, três vezes alternadas, com o PC em uso por outros programas): versão anterior
+18,6 a 21,0 s; esta, 13,6 a 15,6 s.
+
+### 5. Comparação com a referência
+
+- `ib15_references_compiled`: as 40 linhas da IB15.1 iguais, com zero instrução interpretada.
+- `ib15_compiled_disc`: RAM, memória de vídeo e som iguais aos do caminho anterior, depois de 1300 campos.
+- `ib15_compiled_driver`: som, vozes, estado do processador e memória de som iguais. Caso negativo: 115 instruções
+  alteradas de propósito são detectadas.
+- `us_disc_entry_compiled`: RAM, registradores e PVR sem nenhuma diferença contra a captura do Flycast na entrada do jogo.
+
+### 6. Riscos e limitações
+
+- As duas rotinas copiadas foram encontradas no roteiro do início do jogo. Se outra parte da campanha copiar mais código,
+  o interpretador ainda atende e o relatório do F5 registra o endereço. Isso precisa ser verificado antes de ele sair do
+  executável (IB15.3).
+- Só a edição USA (T46001N V1.002) é aceita, como antes.
+- Linux não foi testado (IB18). A revisão pelo Codex não está disponível nesta conta; a revisão foi própria.
+
+### 7. Dados privados não versionados
+
+IP.BIN, driver de som, C++ gerado, referências, GDI e flash ficam em `tmp/` ou na pasta de trabalho do Builder.
+
+### 8. Critérios de saída
+
+- [x] RAM, memória de vídeo e som iguais ao caminho anterior.
+- [x] Zero instrução interpretada no roteiro e na conferência da instalação.
+- [x] Suíte completa sem falha.
+
+### 9. Próximos passos
+
+IB15.3: serviços do jogo em `system/`, ferramentas de validação em `legacy/`, e um teste que reprova o jogo se um
+interpretador voltar.
