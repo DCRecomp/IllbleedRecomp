@@ -108,6 +108,9 @@ public:
         if (cycles_ >= calmUntil_) runDevices(cpuCycles);
         if (irqPriority_ && !(state.sr & hh::sh4::kSrBL) && irqPriority_ > ((state.sr >> 4) & 15)) acceptInterrupt(state);
     }
+    // Validation (IB15.4): the cycle of the next device work. ib15_refs clears it to run the
+    // devices after every block, and postpones it as the negative case.
+    uint64_t& deviceDeadline() { return calmUntil_; }
     uint32_t reg(uint32_t physical) { return holly(physical); }
     // Sets the AICA real-time clock (seconds since 1950-01-01) at the current time.
     void setClock(uint32_t seconds) { rtc_ = seconds; rtcBase_ = cycles_; }

@@ -6,7 +6,9 @@
 // repository); `check` runs again and compares line by line, so each later cut
 // of IB15 must give the same game or explain the difference. `repeat` needs no
 // file: two runs must match, and a run whose first press comes one poll later
-// must be reported from that press on. With IB_COMPILED=1 the bootstrap, the
+// must be reported from that press on. `everyblock` (IB15.4) runs the devices
+// after every block, without the event deadline, and must give the same game; a
+// deadline a little late must be reported. With IB_COMPILED=1 the bootstrap, the
 // copied routines and the sound driver are the compiled ones, and any
 // interpreted instruction is a failure.
 #include "compiled_inputs.hpp"
@@ -88,7 +90,12 @@ private:
     ib::port::DiscSource& inner_;
 };
 
-std::vector<std::string> run(const Route& route, const char* gdi, const char* flash, uint64_t fields, uint64_t step) {
+// When the devices run: at the deadline the bus computes (the product), after every block, or
+// a tenth of a millisecond after each deadline (the negative case).
+enum class Devices { onEvents, everyBlock, late };
+
+std::vector<std::string> run(const Route& route, const char* gdi, const char* flash, uint64_t fields, uint64_t step,
+                             Devices devices = Devices::onEvents) {
     ib::legacy::GdiDisc tracks(gdi);
     HashDisc disc(tracks);
     ib::boot::HybridMachine::Inputs in;
@@ -124,8 +131,12 @@ std::vector<std::string> run(const Route& route, const char* gdi, const char* fl
     m.bus.trace = &trace;
     uint64_t traceHash = kSeed, traceCount = 0;
     std::vector<std::string> lines;
+    uint64_t& deadline = m.bus.deviceDeadline();
+    uint64_t postponed = 0;
     for (uint64_t mark = step; mark <= fields; mark += step) {
         while (m.bus.fields < mark) {
+            if (devices == Devices::everyBlock) deadline = 0;
+            else if (devices == Devices::late && deadline && deadline != postponed) postponed = deadline += 20000;
             try { m.step(); } catch (const std::exception& e) { throw std::runtime_error(m.describe(e)); }
         }
         // The bits in order, without the cycle: the cycle is an estimate a later stage may change.
@@ -185,13 +196,25 @@ int repeat(const Route& route, const char* gdi, const char* flash, uint64_t fiel
     std::printf(ok ? "repeat ok\n" : "repeat FAILED\n");
     return ok ? 0 : 1;
 }
+
+int everyBlock(const Route& route, const char* gdi, const char* flash, uint64_t fields, uint64_t step) {
+    const auto events = run(route, gdi, flash, fields, step);
+    size_t first = 0;
+    const size_t differing = compare(events, run(route, gdi, flash, fields, step, Devices::everyBlock), first, true);
+    std::printf("devices after every block: lines=%zu differing=%zu\n", events.size(), differing);
+    const size_t late = compare(events, run(route, gdi, flash, fields, step, Devices::late), first, false);
+    std::printf("devices late: differing=%zu\n", late);
+    const bool ok = !events.empty() && !differing && late;
+    std::printf(ok ? "events ok\n" : "events FAILED\n");
+    return ok ? 0 : 1;
+}
 } // namespace
 
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
-    if (!((mode == "repeat" && argc == 7) || ((mode == "capture" || mode == "check") && argc == 8))) {
+    if (!(((mode == "repeat" || mode == "everyblock") && argc == 7) || ((mode == "capture" || mode == "check") && argc == 8))) {
         std::cerr << "usage: ib15_refs capture|check ROUTE GDI FLASH FIELDS STEP REFERENCE_FILE\n"
-                     "       ib15_refs repeat ROUTE GDI FLASH FIELDS STEP\n";
+                     "       ib15_refs repeat|everyblock ROUTE GDI FLASH FIELDS STEP\n";
         return 2;
     }
     try {
@@ -199,6 +222,7 @@ int main(int argc, char** argv) {
         const uint64_t fields = std::stoull(argv[5]), step = std::stoull(argv[6]);
         if (!step) throw std::runtime_error("STEP must be above zero");
         if (mode == "repeat") return repeat(route, argv[3], argv[4], fields, step);
+        if (mode == "everyblock") return everyBlock(route, argv[3], argv[4], fields, step);
         const auto lines = run(route, argv[3], argv[4], fields, step);
         const fs::path file = argv[7];
         if (mode == "capture") {
