@@ -89,7 +89,7 @@ O detalhe de cada subetapa está em [`docs/planos/PLANO-ATE-A-PARTIDA.md`](docs/
 |---|---|
 | IB15 | Nenhum interpretador de CPU no executável do jogo, provado pelo mapa do vinculador. O jogo chega aos dispositivos só por serviços nativos com nome. Quadros, RAM e som iguais às referências. |
 | IB16 | Uma campanha gravada pelo mantenedor é reproduzida sem janela até os créditos, sessão por sessão. A mesma gravação é conferida nas duas edições. |
-| IB17 | Original e Remastered instalam do mesmo pacote e usam o mesmo núcleo. A Original passa nas referências da IB15. A rota gravada dá o mesmo estado de jogo nas duas. |
+| IB17 | Original e Remastered instalam do mesmo pacote e usam o mesmo núcleo. A Original passa nas referências da IB15. A rota gravada dá o mesmo estado de jogo nas duas. A tela mostra 60 imagens diferentes por segundo, fora os filmes, na velocidade certa do jogo. |
 | IB17-L | Sete idiomas em menus, textos e legendas, onde for tecnicamente possível. O que não puder ser trocado é listado. Traduções não revisadas são marcadas e ficam fora do repositório. |
 | IB18 | As referências são iguais no Windows e no Linux. O pacote instala num sistema limpo. O Vulkan é conferido numa placa real. |
 | IB19 | Pacotes de mods são validados e não mudam o jogo quando ausentes. O projeto exportado compila. Cada função elevada tem duas evidências e é igual à gerada. |

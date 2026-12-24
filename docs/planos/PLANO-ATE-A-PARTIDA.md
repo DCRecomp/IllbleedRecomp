@@ -35,6 +35,9 @@ fim, com o pacote final. Assim uma só gravação vale para as duas edições, p
 - **Apresentação não muda o jogo:** menu, resolução, câmera do computador, interpolação, idioma e efeitos não alteram a
   RAM do jogo, salvo exceção listada, com motivo e teste. Cada recurso roda a rota gravada ligado e desligado.
 - Toda melhoria da Remastered tem uma opção para desligar e um nível seguro. Só o nível seguro vem ligado.
+- **60 imagens por segundo é obrigatório** (requisito do mantenedor de 24/12/2026: "Todos devem rodar com 60FPS"). São
+  60 imagens diferentes na tela, na velocidade certa do jogo. Repetir quadro ou acelerar o jogo não conta. Os filmes
+  ficam na taxa original. As regras e a prova estão na seção 5.1.
 - Defeito encontrado e não corrigido entra em `STATUS.md` com dono e etapa. "Concluído com ressalva" é escrito assim.
 - Testes de placa de vídeo e medidas de desempenho rodam sozinhos no PC, porque três projetos dividem a máquina.
 - Nenhum texto, áudio, imagem ou código do disco entra no repositório ou no pacote (`LEGAL.md`).
@@ -51,6 +54,7 @@ de interrupção copiadas para a RAM e o driver de som ARM7) e fala com os model
 | IB15.3 | Produto e validação separados: `system/` no jogo, `legacy/` nos testes | o mapa do vinculador reprova se um interpretador voltar ao jogo; três testes negativos |
 | IB15.4 | Tempo por eventos em vez de trabalho a cada bloco | referências iguais |
 | IB15.5 | Funções da biblioteca do console em C++ (temporizador, som, controles) e serviços com nome no lugar dos acessos diretos a registradores | referências iguais com e sem cada troca; acesso fora dos serviços é detectado |
+| IB15.5b | Ritmo do parque: o custo de processador estimado por bloco (hoje 20 ciclos, igual para todos) deixa de causar quedas abaixo de 60 | 60 imagens por segundo nas rotas do parque; mesma duração do jogo; referências novas, com a diferença explicada |
 | IB15.6 | Regressão completa, instalação pelo Builder, saves da versão anterior e pacote 0.15.0 pronto | seção 2; desempenho sem piora no parque |
 
 **Critério de saída:**
@@ -58,6 +62,10 @@ de interrupção copiadas para a RAM e o driver de som ARM7) e fala com os model
 - o jogo chega aos dispositivos só por serviços nativos com nome ou por funções em C++;
 - os modelos antigos ficam só nos testes;
 - regressão V3 passa antes e depois.
+
+**Por que a IB15.5b vem antes da parte gráfica:** ela não toca em desenho e precisa estar pronta antes da gravação,
+porque muda o ritmo interno que a gravação reproduz. O risco é mudar a ordem de carga e de som. Por isso ela é uma
+subetapa separada, com a troca reversível até as rotas passarem.
 
 **Ressalva já conhecida:** o código gerado do SH-4 fica. Quatro formatos de dados do console também continuam entre o
 jogo e os serviços: listas de desenho, memória de vídeo, registradores das vozes e quadros do controle. Trocá-los exige
@@ -104,14 +112,47 @@ Um só núcleo, um só código. A edição é escolhida na instalação e muda p
 | IB17.3 | Imagem larga de verdade: mais cenário nos lados, com menus e textos na proporção certa | cena e interface separadas em todas as telas da rota; objetos não somem nas bordas |
 | IB17.4 | Suavização de bordas, filtro de texturas, sombra de contato e níveis de qualidade | opções independentes; nível seguro na placa integrada |
 | IB17.5 | Texturas em alta definição por pacotes, reconhecidas pelo conteúdo | pacote de teste próprio; sem pacote, imagem igual |
-| IB17.6 | Quadros intermediários (acima de 60 por segundo), opcional | nunca muda a velocidade; corte de cena não mistura imagens; desliga sozinho se a placa não acompanha |
+| IB17.6 | Quadros intermediários onde o jogo desenha 30, até 60 por segundo. Ligados na Remastered; opção no menu da Original | seção 5.1 |
 | IB17.7 | Câmera com o analógico direito e controles modernos | estudo antes: só entra se mira, sustos e eventos funcionarem; Original intacta |
 | IB17.8 | Filmes e músicas substituíveis; legenda com tamanho, contorno e fundo | fim do filme no mesmo momento do jogo |
-| IB17.9 | Estabilização: memória de vídeo medida, perda da placa, troca de janela, 2 horas seguidas | nenhuma queda; ritmo igual ao da Original no nível seguro |
+| IB17.9 | Estabilização: memória de vídeo medida, perda da placa, troca de janela, 2 horas seguidas; desempenho em vídeo integrado e PC fraco | nenhuma queda; ritmo igual ao da Original no nível seguro; configuração mínima publicada só com base em medição |
 
-**Limites conhecidos**, medidos no estudo de quadros por segundo: o jogo desenha no máximo cerca de 0,90 quadro por campo
-no parque e 0,5 no resto da rota medida. A mistura de quadros casou cerca de 90% dos triângulos, com mínimo de 43%. Por
-isso ela é opcional e vem desligada.
+### 5.1. Sessenta imagens por segundo
+
+**O que o jogo desenha hoje**, medido em 24/12/2026 no código da 0.14.6. A conta é de imagens diferentes por segundo de
+jogo, comparando a lista de desenho de cada quadro com a anterior. Ela não depende da placa nem da velocidade do PC.
+
+| Situação | Imagens por segundo | O que falta |
+|---|---|---|
+| Animação de abertura do título | 60 | nada |
+| Título parado e menu principal | 30 | quadros intermediários |
+| Tela OPTIONS | 60 | nada |
+| Cena da escola, feita com os modelos do jogo | 30 | quadros intermediários |
+| Parque, trechos leves | 60 | nada |
+| Parque, trechos pesados | 32 a 58 | IB15.5b |
+| Telas de estado, personagem e itens | 60 desenhadas; menos imagens diferentes quando a tela está parada | nada |
+| Mapa, monitor de horror, mensagens, fases, combates, chefes e as outras cenas | **não medido** | rotas próprias, até a IB16.3 |
+
+- **Os 30 do título, do menu e das cenas são do próprio jogo.** Continuaram iguais com o custo de processador
+  reduzido a um quarto e o desenho quase imediato. Só quadros intermediários resolvem.
+- **As quedas no parque são da nossa estimativa de tempo.** Com metade do custo por bloco, a mesma rota fica em 60 o
+  tempo todo, fora uma pausa de carga. O Dreamcast real não foi medido, então não se sabe se ele também caía ali.
+
+**Regras dos quadros intermediários**
+- Só na apresentação. Lógica, física, tempo, som, saves e a gravação da campanha não mudam.
+- O jogador sempre pode desligar. Acima de 60 fica fora por enquanto.
+- Corte de câmera, teletransporte, interface, partículas e transparências têm tratamento próprio. Na dúvida, aparece o
+  quadro original. No estudo, cerca de 90% dos triângulos tiveram par no quadro vizinho, com mínimo de 43%.
+- A imagem do meio só existe depois que o quadro seguinte fica pronto. O atraso esperado no controle é de um campo
+  (16,7 ms) nos trechos de 30. O valor real é medido.
+- Entram depois da troca da parte gráfica, para não refazer o trabalho.
+
+**Prova**
+- tempo por quadro (mediana, 95% e 99%) em trechos leves e pesados, com a placa e a resolução informadas;
+- imagens diferentes por segundo em cada situação da tabela;
+- mesma duração do jogo com 30 e com 60;
+- estado final idêntico com a opção ligada e desligada, na rota gravada;
+- atraso do controle com e sem a opção.
 
 **Critério de saída:** as duas edições instalam do mesmo pacote; a Original passa nas referências da IB15; a rota gravada
 dá o mesmo estado de jogo nas duas.
@@ -183,7 +224,7 @@ A IB19.4 fica depois da partida. Reescrever funções nunca vistas em execução
 1. IB15, IB17, idiomas, IB18.0 a IB18.4, IB19.0 a IB19.3 e IB20.0 a IB20.3 prontas, com as ressalvas escritas;
 2. suíte completa e instalação a partir do zip aprovadas;
 3. sessão piloto gravada, interrompida, retomada e verificada nesse pacote;
-4. 2 horas seguidas sem queda, com imagem e som no ritmo certo;
+4. 2 horas seguidas sem queda, com imagem e som no ritmo certo, e 60 imagens por segundo pela prova da seção 5.1;
 5. gravação, pasta da campanha e espaço em disco conferidos no PC do mantenedor;
 6. guia em português testado;
 7. lista do que só a partida pode provar.
