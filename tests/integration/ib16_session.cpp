@@ -150,7 +150,8 @@ int campaign(const Route& route, const char* gdi, uint64_t fields, const fs::pat
         const unsigned n = (s.header.clock - Start{}.clock) / 5000;
         ib::boot::ReplayOptions options;
         options.progress = [&](uint64_t field, uint64_t) { progress(field); };
-        options.beforeField = [&, n](uint64_t field, ib::boot::VmuDevice& to) {
+        options.coverage = true; // as the product: watching must not change the game
+        options.beforeField = [&, n](uint64_t field, ib::boot::HybridMachine&, ib::boot::VmuDevice& to) {
             if (field == kCardWrite && n < 2) writeCard(to, uint8_t(0x5a + n + (other && n == 1 ? 9 : 0)));
         };
         return ib::boot::replaySession(withCompiledCode(in), s, flash, card, options);
@@ -159,11 +160,14 @@ int campaign(const Route& route, const char* gdi, uint64_t fields, const fs::pat
     check.program = program;
     const auto good = c.verify(replay, check);
     std::fputs(c.report(good).c_str(), stdout);
+    const bool seen = good.seen && !good.complete && good.seen->fields == good.fields && good.seen->files.at("1ST_READ.BIN").seen() > 0 &&
+                      good.seen->scenes.at(0).fields > 0;
+    c.writeReport(good);
     other = true;
     const auto bad = c.verify(replay, check);
     std::fputs(c.report(bad).c_str(), stdout);
     // The recording goes to disk once a second: the session cut 30 fields early is good up to the second before.
-    const bool ok = good.ok() && good.sessions.size() == 3 && good.fields == 3 * fields - 60 && good.notes.size() == 1 && !bad.ok() &&
+    const bool ok = seen && good.ok() && good.sessions.size() == 3 && good.fields == 3 * fields - 60 && good.notes.size() == 1 && !bad.ok() &&
                     bad.problems.size() == 1 && bad.problems[0].find("sessão 2") == 0 &&
                     bad.problems[0].find("o cartão de memória não é o gravado") != std::string::npos;
     std::printf("fields %llu, notes %zu, problems %zu then %zu\n", (unsigned long long)good.fields, good.notes.size(), good.problems.size(), bad.problems.size());
@@ -262,7 +266,7 @@ int main(int argc, char** argv) {
             Software software;
             ib::boot::ReplayOptions options;
             if (c.draw) options.backend = &software;
-            options.beforeField = [&c](uint64_t field, ib::boot::VmuDevice& card) { if (field == kCardWrite) writeCard(card, c.written); };
+            options.beforeField = [&c](uint64_t field, ib::boot::HybridMachine&, ib::boot::VmuDevice& card) { if (field == kCardWrite) writeCard(card, c.written); };
             return ib::boot::replaySession(withCompiledCode(in), c.session, start.flash, start.card, options);
         };
         bool ok = true;

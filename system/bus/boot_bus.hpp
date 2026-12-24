@@ -148,6 +148,7 @@ public:
     uint32_t serviceRead(uint32_t id, unsigned width, uint32_t addr) override;
     void serviceWrite(uint32_t id, unsigned width, uint32_t addr, uint32_t value) override;
     uint64_t serviceCalls = 0;
+    std::array<uint64_t, 32> serviceHits{}; // by service id (services.hpp); 0: an unknown one
 
     void prefetch(uint32_t a);
     // Advances time and the devices after each compiled block. Nothing can happen

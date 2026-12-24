@@ -18,7 +18,7 @@ target_link_libraries(ib_system PUBLIC ib_sh4_state ib_port ib_native_events ib_
 # The machine loop over the compiled images. The consumer links ib_game_image and one of
 # ib_product_runtime (the game) or ib_legacy_hybrid (validation).
 # sdk/: the hardware functions of the game's SDK, in C++ (IB15.5).
-add_library(ib_system_machine STATIC machine/hybrid_machine.cpp machine/session_run.cpp sdk/timer.cpp sdk/g2.cpp sdk/g2_copy.cpp sdk/maple.cpp)
+add_library(ib_system_machine STATIC machine/hybrid_machine.cpp machine/session_run.cpp machine/coverage.cpp machine/coverage_recorder.cpp sdk/timer.cpp sdk/g2.cpp sdk/g2_copy.cpp sdk/maple.cpp)
 target_link_libraries(ib_system_machine PUBLIC ib_system ib_sh4_decoder)
 
 # The product's answer to code outside the compiled images: an explicit error.

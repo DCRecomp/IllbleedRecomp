@@ -6,6 +6,8 @@
 //
 //   campanha.txt    the record, only ever appended to (below)
 //   relatorio.txt   the last check, for people
+//   cobertura.txt   what the campaign has seen of the game, and what it has not (IB16.2)
+//   cobertura/      the same for each session, as the last good replay measured it
 //   sessao_001/     gravacao.txt, inicio/ (saves at the start), fim/ (saves at the end)
 //
 //   ILLBLEED-CAMPANHA 1
@@ -19,7 +21,9 @@
 //
 // The check trusts nothing it can work out: the files are the sealed ones, the
 // first session starts from a new console and a blank card, each other one
-// from a state the previous one proves, and every session is played again.
+// from a state the previous one proves, and every session is played again. The
+// campaign is approved when one of its sessions also reached the end of the
+// credits, by both signals of coverage.hpp.
 #include "ib/port/session.hpp"
 #include "ib/save_store.hpp"
 #include "system/machine/session_run.hpp"
@@ -58,6 +62,7 @@ public:
     static constexpr const char* kFile = "campanha.txt";
     static constexpr const char* kReport = "relatorio.txt";
     static constexpr const char* kRecording = "gravacao.txt";
+    static constexpr const char* kCoverage = "cobertura.txt";
 
     // Creates the folder of a new campaign. An existing campaign is never touched (throws).
     static Campaign create(const std::filesystem::path& folder, bool test);
@@ -103,8 +108,8 @@ public:
         std::vector<std::string> notes;
         uint64_t fields = 0;
         bool ok() const { return !cancelled && problems.empty() && !sessions.empty(); }
-        // Always false for now: nothing recognises the end of the game yet (IB16.2).
-        bool complete = false;
+        std::optional<boot::Coverage> seen; // by all the sessions together; `end` is of the session that had it
+        bool complete = false;              // the end of the game was seen, by both signals in the same session
         std::string headline(bool test) const;
     };
     Verdict verify(const Replay& replay, const Check& check);
@@ -112,6 +117,7 @@ public:
     void writeReport(const Verdict& v) const;
 
 private:
+    std::filesystem::path coverageFile(const CampaignSession& s) const;
     void append(const std::string& lines);
     void line(const std::string& text);
     CampaignSession& at(unsigned number);

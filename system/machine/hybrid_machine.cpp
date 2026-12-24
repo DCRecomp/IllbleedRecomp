@@ -102,6 +102,7 @@ void HybridMachine::step() {
     const auto base = (state.pc & 0xe0000000u) | 0x0c010000u;
     outsideSteps_ = 1;
     const uint32_t word = ((state.pc & 0x1fffffffu) - 0x0c010000u) / 2;
+    if (word < ran.size()) ran[word] = 1;
     if (word < native_.size() && !(state.pc & 1) && native_[word]) {
         state.site = 0; // validation probe: accesses of native functions belong to no instruction
         outsideSteps_ = native_[word](*this);
@@ -153,6 +154,7 @@ void HybridMachine::boundary(uint32_t next, bool report) {
     state.pc = next;
     if (report && onBlock) onBlock(next); // validation: the same block sequence as the compiled code
     ++blocks;
+    if (const uint32_t word = ((next & 0x1fffffffu) - 0x0c010000u) / 2; word < ran.size()) ran[word] = 1;
     bus.tick(state, blockCycles_);
     firmware.advance(bus, blockCycles_);
     while (state.pc != next) step(); // the interrupt handler, until its rte comes back here

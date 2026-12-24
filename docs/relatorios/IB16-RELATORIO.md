@@ -7,7 +7,7 @@
 |---|---|
 | IB16.0 Gravar e reproduzir uma sessão | feita (24/12/2026) |
 | IB16.1 Monitor de campanha | feita (24/12/2026) |
-| IB16.2 Cobertura e fim do jogo | pendente |
+| IB16.2 Cobertura e fim do jogo | feita (24/12/2026) |
 | IB16.3 Sessão piloto | pendente |
 | IB16.4 Guia curto | pendente |
 | IB16.5 Pacote da partida | pendente |
@@ -202,3 +202,96 @@ As campanhas e a instalação de teste (`tmp/rel161/`). As campanhas do jogador 
 ### 9. Próximos passos
 
 IB16.2: o que cada sessão visitou, o fim do jogo e os créditos por dois sinais, e rever uma gravação com imagem e som.
+
+## IB16.2: cobertura, fim do jogo e rever uma gravação
+
+### 1. Objetivo e escopo
+
+Saber o que a campanha visitou e se ela chegou ao fim, e poder ver de novo uma sessão gravada.
+
+- A conferência anota, por sessão, os arquivos do disco lidos, as cenas, as funções do jogo que rodaram e os serviços
+  usados. `cobertura.txt`, na pasta da campanha, lista o que foi visto e o que nunca foi.
+- O fim do jogo só conta com dois sinais independentes na mesma sessão. Com ele e todas as sessões iguais, a campanha
+  recebe "APROVADA".
+- `Illbleed.exe --assistir PASTA` mostra a sessão com imagem e som. `--a-partir MINUTOS` começa daquele ponto. No monitor
+  é o botão "Assistir".
+
+### 2. Arquivos alterados
+
+- `system/machine/coverage.*`: o que foi visto, em texto, e a soma de várias sessões. `coverage_recorder.cpp`: quem
+  observa a máquina.
+- `system/machine/session_run.*`: a reprodução passo a passo (`SessionReplay`), usada pela conferência e pela janela.
+  `hybrid_machine.*` e `boot_bus.*`: marcas de bloco e de serviço usados.
+- `app/coverage_report.*`: o arquivo de cobertura de cada sessão e a lista em português. `app/campaign.*`: a aprovação.
+- `app/illbleed_main.cpp`: `--assistir`. `app/campaign_window.cpp`: o botão e a ajuda.
+- `tests/unit/coverage.cpp` (`coverage_record`), `tests/unit/campaign.cpp`, `tests/integration/ib16_coverage.cpp`
+  (`ib16_coverage_route`, `ib16_ending_A`, `ib16_ending_B`) e `ib16_session.cpp`.
+
+### 3. Evidências e decisões
+
+- **Primeiro sinal, na memória.** Os créditos são a cena 36 de 39. Um byte do jogo vai de 1 a 7 enquanto eles passam, e
+  7 é o fim.
+- **Segundo sinal, no disco.** Cada final tem a própria música de créditos. O sinal exige 95% dos setores dela lidos. Uma
+  leitura solta do arquivo não basta.
+- **Os dois finais foram medidos.** Uma marca do jogo escolhe entre eles. No final A foram lidos 1.380 de 1.436 setores
+  da música (96,1%); no final B, 1.379 de 1.379. Os créditos levam cerca de 3 min 40 s, e apertar botões não os encurta.
+- **Um sinal só não aprova.** O relatório diz qual apareceu. Sinais em sessões diferentes também não contam.
+- **A cobertura vale para uma gravação e um programa.** O arquivo guarda as somas dos dois. Se faltar, for cortado ou
+  mudar, a sessão é conferida de novo.
+- **Observar não muda o jogo.** A conferência com cobertura dá os mesmos resumos campo a campo.
+- **Assistir é a mesma conferência com imagem.** A janela compara o jogo o tempo todo e avisa se ficar diferente. Não
+  escreve saves, configurações nem arquivos da campanha.
+
+### 4. Comandos e resultados
+
+```
+coverage_record                        -> ok (texto, soma, arquivo cortado, busca de funções)
+campaign_record                        -> ok; um sinal só, sinais em sessões diferentes e campanha de teste não aprovam;
+                                          cobertura ausente, cortada, trocada ou alterada faz conferir de novo
+ib16_coverage_route (parque)           -> ok; o observador bate com a máquina: funções, arquivos e cenas
+ib16_ending_A / ib16_ending_B          -> ok; os dois sinais aparecem, no final certo (69 a 87 s cada)
+ib16_session_replay, ib16_campaign_check -> ok, com a cobertura ligada
+custo da cobertura (2.426 campos, três medidas alternadas, tempo de processador)
+  sem 14,44 s, com 14,50 s             -> diferença dentro do ruído
+jogo instalado, --assistir (Visual Studio, Vulkan)
+  sessão de 40 s até o fim             -> igual, em 42,7 s contando a abertura
+  a partir de 1 min 30 s, de 1 min 56 s -> 52 s para chegar lá com outros três jogos rodando; igual até o fim
+  entrada trocada na gravação          -> para e acusa diferença, código 1
+  pasta sem gravação                   -> explica e sai com 2
+  pausa, avanço e Esc                  -> funcionam; fechar antes do fim não é erro
+  arquivos das gravações e configurações -> idênticos antes e depois
+monitor, botão "Assistir"              -> abre a última sessão, ou a marcada na lista
+compilador portátil                    -> instala; confere a campanha do outro compilador igual; --assistir igual
+```
+
+### 5. Comparação com a referência
+
+O Blue Stinger reconhece o fim por créditos vistos na reprodução. Aqui a ideia é a mesma, com os sinais medidos no disco
+do Illbleed. O código é novo.
+
+### 6. Riscos e limitações
+
+- **Nenhuma rota joga o jogo até o fim.** Nos testes, a cena dos créditos foi pedida pela memória, a partir do título. O
+  caminho real até ela só será visto na partida (IB16.6).
+- Se o jogador fechar o jogo antes de os créditos acabarem, a campanha não é aprovada. A ajuda da janela avisa.
+- "Nunca visto" não é defeito. O jogo tem caminhos opcionais e arquivos que uma partida só não usa.
+- A lista de funções vem da análise do programa: 5.021 funções. Na rota do parque, 2 de 2.115 funções chamadas não
+  estavam nela.
+- Os serviços 2, 10, 13, 15 e 19 aparecem como não vistos, porque as funções da SEGA já refeitas em C++ não passam pelo
+  contador.
+- A janela de assistir é do Windows. A do Linux é da IB18.
+
+### 7. Dados privados não versionados
+
+As gravações e a instalação de teste (`tmp/rel162/`). A cobertura do jogador fica na pasta da campanha dele e contém
+nomes de arquivos do disco, sem conteúdo.
+
+### 8. Critérios de saída
+
+- [x] Dois sinais independentes do fim, medidos no disco, para os dois finais.
+- [x] Lista do que foi e do que nunca foi visto.
+- [x] Rever uma gravação com imagem e som.
+
+### 9. Próximos passos
+
+IB16.3: sessão piloto com jogo novo, save feito pelo próprio jogo, continuar noutro dia, derrubar o jogo e retomar.

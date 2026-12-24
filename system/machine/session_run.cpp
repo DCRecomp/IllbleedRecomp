@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "session_run.hpp"
 
-#include "ib/port/providers.hpp"
 #include "ib/save_store.hpp"
 
 #include <algorithm>
@@ -99,87 +98,104 @@ void SessionRecorder::end(port::SessionEnd reason, const VmuDevice& card, const 
     writer_.end(reason, native::crc32(card.flash), native::crc32(m.firmware.flash()), text);
 }
 
-ReplayResult replaySession(HybridMachine::Inputs in, const port::Session& session, const std::vector<uint8_t>& flash,
-                           const std::vector<uint8_t>& cardImage, const ReplayOptions& options) {
+HybridMachine::Inputs SessionReplay::prepared(HybridMachine::Inputs in, const port::Session& session, const std::vector<uint8_t>& flash,
+                                              const std::vector<uint8_t>& card, const port::Clock& clock, CoverageRecorder* coverage) {
     const auto& h = session.header;
-    if (cardImage.size() != VmuDevice::kSize) throw std::runtime_error("the starting card is missing");
-    if (native::crc32(flash) != h.flash || native::crc32(cardImage) != h.card)
+    if (card.size() != VmuDevice::kSize) throw std::runtime_error("the starting card is missing");
+    if (native::crc32(flash) != h.flash || native::crc32(card) != h.card)
         throw std::runtime_error("the starting saves are not the ones of this recording");
     if (discIdentity(*in.disc) != h.disc) throw std::runtime_error("the recording was made with another disc");
     if (in.blockCycles != h.blockCycles || in.idleCycles != h.idleCycles)
         throw std::runtime_error("this version runs the game at another pace than the one that recorded");
-    const port::FixedClock clock(h.clock);
+    if (coverage) in.disc = coverage;
     in.clock = &clock;
     in.flash.clear();
     in.flashImage = flash;
-    NoPicture nothing;
-    VmuDevice card;
-    card.flash = cardImage;
-    HybridMachine m(in);
-    m.bus.vmu = &card;
-    m.bus.renderBackend = options.backend ? options.backend : &nothing;
-    FieldDigest digest;
-    uint64_t polls = 0;
-    size_t next = 0;
-    port::PadState state;
-    port::FunctionPad pad([&] {
-        for (++polls; next < session.inputs.size() && session.inputs[next].poll <= polls; ++next) state = session.inputs[next].state;
-        digest.poll(state);
-        return state;
-    });
-    m.bus.pad = &pad;
+    return in;
+}
 
-    ReplayResult r;
-    auto differs = [&](std::string what) {
-        r.field = r.fields + 1;
-        r.pollAt = polls;
-        r.what = std::move(what);
-        return r;
-    };
-    CardSaver saver;
-    size_t saves = 0;
-    std::optional<uint32_t> saved;
-    for (const uint32_t expected : session.digests) {
-        if (options.beforeField) options.beforeField(r.fields + 1, card);
-        try { runField(m); }
-        catch (const legacy::ReturnToConsole&) { return differs("the game asked to leave"); }
-        catch (const std::exception& error) { return differs("the game stopped: " + m.describe(error)); }
-        if (digest.field(m) != expected) return differs("the state of the game is not the recorded one");
-        const bool recorded = saves < session.saves.size() && session.saves[saves].field == r.fields + 1;
-        bool written = false;
-        if (saver.field(card)) {
-            card.dirty = false;
-            const uint32_t crc = native::crc32(card.flash);
-            if (!saved || crc != *saved) {
-                saved = crc;
-                written = true;
-                if (recorded && session.saves[saves].card != crc) return differs("the memory card is not the recorded one");
-            }
+SessionReplay::SessionReplay(HybridMachine::Inputs in, const port::Session& session, const std::vector<uint8_t>& flash,
+                             const std::vector<uint8_t>& card, const ReplayOptions& options)
+    : session_(session), options_(options), clock_(session.header.clock),
+      coverage_(options.coverage ? std::make_unique<CoverageRecorder>(*in.disc) : nullptr),
+      m_(prepared(std::move(in), session, flash, card, clock_, coverage_.get())),
+      pad_([this] {
+          const auto& inputs = session_.inputs;
+          for (++polls_; next_ < inputs.size() && inputs[next_].poll <= polls_; ++next_) state_ = inputs[next_].state;
+          digest_.poll(state_);
+          return state_;
+      }) {
+    static NoPicture nothing; // keeps no state
+    card_.flash = card;
+    m_.bus.vmu = &card_;
+    m_.bus.renderBackend = options_.backend ? options_.backend : &nothing;
+    m_.bus.pad = &pad_;
+    if (coverage_) coverage_->attach(m_);
+}
+
+bool SessionReplay::differs(std::string what) {
+    r_.field = r_.fields + 1;
+    r_.pollAt = polls_;
+    r_.what = std::move(what);
+    over_ = true;
+    return false;
+}
+
+bool SessionReplay::step() {
+    if (over_) return false;
+    if (r_.fields == session_.digests.size()) return last();
+    if (options_.beforeField) options_.beforeField(r_.fields + 1, m_, card_);
+    try { runField(m_); }
+    catch (const legacy::ReturnToConsole&) { return differs("the game asked to leave"); }
+    catch (const std::exception& error) { return differs("the game stopped: " + m_.describe(error)); }
+    if (coverage_) coverage_->field(m_);
+    if (digest_.field(m_) != session_.digests[r_.fields]) return differs("the state of the game is not the recorded one");
+    const bool recorded = saves_ < session_.saves.size() && session_.saves[saves_].field == r_.fields + 1;
+    bool written = false;
+    if (saver_.field(card_)) {
+        card_.dirty = false;
+        const uint32_t crc = native::crc32(card_.flash);
+        if (!saved_ || crc != *saved_) {
+            saved_ = crc;
+            written = true;
+            if (recorded && session_.saves[saves_].card != crc) return differs("the memory card is not the recorded one");
         }
-        // The last field of an interrupted session may have ended before its save was noted.
-        if (written != recorded && (session.end || r.fields + 1 < session.digests.size()))
-            return differs(written ? "the card was saved here, and not in the recording" : "the recording saved the card here");
-        saves += recorded;
-        ++r.fields;
-        r.polls = polls;
-        if (options.progress && r.fields % 60 == 0) options.progress(r.fields, session.digests.size());
     }
-    if (session.end) {
-        const auto& end = *session.end;
+    // The last field of an interrupted session may have ended before its save was noted.
+    if (written != recorded && (session_.end || r_.fields + 1 < session_.digests.size()))
+        return differs(written ? "the card was saved here, and not in the recording" : "the recording saved the card here");
+    saves_ += recorded;
+    ++r_.fields;
+    r_.polls = polls_;
+    if (options_.progress && r_.fields % 60 == 0) options_.progress(r_.fields, session_.digests.size());
+    return true;
+}
+
+bool SessionReplay::last() {
+    if (session_.end) {
+        const auto& end = *session_.end;
         if (end.reason != port::SessionEnd::Closed) { // it ended inside the next field
             std::string how;
-            try { runField(m); }
+            try { runField(m_); }
             catch (const legacy::ReturnToConsole&) { how = "jogo"; }
-            catch (const std::exception& error) { how = "erro"; r.error = m.describe(error); }
+            catch (const std::exception& error) { how = "erro"; r_.error = m_.describe(error); }
             if (how != (end.reason == port::SessionEnd::GameExit ? "jogo" : "erro")) return differs("the recorded end did not happen: " + end.text);
         }
-        if (polls != end.polls) return differs("the number of controller reads is not the recorded one");
-        if (native::crc32(card.flash) != end.card) return differs("the final memory card is not the recorded one");
-        if (native::crc32(m.firmware.flash()) != end.flash) return differs("the final flash is not the recorded one");
-        r.polls = polls;
+        if (polls_ != end.polls) return differs("the number of controller reads is not the recorded one");
+        if (native::crc32(card_.flash) != end.card) return differs("the final memory card is not the recorded one");
+        if (native::crc32(m_.firmware.flash()) != end.flash) return differs("the final flash is not the recorded one");
+        r_.polls = polls_;
     }
-    r.same = true;
-    return r;
+    if (coverage_) r_.coverage = coverage_->result(m_);
+    r_.same = over_ = true;
+    return false;
+}
+
+ReplayResult replaySession(HybridMachine::Inputs in, const port::Session& session, const std::vector<uint8_t>& flash,
+                           const std::vector<uint8_t>& card, const ReplayOptions& options) {
+    SessionReplay replay(std::move(in), session, flash, card, options);
+    while (replay.step()) {}
+    return replay.result();
 }
 
 } // namespace ib::boot

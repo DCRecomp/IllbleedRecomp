@@ -115,6 +115,8 @@ public:
     // the callee, which runs until it returns to `back` with the same stack pointer.
     void callGuest(uint32_t target, uint32_t back);
     uint64_t nativeCalls = 0;
+    // IB16.2: when its size is that of the image, marks the words where a block of the game started.
+    std::vector<uint8_t> ran;
     // Validation: called before each block with its PC.
     std::function<void(uint32_t pc)> onBlock;
     std::string describe(const std::exception& error) const;

@@ -158,6 +158,7 @@ void BootBus::serviceContract(uint32_t id, uint32_t a, unsigned w, bool writing)
 uint32_t BootBus::serviceRead(uint32_t id, unsigned w, uint32_t a) {
     serviceContract(id, a, w, false);
     ++serviceCalls;
+    ++serviceHits[id < serviceHits.size() ? id : 0];
     uint32_t v = read(a, w);
     if (w < 4) v &= (1u << (w * 8)) - 1;
     if (onAccess && traced(a, traceAll)) onAccess(1, w, a, v);
@@ -166,6 +167,7 @@ uint32_t BootBus::serviceRead(uint32_t id, unsigned w, uint32_t a) {
 void BootBus::serviceWrite(uint32_t id, unsigned w, uint32_t a, uint32_t v) {
     serviceContract(id, a, w, true);
     ++serviceCalls;
+    ++serviceHits[id < serviceHits.size() ? id : 0];
     if (w < 4) v &= (1u << (w * 8)) - 1;
     if (onAccess && traced(a, traceAll)) onAccess(2, w, a, v);
     write(a, w, v);
