@@ -4,7 +4,7 @@
 // the sample clock against the SH-4 clock and the video fields. Writes the
 // output as a WAV file for listening.
 #include "ib/port/providers.hpp"
-#include "legacy/boot/hybrid_machine.hpp"
+#include "compiled_inputs.hpp"
 #ifdef IB_HAS_VULKAN
 #include "ib/vulkan_backend.hpp"
 #endif
@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
 #ifdef IB_HAS_VULKAN
         ib::native::render::VulkanBackend vulkan; // outlives the machine
 #endif
-        ib::boot::HybridMachine m({argv[1], argv[3], argv[4]});
+        ib::boot::HybridMachine m(withCompiledCode({argv[1], argv[3], argv[4]}));
 #ifdef IB_HAS_VULKAN
         if (const char* b = std::getenv("IB_RENDER_BACKEND"); b && std::string(b) == "vulkan" && vulkan.available())
             m.bus.renderBackend = &vulkan;
@@ -179,7 +179,11 @@ int main(int argc, char** argv) {
                   << " rms_dbfs=" << rmsDb << " peak=" << o.peak << " clipped=" << o.clipped
                   << " contiguous=" << sink.contiguous << '\n';
         const bool synced = clockError <= 1.0 && std::abs(perField - expectedPerField) / expectedPerField < 0.01;
-        const bool ok = synced && sink.contiguous && o.keyOns > 0 && o.audibleFrames > o.frames / 10 &&
+        // IB15: in the product configuration nothing runs on an interpreter.
+        const bool compiledOnly = !compiledRequested() || (m.interpreted == 0 && m.aica.cpu().interpreted == 0);
+        std::cout << "interpreted_instructions=" << m.interpreted << " arm_interpreted=" << m.aica.cpu().interpreted
+                  << " compiled=" << compiledRequested() << '\n';
+        const bool ok = compiledOnly && synced && sink.contiguous && o.keyOns > 0 && o.audibleFrames > o.frames / 10 &&
                         o.clipped < o.frames / 200;
         std::cout << (ok ? "audio route ok\n" : "audio route FAILED\n");
         return ok ? 0 : 1;

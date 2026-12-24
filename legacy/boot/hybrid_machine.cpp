@@ -5,6 +5,7 @@
 #include "legacy/firmware/disc_boot.hpp"
 #include "legacy/pvr/pvr_render.hpp"
 #include "sh4/image.hpp"
+#include "sh4/ops.hpp"
 
 #include <chrono>
 
@@ -39,8 +40,10 @@ bool hasDelaySlot(uint16_t op) {
 }
 }
 
-HybridMachine::HybridMachine(const Inputs& in) {
+HybridMachine::HybridMachine(const Inputs& in)
+    : bootstrap_(in.bootstrap), copies_(in.codeCopies) {
     bus.soundCpu = &aica;
+    if (in.soundDriver) aica.cpu().setCompiled(in.soundDriver);
     if (in.disc) firmware.setDisc(*in.disc);
     else firmware.mountGdi(in.gdi);
     if (in.entry.empty()) {
@@ -93,21 +96,79 @@ HybridMachine::~HybridMachine() {
 void HybridMachine::step() {
     recent_[blocks % recent_.size()] = state.pc;
     ++blocks;
+    if (state.pc == 0xac010000u) entered_ = true; // the game entry: the bootstrap is over
     const auto base = (state.pc & 0xe0000000u) | 0x0c010000u;
-    if (!image::runBlock(state, bus, base) && !firmware.dispatch(state, bus)) {
-        auto s = state.step(bus);
+    outsideSteps_ = 1;
+    if (!image::runBlock(state, bus, base) && !firmware.dispatch(state, bus) && !runOutsideImage()) interpretFallback();
+    bus.tick(state, kBlockCycles * outsideSteps_);
+    firmware.advance(bus, kBlockCycles * outsideSteps_);
+}
+
+bool HybridMachine::copyIntact(const CodeCopy& c) {
+    const uint32_t first = ((c.image & 0x1fffffffu) - 0x0c010000u) / 2;
+    if (first + c.length / 2 > image::wordCount) return false;
+    for (uint32_t i = 0; i < c.length / 2; ++i)
+        if (bus.read16(c.ram + 2 * i) != image::words[first + i]) return false;
+    return true;
+}
+
+unsigned HybridMachine::blockSteps(unsigned image, const uint16_t* words, uint32_t count, uint32_t index) {
+    const auto [it, fresh] = stepCache_.try_emplace(uint64_t(image) << 32 | index, 0);
+    if (!fresh) return it->second;
+    using namespace hh::sh4;
+    unsigned steps = 0;
+    for (uint32_t i = index; i < count; ++i) {
+        ++steps;
+        const InstrInfo* info = lookup(words[i]);
+        if (!info || info->has_delay_slot || info->fmt == OperandFmt::branch_disp8 || info->op == Op::OP_TRAPA ||
+            info->op == Op::OP_SLEEP || (i + 1) % 128 == 0) // the generated block ends here (128-word pages)
+            break;
+    }
+    it->second = uint16_t(steps);
+    return steps;
+}
+
+bool HybridMachine::runOutsideImage() {
+    const uint32_t region = state.pc & 0xe0000000u, phys = state.pc & 0x1fffffffu;
+    // A routine copied from the boot file: the boot file's compiled code, mapped at the RAM address.
+    for (const auto& c : copies_) {
+        const uint32_t ram = c.ram & 0x1fffffffu;
+        if (phys - ram >= c.length) continue;
+        // Not the copy (yet): this RAM may still hold the bootstrap, checked below.
+        if (!copyIntact(c)) break;
+        ++copiedBlocks;
+        const uint32_t first = ((c.image & 0x1fffffffu) - 0x0c010000u) / 2;
+        outsideSteps_ = blockSteps(0, image::words, image::wordCount, first + (phys - ram) / 2);
+        return image::runBlock(state, bus, region | (ram - ((c.image & 0x1fffffffu) - 0x0c010000u)));
+    }
+    // The IP.BIN bootstrap (loaded at 0x8c008000), compiled from the disc, until the game entry.
+    if (bootstrap_.run && !entered_ && phys - 0x0c008000u < 2 * bootstrap_.count) {
+        if (!bootstrapChecked_) {
+            for (uint32_t i = 0; i < bootstrap_.count; ++i)
+                if (bus.read16(0x8c008000u + 2 * i) != bootstrap_.words[i]) return false;
+            bootstrapChecked_ = true;
+        }
+        if (bus.read16(state.pc) != bootstrap_.words[(phys - 0x0c008000u) / 2]) return false;
+        ++bootstrapBlocks;
+        outsideSteps_ = blockSteps(1, bootstrap_.words, bootstrap_.count, (phys - 0x0c008000u) / 2);
+        return bootstrap_.run(state, bus, region | 0x0c008000u, UINT32_MAX);
+    }
+    return false;
+}
+
+void HybridMachine::interpretFallback() {
+    auto s = state.step(bus);
+    interpretedPcs.insert(s.addr);
+    ++interpreted;
+    if (onInterpret) onInterpret(s.addr, s.opcode);
+    if (!s.illegal && hasDelaySlot(s.opcode)) {
+        // Interrupts are not accepted between a branch and its delay slot.
+        s = state.step(bus);
         interpretedPcs.insert(s.addr);
         ++interpreted;
-        if (!s.illegal && hasDelaySlot(s.opcode)) {
-            // Interrupts are not accepted between a branch and its delay slot.
-            s = state.step(bus);
-            interpretedPcs.insert(s.addr);
-            ++interpreted;
-        }
-        if (s.illegal) throw std::runtime_error("illegal instruction outside the compiled image");
+        if (onInterpret) onInterpret(s.addr, s.opcode);
     }
-    bus.tick(state, kBlockCycles);
-    firmware.advance(bus, kBlockCycles);
+    if (s.illegal) throw std::runtime_error("illegal instruction outside the compiled image");
 }
 
 std::string HybridMachine::describe(const std::exception& error) const {

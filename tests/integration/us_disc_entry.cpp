@@ -2,7 +2,7 @@
 // IB06 validation host: boots the USA disc through the firmware model and the
 // IP.BIN bootstrap up to the game entry 0xAC010000, then compares memory,
 // registers and PVR registers with the Flycast entry capture.
-#include "legacy/boot/hybrid_machine.hpp"
+#include "compiled_inputs.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -30,7 +30,7 @@ int main(int argc, char** argv) {
     }
     const fs::path capture = argv[1];
     try {
-        ib::boot::HybridMachine m({{}, argv[2], argv[3]});
+        ib::boot::HybridMachine m(withCompiledCode({{}, argv[2], argv[3]}));
         while (m.state.pc != 0xac010000) {
             if (m.blocks > 50'000'000) throw std::runtime_error("bootstrap did not reach the game entry");
             try { m.step(); } catch (const std::exception& e) { throw std::runtime_error(m.describe(e)); }
@@ -86,6 +86,11 @@ int main(int argc, char** argv) {
         }
         std::cout << "pvr registers differing=" << pvrDiff << "\ninterpreted_instructions=" << m.interpreted << '\n';
         failures += pvrDiff != 0;
+        // IB15: the compiled bootstrap reaches the entry without the interpreter.
+        if (compiledRequested()) {
+            std::cout << "compiled bootstrap blocks=" << m.bootstrapBlocks << '\n';
+            failures += m.interpreted != 0 || m.bootstrapBlocks == 0;
+        }
         return failures ? 1 : 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

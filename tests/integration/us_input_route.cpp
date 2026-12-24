@@ -5,7 +5,7 @@
 // the route file is project data (buttons by poll index).
 #include "ib/port/file_disc.hpp"
 #include "ib/port/providers.hpp"
-#include "legacy/boot/hybrid_machine.hpp"
+#include "compiled_inputs.hpp"
 #ifdef IB_HAS_VULKAN
 #include "ib/vulkan_backend.hpp"
 #endif
@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
 #ifdef IB_HAS_VULKAN
         ib::native::render::VulkanBackend vulkan; // outlives the machine
 #endif
-        ib::boot::HybridMachine m(in);
+        ib::boot::HybridMachine m(withCompiledCode(in));
 #ifdef IB_HAS_VULKAN
         const char* backendName = std::getenv("IB_RENDER_BACKEND");
         if (backendName && std::string(backendName) == "vulkan") {
@@ -210,6 +210,7 @@ int main(int argc, char** argv) {
         std::ostringstream summary;
         summary << "fields=" << m.bus.fields << "\npolls=" << polls << "\nrenders=" << m.bus.renders
                 << "\ninterpreted_instructions=" << m.interpreted << "\narm_instructions=" << m.aica.cpu().instructions
+                << "\narm_interpreted=" << m.aica.cpu().interpreted << "\ncopied_blocks=" << m.copiedBlocks
                 << "\nrender_seconds=" << m.bus.renderSeconds << "\nsound_seconds=" << m.bus.soundSeconds << '\n'
                 << "render_backend=" << usedBackend << " fallbacks=" << fallbacks << '\n'
                 << stats("boundary disc", disc.stats(), "sectors") << stats("boundary pad", pad.stats(), "changes")
@@ -244,6 +245,12 @@ int main(int argc, char** argv) {
             ok = ok && pass;
             summary << (pass ? " ok" : " FAIL") << '\n';
         }
+        // IB15: in the product configuration nothing runs on an interpreter.
+        if (compiledRequested() && (m.interpreted || m.aica.cpu().interpreted || !m.copiedBlocks)) {
+            summary << "compiled configuration reached an interpreter FAIL\n";
+            ok = false;
+        }
+        summary << (ok && shadowOk ? "route ok\n" : "route FAILED\n");
         const auto text = summary.str();
         writeFile(output / "summary.txt", text.data(), text.size());
         std::cout << text;

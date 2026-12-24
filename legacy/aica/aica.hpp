@@ -28,6 +28,7 @@ public:
 
     uint64_t samples = 0;
     const Arm7& cpu() const { return arm_; }
+    Arm7& cpu() { return arm_; }
 
     // Audio output (IB14): blocks of kBlockFrames stereo frames; none when unset.
     static constexpr size_t kBlockFrames = 512;

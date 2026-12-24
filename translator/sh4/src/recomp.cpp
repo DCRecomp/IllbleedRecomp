@@ -8,18 +8,25 @@
 #include <limits>
 #include <stdexcept>
 #include <vector>
+#include <string>
 
 namespace {
 using namespace hh::sh4;
 using ib::codegen::hex;
 namespace fs = std::filesystem;
 constexpr unsigned pageWords = 128, partWords = 8192;
-constexpr auto preamble = "#include \"sh4/image.hpp\"\n#include \"sh4/mac.hpp\"\n#include \"sh4/fpu_ops.hpp\"\n#include <stdexcept>\n"
-    // One test per instruction: only the replay tests stop inside a block.
-    "#ifdef IB_IMAGE_STOP_CHECKS\n"
-    "#define IB_STOP_AT(offset) if (stop == offset) { s.pc = alias + offset; s.set_t(t); return; }\n"
-    "#else\n#define IB_STOP_AT(offset)\n#endif\n"
-    "namespace ib::image {\nusing namespace hh::sh4;\n";
+// Namespace of the generated functions: ib::image for the boot file, another one for
+// a second image (IB15: the IP.BIN bootstrap) linked into the same executable.
+std::string nameSpace = "ib::image";
+std::string preamble() {
+    return "#include \"sh4/image.hpp\"\n#include \"sh4/mac.hpp\"\n#include \"sh4/fpu_ops.hpp\"\n#include <stdexcept>\n"
+           // One test per instruction: only the replay tests stop inside a block.
+           "#ifdef IB_IMAGE_STOP_CHECKS\n"
+           "#define IB_STOP_AT(offset) if (stop == offset) { s.pc = alias + offset; s.set_t(t); return; }\n"
+           "#else\n#define IB_STOP_AT(offset)\n#endif\n"
+           "namespace " +
+           nameSpace + " {\nusing namespace hh::sh4;\n";
+}
 constexpr auto parameters = "(Sh4State& s, Sh4Bus& bus, unsigned index, std::uint32_t alias, std::uint32_t stop)";
 
 std::ofstream output(const fs::path& path) {
@@ -100,14 +107,14 @@ void generate(const std::vector<uint16_t>& words, const fs::path& dir) {
     auto router = output(dir / "dispatch.cpp");
     auto branches = output(dir / "dynamic.tsv");
     branches << "image_byte_offset\toperation\n";
-    router << preamble;
+    router << preamble();
     Coverage counts;
     const auto total = static_cast<unsigned>(words.size());
     for (unsigned first = 0; first < total; first += partWords) {
         const auto part = first / partWords;
         const auto last = std::min(total, first + partWords);
         auto out = output(dir / ("part_" + std::to_string(part) + ".cpp"));
-        out << preamble;
+        out << preamble();
         for (auto page = first; page < last; page += pageWords) {
             const auto end = std::min(last, page + pageWords);
             out << "void page_" << page / pageWords << parameters << " {\n"
@@ -126,6 +133,10 @@ void generate(const std::vector<uint16_t>& words, const fs::path& dir) {
     router << "using Page = void(*)" << parameters << ";\nstatic constexpr Page pages[] = {\n";
     for (unsigned page = 0; page * pageWords < total; ++page) router << "page_" << page << ",\n";
     router << "};\n";
+    // The image words (IB15): code copied to RAM and the bootstrap are checked against them.
+    router << "extern const std::uint32_t wordCount = " << total << "u;\nextern const std::uint16_t words[] = {";
+    for (unsigned i = 0; i < total; ++i) router << (i == 0 ? "\n" : i % 16 ? "," : ",\n") << words[i];
+    router << "};\n";
     router << "bool runBlock(Sh4State& s, Sh4Bus& bus, std::uint32_t base, std::uint32_t stopBefore) {\n"
            << "#ifndef IB_IMAGE_STOP_CHECKS\nif (stopBefore != UINT32_MAX) throw std::logic_error(\"image built without stop checks\");\n#endif\n"
            << "if ((base & 3u) || s.pc < base) return false;\n"
@@ -140,6 +151,43 @@ void generate(const std::vector<uint16_t>& words, const fs::path& dir) {
     report.close();
     fs::rename(dir / "coverage.pending", dir / "coverage.txt");
 }
+// IB15: the AICA sound driver (ARM7, ARM state) compiled word by word. Each
+// word becomes a call of Arm7::execute with the address and the word as
+// template constants, so the compiler resolves the decoding; at run time the
+// word in sound RAM is compared with the compiled one before it runs.
+void generateArm7(const std::vector<uint32_t>& words, const fs::path& dir) {
+    constexpr unsigned armPart = 2048;
+    const auto total = static_cast<unsigned>(words.size());
+    auto router = output(dir / "driver.cpp");
+    router << "#include \"legacy/aica/arm7.hpp\"\nnamespace ib::sound {\n";
+    for (unsigned first = 0; first < total; first += armPart) {
+        const auto part = first / armPart;
+        auto out = output(dir / ("driver_" + std::to_string(part) + ".cpp"));
+        out << "#include \"legacy/aica/arm7.hpp\"\nnamespace ib::sound {\nnamespace {\n"
+               // One small function per word (its own stack frame); execute() is inlined into it.
+               "template <std::uint32_t A, std::uint32_t I> IB_ARM_NOINLINE unsigned op(ib::aica::Arm7& c) { return c.execute(A, I); }\n}\n"
+               "bool driver_" << part << "(ib::aica::Arm7& c, unsigned index, unsigned& cycles) {\nswitch (index) {\n";
+        for (unsigned i = first; i < std::min(total, first + armPart); ++i) {
+            const auto a = hex(i * 4u), w = hex(words[i]);
+            out << "case " << i << ": if (c.fetch(" << a << ") != " << w << ") return false; cycles = op<" << a << ", " << w
+                << ">(c); return true;\n";
+        }
+        out << "}\nreturn false;\n}\n}\n";
+        out.close();
+        router << "bool driver_" << part << "(ib::aica::Arm7&, unsigned, unsigned&);\n";
+    }
+    router << "bool runDriver(ib::aica::Arm7& c, std::uint32_t addr, unsigned& cycles) {\n"
+           << "if ((addr & 3u) || addr >= " << hex(total * 4u) << ") return false;\n"
+           << "const unsigned index = addr >> 2;\nswitch (index / " << armPart << ") {\n";
+    for (unsigned first = 0; first < total; first += armPart)
+        router << "case " << first / armPart << ": return driver_" << first / armPart << "(c, index, cycles);\n";
+    router << "}\nreturn false;\n}\n}\n";
+    router.close();
+    auto report = output(dir / "coverage.pending");
+    report << "arm7_words=" << total << "\n";
+    report.close();
+    fs::rename(dir / "coverage.pending", dir / "coverage.txt");
+}
 } // namespace
 
 #ifdef _WIN32
@@ -148,8 +196,34 @@ int wmain(int argc, wchar_t** argv) {
 int main(int argc, char** argv) {
 #endif
     try {
-        if (argc != 3) throw std::runtime_error("usage: ib-recomp INPUT_BINARY NEW_OUTPUT_DIRECTORY");
-        std::ifstream input(fs::path(argv[1]), std::ios::binary | std::ios::ate);
+        if (argc == 4 && fs::path(argv[1]) == fs::path("--arm7")) {
+            std::ifstream input(fs::path(argv[2]), std::ios::binary | std::ios::ate);
+            const std::streamoff bytes = input.tellg();
+            if (bytes <= 0 || bytes % 4 || bytes > (2 << 20))
+                throw std::runtime_error("expected a sound driver of whole little-endian ARM words (at most 2 MB)");
+            input.seekg(0);
+            std::vector<uint32_t> words(static_cast<std::size_t>(bytes / 4));
+            for (auto& word : words) {
+                unsigned char b[4];
+                if (!input.read(reinterpret_cast<char*>(b), 4)) throw std::runtime_error("incomplete driver");
+                word = uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24;
+            }
+            const fs::path dest(argv[3]);
+            if (!fs::create_directory(dest)) throw std::runtime_error("expected a new output directory");
+            generateArm7(words, dest);
+            return 0;
+        }
+        int first = 1;
+        if (argc == 5 && fs::path(argv[1]) == fs::path("--namespace")) {
+            const fs::path ns(argv[2]);
+            nameSpace = ns.string();
+            if (nameSpace.empty() || nameSpace.find_first_not_of("abcdefghijklmnopqrstuvwxyz_:0123456789") != std::string::npos)
+                throw std::runtime_error("invalid namespace");
+            first = 3;
+        } else if (argc != 3)
+            throw std::runtime_error("usage: ib-recomp [--namespace NAME] INPUT_BINARY NEW_OUTPUT_DIRECTORY\n"
+                                     "       ib-recomp --arm7 SOUND_DRIVER NEW_OUTPUT_DIRECTORY");
+        std::ifstream input(fs::path(argv[first]), std::ios::binary | std::ios::ate);
         const std::streamoff bytes = input.tellg();
         if (bytes <= 0 || bytes % 2 || bytes > UINT32_MAX - 2)
             throw std::runtime_error("expected a nonempty image of whole little-endian SH-4 words");
@@ -160,7 +234,7 @@ int main(int argc, char** argv) {
             if (!input.read(reinterpret_cast<char*>(pair), 2)) throw std::runtime_error("incomplete image");
             word = uint16_t(pair[0] | unsigned(pair[1]) << 8);
         }
-        const fs::path dest(argv[2]);
+        const fs::path dest(argv[first + 1]);
         if (!fs::create_directory(dest)) throw std::runtime_error("expected a new output directory");
         generate(words, dest);
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

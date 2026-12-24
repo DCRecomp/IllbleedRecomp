@@ -15,6 +15,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -28,6 +29,10 @@ namespace {
 // Supported edition (config/illbleed_us.toml).
 constexpr uint64_t kBootSize = 1390308;
 constexpr const char* kBootSha256 = "af9686e11df9efc02bcf97b7e5e744a4d981cfebdab7e1fe8a0281396461cee7";
+// IB15: the IP.BIN bootstrap and the sound driver (AMAZON/MANATEE.DRV) of the same edition are
+// compiled at installation too.
+constexpr const char* kIpSha256 = "5ee423b0dbf386da07c5c61081414551c619882bd7ae931a63904f4e99f2e0f2";
+constexpr const char* kDriverSha256 = "2806d17567c54e7fa8c3e7e0c560b20635ecc4cedebd3c03511ffc9778419e30";
 
 struct Failure : std::runtime_error { using std::runtime_error::runtime_error; };
 
@@ -245,6 +250,10 @@ void copyGdi(const fs::path& gdi, const fs::path& dest) {
     fs::copy_file(gdi, dest / L"disc.gdi", fs::copy_options::overwrite_existing);
 }
 
+std::vector<uint8_t> fileBytes(const fs::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
 std::string sha256(const std::vector<uint8_t>& data) {
     bs::util::Sha256 h;
     h.update(data.data(), data.size());
@@ -404,19 +413,49 @@ Result build(const Request& input, const Callbacks& cb) {
 
         step(Step::Recompile);
         const fs::path image = work / L"1ST_READ.BIN", generated = work / L"generated";
-        { std::ofstream f(image, std::ios::binary | std::ios::trunc); f.write(reinterpret_cast<const char*>(boot.bootFile.data()), std::streamsize(boot.bootFile.size())); }
+        auto writeBytes = [](const fs::path& path, const std::vector<uint8_t>& bytes) {
+            std::ofstream f(path, std::ios::binary | std::ios::trunc);
+            f.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+            if (!f) throw Failure("cannot write " + text(path));
+        };
+        writeBytes(image, boot.bootFile);
+        // IB15: the IP.BIN bootstrap and the sound driver are compiled as well.
+        const fs::path ipImage = work / L"IP.BIN", driverImage = work / L"MANATEE.BIN";
+        const std::string ipDigest = sha256(boot.ipBin);
+        log("IP.BIN: " + std::to_string(boot.ipBin.size()) + " bytes, sha256 " + ipDigest);
+        if (ipDigest != kIpSha256) throw Failure("unexpected IP.BIN for the supported edition");
+        writeBytes(ipImage, boot.ipBin);
+        {
+            const fs::path driverFile = stage / L"data" / L"files" / L"AMAZON" / L"MANATEE.DRV";
+            std::ifstream f(driverFile, std::ios::binary);
+            const std::vector<uint8_t> driver((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            const std::string driverDigest = sha256(driver);
+            log("sound driver AMAZON/MANATEE.DRV: " + std::to_string(driver.size()) + " bytes, sha256 " + driverDigest);
+            // A 32-byte header ("SDRV"), then the ARM code loaded at the start of the sound RAM.
+            if (driverDigest != kDriverSha256 || driver.size() <= 32 || std::memcmp(driver.data(), "SDRV", 4) != 0)
+                throw Failure("unexpected sound driver for the supported edition");
+            writeBytes(driverImage, std::vector<uint8_t>(driver.begin() + 32, driver.end()));
+        }
+        // The translator is part of the identity: a new one generates again.
+        const std::string inputs = digest + " " + ipDigest + " " + kDriverSha256 + " " + sha256(fileBytes(recomp));
         bool fresh = true;
         if (fs::exists(generated / L"input.sha256")) {
             std::ifstream f(generated / L"input.sha256");
             std::string old;
-            f >> old;
-            fresh = old != digest || !fs::exists(generated / L"coverage.txt");
+            std::getline(f, old);
+            fresh = old != inputs || !fs::exists(generated / L"coverage.txt") ||
+                    !fs::exists(generated / L"boot" / L"coverage.txt") || !fs::exists(generated / L"sound" / L"coverage.txt");
         }
         if (fresh) {
             fs::remove_all(generated);
             if (run({recomp.wstring(), image.wstring(), generated.wstring()}, nullptr, work, log))
                 throw Failure("translation of the boot file failed");
-            std::ofstream(generated / L"input.sha256") << digest << '\n';
+            if (run({recomp.wstring(), L"--namespace", L"ib::bootimage", ipImage.wstring(), (generated / L"boot").wstring()},
+                    nullptr, work, log))
+                throw Failure("translation of the IP.BIN bootstrap failed");
+            if (run({recomp.wstring(), L"--arm7", driverImage.wstring(), (generated / L"sound").wstring()}, nullptr, work, log))
+                throw Failure("translation of the sound driver failed");
+            std::ofstream(generated / L"input.sha256") << inputs << '\n';
         } else log("generated C++ is current");
 
         step(Step::Configure);
