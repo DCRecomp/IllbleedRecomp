@@ -8,13 +8,11 @@ Um executável nativo (`Illbleed.exe`, Windows x64 e depois Linux) gerado na má
 o código SH-4 do jogo traduzido para C++20 e todos os subsistemas do console substituídos por sistemas nativos do PC,
 sem BIOS, sem interpretador e sem simulação de hardware no produto.
 
-## Estratégia em três camadas
+## Estratégia em duas camadas
 
 1. **legacy/**: o que serviu para chegar ao jogo e hoje só valida: interpretadores e leitor de GDI. Não entra no
    `Illbleed.exe` desde a IB15.3. Os serviços do console usados pelo jogo ficam em **system/** e encolhem até sair.
-2. **transitional/**: adaptadores entre o código do jogo (guest) e os sistemas nativos, com provedores `legado` e
-   `nativo` lado a lado.
-3. **native/**: sistemas definitivos; cada um vira padrão só com equivalência comprovada, e o legado sai do produto.
+2. **native/**: sistemas definitivos; cada um vira padrão só com equivalência comprovada, e o legado sai do produto.
 
 ## Componentes
 
