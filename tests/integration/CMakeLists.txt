@@ -123,6 +123,11 @@ if(TARGET ib_game_image)
         add_test(NAME ib15_references_repeat
                  COMMAND ib15_refs repeat "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}" 600 60)
         set_tests_properties(ib15_references_repeat PROPERTIES TIMEOUT 600)
+        # IB15.4: the devices run at the next event; running them after every block gives the same game.
+        add_test(NAME ib15_events_every_block
+                 COMMAND ib15_refs everyblock "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}" 1200 60)
+        set_tests_properties(ib15_events_every_block PROPERTIES TIMEOUT 900 ENVIRONMENT "IB_COMPILED=1"
+                             PASS_REGULAR_EXPRESSION "events ok")
         if(IB_US_IB15_REFS)
             add_test(NAME ib15_references
                      COMMAND ib15_refs check "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}"
