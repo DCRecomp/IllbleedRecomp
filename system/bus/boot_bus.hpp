@@ -64,8 +64,9 @@ public:
     // target, or finishRender). Off: each render completes at STARTRENDER.
     bool asyncRender = false;
     // Internal resolution (IB14): renders by a backend that supports it are drawn at
-    // this many times the native size (1..4). The large picture of the last render is
-    // kept with the VRAM range it was written to; a CPU write there discards it.
+    // this many times the native size (1..4). The large picture of a render is kept
+    // with the VRAM range it was written to; a CPU write or another render there discards it.
+    // The game shows one buffer while it draws the other, so more than one is kept.
     std::atomic<unsigned> renderScale{1};
     struct HighFrame {
         std::vector<uint32_t> rgba;
@@ -74,7 +75,9 @@ public:
     };
     // The large picture when the display reads from `address` (FB_R_SOF1), or nullptr.
     const HighFrame* highFrameAt(uint32_t address) const {
-        return highValid_ && high_.address == (address & 0x7fffff) ? &high_ : nullptr;
+        for (const auto& k : high_)
+            if (k.valid && k.frame.address == (address & 0x7fffff)) return &k.frame;
+        return nullptr;
     }
     void finishRender(unsigned reason = 0);
     // Native timer service (IB15, the SDK's timer functions): channel 0 counting down from
@@ -253,9 +256,16 @@ private:
     std::array<uint32_t, 0x800> renderRegs_{};
     std::vector<uint32_t> renderPixels_, renderHigh_;
     unsigned renderJobScale_ = 1;
-    HighFrame high_;
-    bool highValid_ = false;
-    uint32_t highFirst_ = 0, highLast_ = 0;
+    struct KeptHigh {
+        HighFrame frame;
+        bool valid = false;
+        uint32_t first = 0, last = 0;
+    };
+    std::array<KeptHigh, 3> high_;
+    uint64_t highSerial_ = 0;
+    void dropHigh(uint32_t first, uint32_t last) {
+        for (auto& k : high_) k.valid = k.valid && (last <= k.first || first >= k.last);
+    }
     void keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stats, unsigned scale, const pvr::RegisterRead& regs);
     // Field display waiting for the render in flight.
     bool displayPending_ = false, displayOdd_ = false;
@@ -272,9 +282,13 @@ private:
         touchVram(offset);
         vramDirty_[offset / vramPage] = 1;
     }
-    void touchVram(uint32_t offset) {
+    // The render in flight ends before the CPU reads or writes where it goes.
+    void joinVram(uint32_t offset) {
         if (renderPending_ && (renderAnywhere_ || (offset >= renderFirst_ && offset < renderLast_))) finishRender(3);
-        if (highValid_ && offset >= highFirst_ && offset < highLast_) highValid_ = false;
+    }
+    void touchVram(uint32_t offset) {
+        joinVram(offset);
+        dropHigh(offset, offset + 1);
     }
     // TA YUV converter: 4:2:0 macroblocks (384 bytes) to YUV422 texels.
     std::array<uint8_t, 384> yuvBlock_{};

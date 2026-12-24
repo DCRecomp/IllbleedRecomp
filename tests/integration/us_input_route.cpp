@@ -13,6 +13,8 @@
 #include "legacy/disc/gdi_disc.hpp"
 #include "system/pvr/pvr_render.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -94,6 +96,25 @@ Metrics measure(const std::vector<uint32_t>& native, const std::vector<uint8_t>&
     m.psnr = squared == 0 ? 99.0 : 10 * std::log10(255.0 * 255.0 / (squared / samples));
     return m;
 }
+
+struct Capture { std::vector<uint32_t> pixels; uint32_t width = 0, height = 0; };
+// A picture drawn at `scale` times the size, back at the size of the references: the mean of each square.
+std::vector<uint32_t> reduced(const Capture& c, uint32_t scale) {
+    if (scale < 2 || c.width % scale || c.height % scale) return c.pixels;
+    const uint32_t width = c.width / scale, height = c.height / scale;
+    std::vector<uint32_t> out(size_t(width) * height);
+    for (uint32_t y = 0; y < height; ++y)
+        for (uint32_t x = 0; x < width; ++x) {
+            std::array<uint32_t, 4> sum{};
+            for (uint32_t v = 0; v < scale; ++v)
+                for (uint32_t u = 0; u < scale; ++u)
+                    for (uint32_t ch = 0; ch < 4; ++ch)
+                        sum[ch] += c.pixels[size_t(y * scale + v) * c.width + x * scale + u] >> (8 * ch) & 255;
+            for (uint32_t ch = 0; ch < 4; ++ch)
+                out[size_t(y) * width + x] |= (sum[ch] + scale * scale / 2) / (scale * scale) << (8 * ch);
+        }
+    return out;
+}
 }
 
 // Captures the fields that follow the requested polls (IB07 frame boundary).
@@ -112,11 +133,11 @@ public:
         }
         log_ << f.field << '\t' << polls_ << '\t' << visible << '\t' << f.width << '\t' << f.height << '\n';
         if (pending_ && visible) {
-            captured[pending_].assign(f.rgba.begin(), f.rgba.end());
+            captured[pending_] = {{f.rgba.begin(), f.rgba.end()}, uint32_t(f.width), uint32_t(f.height)};
             pending_ = 0;
         }
     }
-    std::map<uint32_t, std::vector<uint32_t>> captured;
+    std::map<uint32_t, Capture> captured;
 
 private:
     fs::path out_;
@@ -230,11 +251,15 @@ int main(int argc, char** argv) {
         bool ok = true;
         const uint32_t firstPoll = captured.begin()->first;
         const auto firstReference = readAll(reference / nameOf(firstPoll));
-        for (const auto& [poll, pixels] : captured) {
-            writeFile(output / nameOf(poll), pixels.data(), pixels.size() * 4);
+        const uint32_t scale = std::max(1u, m.bus.renderScale.load());
+        for (const auto& [poll, shown] : captured) {
+            writeFile(output / nameOf(poll), shown.pixels.data(), shown.pixels.size() * 4);
+            const auto pixels = reduced(shown, scale);
             const auto mt = measure(pixels, readAll(reference / nameOf(poll)));
-            bool pass = mt.sameSize && mt.psnr >= kMinPsnr && mt.farPixels <= kMaxFar;
-            summary << "capture " << poll << " psnr=" << mt.psnr << " mean=" << mt.meanDifference
+            // IB16: what reaches the window is the picture at the size asked for, not the console's.
+            const bool size = shown.width == 640 * scale && shown.height == 478 * scale;
+            bool pass = size && mt.sameSize && mt.psnr >= kMinPsnr && mt.farPixels <= kMaxFar;
+            summary << "capture " << poll << ' ' << shown.width << 'x' << shown.height << (size ? "" : " WRONG_SIZE") << " psnr=" << mt.psnr << " mean=" << mt.meanDifference
                     << " far=" << mt.farPixels << " max=" << mt.maxDifference;
             if (poll != firstPoll) {
                 const auto other = measure(pixels, firstReference);

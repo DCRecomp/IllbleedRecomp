@@ -8,6 +8,12 @@
 #include "system/machine/hybrid_machine.hpp"
 #ifdef IB_HAS_VULKAN
 #include "ib/vulkan_backend.hpp"
+#ifdef _WIN32
+#define IB_PERF_WINDOW
+#define NOMINMAX
+#include <windows.h>
+#include "ib/vulkan_present.hpp"
+#endif
 #endif
 #ifdef IB_PERF_SAMPLER
 #include "ib_perf_sampler.hpp" // local development aid, not part of the project
@@ -21,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -49,9 +56,34 @@ public:
 
 class LastFrame final : public ib::port::FrameSink {
 public:
-    void present(const ib::port::FrameView& f) override { visible += !f.rgba.empty(); }
-    uint64_t visible = 0;
+    void present(const ib::port::FrameView& f) override {
+        visible += !f.rgba.empty();
+        large += f.width > 640;
+        if (!keep || (f.content && f.content == content && rgba.size() == f.rgba.size())) return;
+        rgba.assign(f.rgba.begin(), f.rgba.end()); // as the window of the game does
+        width = f.width;
+        height = f.height;
+        content = f.content;
+    }
+    bool keep = false;
+    uint64_t visible = 0, large = 0, content = 0;
+    std::vector<uint32_t> rgba;
+    int width = 0, height = 0;
 };
+
+#ifdef IB_PERF_WINDOW
+// A real window of 1440x1080 with the presentation of the game.
+struct Window {
+    HWND handle = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"ib_us_perf_route", WS_POPUP | WS_VISIBLE, 0, 0, 1440, 1080, nullptr,
+                                  nullptr, GetModuleHandleW(nullptr), nullptr);
+    ib::native::VulkanPresenter presenter{handle, GetModuleHandleW(nullptr)};
+    void show(const LastFrame& f) {
+        for (MSG e; PeekMessageW(&e, nullptr, 0, 0, PM_REMOVE);) DispatchMessageW(&e);
+        if (!presenter.present(f.rgba.empty() ? nullptr : f.rgba.data(), uint32_t(f.width), uint32_t(f.height), f.content))
+            throw std::runtime_error("the window could not show a picture");
+    }
+};
+#endif
 
 void report(const char* name, std::vector<double> ms) {
     if (ms.empty()) return;
@@ -66,14 +98,17 @@ void report(const char* name, std::vector<double> ms) {
 
 int main(int argc, char** argv) {
     if (argc < 6) {
-        std::cerr << "usage: ib_us_perf_route ENTRY_DIR ROUTE DATA_DIR FLASH FIELDS [--software] [--sync] [--stretch N]\n";
+        std::cerr << "usage: ib_us_perf_route ENTRY_DIR ROUTE DATA_DIR FLASH FIELDS [--software] [--sync] [--stretch N] [--scale 1-4] [--window]\n";
         return 2;
     }
-    bool software = false, sync = false;
+    bool software = false, sync = false, window = false;
+    unsigned scale = 1;
     size_t stretch = 500;
     for (int i = 6; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--software")) software = true;
         else if (!std::strcmp(argv[i], "--sync")) sync = true;
+        else if (!std::strcmp(argv[i], "--window")) window = true;
+        else if (!std::strcmp(argv[i], "--scale") && i + 1 < argc) scale = unsigned(std::clamp(std::atoi(argv[++i]), 1, 4));
         else if (!std::strcmp(argv[i], "--stretch") && i + 1 < argc) stretch = size_t(std::max(1, std::atoi(argv[++i])));
         else { std::cerr << "unknown option " << argv[i] << '\n'; return 2; }
     }
@@ -105,6 +140,7 @@ int main(int argc, char** argv) {
         (void)software;
 #endif
         m.bus.asyncRender = !sync;
+        m.bus.renderScale = scale;
         uint32_t polls = 0;
         ib::port::FunctionPad pad([&] {
             ++polls;
@@ -119,15 +155,25 @@ int main(int argc, char** argv) {
         });
         m.bus.pad = &pad;
         LastFrame frames;
+        frames.keep = window;
+#ifdef IB_PERF_WINDOW
+        std::unique_ptr<Window> shown;
+        if (window) {
+            shown = std::make_unique<Window>();
+            if (!shown->presenter.available()) throw std::runtime_error("--window needs Vulkan");
+        }
+#else
+        if (window) throw std::runtime_error("--window needs Windows and Vulkan");
+#endif
         m.attachFrames(frames);
         HashAudio audio;
         m.aica.audio = &audio;
 
         const uint64_t limit = std::strtoull(argv[5], nullptr, 10);
         std::vector<double> all, part;
-        double soundBefore = 0, waitBefore = 0, renderBefore = 0;
+        double soundBefore = 0, waitBefore = 0, renderBefore = 0, showSeconds = 0;
         uint64_t blocksBefore = 0, rendersBefore = 0;
-        std::printf("backend=%s async=%d\n", backend, int(!sync));
+        std::printf("backend=%s async=%d scale=%u window=%d\n", backend, int(!sync), scale, int(window));
 #ifdef IB_PERF_SAMPLER
         ib::perf::Sampler sampler;
 #endif
@@ -136,6 +182,13 @@ int main(int argc, char** argv) {
             const auto start = std::chrono::steady_clock::now();
             try { while (m.bus.fields < target) m.step(); }
             catch (const std::exception& e) { throw std::runtime_error(m.describe(e)); }
+#ifdef IB_PERF_WINDOW
+            if (shown) {
+                const auto before = std::chrono::steady_clock::now();
+                shown->show(frames);
+                showSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count();
+            }
+#endif
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             all.push_back(ms);
             part.push_back(ms);
@@ -161,6 +214,8 @@ int main(int argc, char** argv) {
 #endif
         m.bus.finishRender();
         report("all", all);
+        std::printf("pictures: shown=%llu large=%llu showing=%.2f ms per field\n", static_cast<unsigned long long>(frames.visible),
+                    static_cast<unsigned long long>(frames.large), showSeconds * 1000 / double(std::max<size_t>(1, all.size())));
         Hash state;
         state.add(m.bus.ram.data(), m.bus.ram.size());
         state.add(m.bus.soundRam.data(), m.bus.soundRam.size());

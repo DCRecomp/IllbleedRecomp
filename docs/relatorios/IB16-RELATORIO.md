@@ -439,3 +439,98 @@ A instalação e as gravações de teste (`tmp/rel163/`).
 ### 9. Próximos passos
 
 IB17: edições Original e Remastered. O pacote da partida (IB16.5) fecha depois de IB17 a IB19.
+
+## Correções durante a IB16: resolução interna e transparências nas fases
+
+### 1. Objetivo e escopo
+
+Dois defeitos de desenho que o jogador vê:
+
+- **Resolução interna.** Em 2x, 3x ou 4x, a janela recebia a imagem comum de 640x480 na parte jogável. A opção gastava placa
+  de vídeo e não mudava nada na tela.
+- **Transparências.** Nas fases, manchas e sombras do chão cobriam a barra de vida e outros objetos transparentes mais
+  próximos.
+
+### 2. Arquivos alterados
+
+- `system/bus/boot_bus.*`: guarda uma imagem grande por área da memória de vídeo, em vez de só a última.
+- `system/pvr/pvr_render.cpp`: a ordem das faixas transparentes usa só a parte que aparece na imagem.
+- `system/machine/hybrid_machine.cpp`: a imagem grande mostra as mesmas linhas que o console.
+- `tests/integration/ib16_high_picture.cpp` (`ib16_high_picture`).
+- `tests/integration/us_input_route.cpp`: a rota em 2x compara a imagem que chega à janela.
+- `tests/unit/legacy_devices.cpp`: ordem das transparências.
+- `tests/integration/us_perf_route.cpp`: opções `--scale` e `--window`, para medir como na janela do jogo.
+
+### 3. Evidências e decisões
+
+- **Resolução: causa.** O jogo mostra uma área da memória de vídeo enquanto desenha na outra. O programa guardava só a última
+  imagem grande, que é sempre a da área que ainda não está na tela.
+- **Resolução: o que desfaz uma imagem guardada.** Uma escrita do processador ou outro desenho na mesma área, como antes. Uma
+  leitura não desfaz mais.
+- **Resolução: como apareceu.** O teste da imagem larga (IB17.3) contou o que a janela recebe. O teste antigo de 2x
+  (`us_input_route_scale2`) aceitava a imagem comum. Agora ele exige a imagem grande e a compara, reduzida, com as
+  referências.
+- **Resolução: linhas.** O console mostra 478 das 480 linhas da imagem. A imagem grande mostrava as 480; agora mostra as
+  mesmas 478, e mudar a resolução não desloca a imagem.
+- **Transparências: causa.** O console ordena as transparências ponto a ponto. O programa ordena por faixa, pelo canto mais
+  próximo da câmera. Um pedaço de chão que passa por trás da câmera tem um canto muito próximo, a milhares de pontos fora da
+  imagem, e ia para a frente da barra de vida.
+- **Transparências: correção.** Cada triângulo é cortado nas bordas da imagem antes de se olhar a distância. A ordem vale para
+  o desenho por software e por Vulkan, porque os dois usam a mesma lista.
+- **Transparências: como apareceu.** O início de cada uma das seis fases foi aberto por uma ferramenta de desenvolvimento, que
+  troca o lugar de partida de um jogo novo. Nenhuma rota anterior passava pelas fases.
+
+### 4. Comandos e resultados
+
+```text
+ib16_high_picture, com uma só imagem guardada (como antes) -> 0 imagens grandes e 2972 comuns, falha
+ib16_high_picture, com a correção                          -> 2841 grandes e 131 comuns; 0 diferentes; mesmo jogo em 3089 campos
+ib_legacy_devices_tests, com a ordem antiga                -> 2 falhas (chão na frente da barra; faixa fora da imagem)
+ib_legacy_devices_tests, com a correção                    -> ok
+```
+
+O primeiro teste também confere que cada imagem grande é a do mesmo quadro que o console mostra. Em 16 imagens de quatro
+fases, com a mesma rota e as duas ordens, 10 mudaram. A barra de vida coberta na fase HS ficou inteira.
+
+**As referências da IB15 foram regravadas.** Das 40 linhas, só uma mudou (campo 1500), e nela só a imagem: 4 pontos, com
+diferença máxima de 8 em 255. Memória, som, vozes, interrupções e disco são iguais. A mudança vem da ordem nova das
+transparências.
+
+Pontos em que uma transparência mais longe ficou por cima de uma mais perto, contados nas listas de desenho das fases:
+
+| Imagem | Ordem antiga | Ordem nova |
+|---|---|---|
+| Fase HS, primeira | 51183 | 38176 |
+| Fase HS, segunda | 3274 | 917 |
+| Quarta da tabela (HK), primeira | 23374 | 1508 |
+| Quarta da tabela (HK), segunda | 11389 | 1177 |
+| Sexta da tabela (HT), primeira | 48561 | 6842 |
+| Sexta da tabela (HT), segunda | 10542 | 906 |
+
+Em nenhuma imagem medida a ordem nova foi pior.
+
+### 5. Comparação com a referência
+
+Não há imagem de um Dreamcast real para as fases. A conclusão vem da lista de desenho do próprio jogo: a barra está a 0,90 e o
+chão que a cobria, a 0,025, em uma escala em que o maior fica na frente.
+
+### 6. Riscos e limitações
+
+- Com a imagem grande chegando de verdade à janela, a cópia dela passa a custar tempo. A medida de 1x a 4x está no PR.
+- A memória cresce em até duas imagens: cerca de 40 MB em 4x.
+- Não foi conferido em que versão a resolução interna deixou de funcionar.
+- A ordem continua por faixa. Duas transparências que se cruzam dentro da imagem ainda podem sair diferentes do console.
+  A ordem ponto a ponto, como no console, fica para a IB17.4.
+
+### 7. Dados privados não versionados
+
+As imagens das fases (`tmp/rel170/`).
+
+### 8. Critérios de saída
+
+- [x] A janela recebe a imagem grande nos campos da parte 3D.
+- [x] A barra de vida fica na frente do chão nas fases vistas.
+
+### 9. Próximos passos
+
+IB17: edições Original e Remastered.

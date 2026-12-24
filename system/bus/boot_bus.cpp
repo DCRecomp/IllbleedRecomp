@@ -203,7 +203,7 @@ uint32_t BootBus::read(uint32_t a, unsigned w) {
     if (external && (p == 0x00600000 || p == 0x00600004) && w == 1) return p & 4 ? 0x10 : 0x02;
     // Expansion area without a device answers zero.
     if (external && p >= 0x01000000 && p < 0x02000000) return 0;
-    if (external && p >> 26 == 1) { touchVram(vramOffset(p)); return load(vram, vramOffset(p), w); }
+    if (external && p >> 26 == 1) { joinVram(vramOffset(p)); return load(vram, vramOffset(p), w); }
     if (a >= 0x7c000000 && a < 0x80000000) {
         if (!(ccr_ & 0x20)) return 0;
         uint32_t v = 0;
@@ -540,19 +540,25 @@ void BootBus::completeRender(const pvr::RenderStats& stats, double seconds) {
 void BootBus::keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stats, unsigned scale,
                        const pvr::RegisterRead& regs) {
     uint32_t first = 0, last = 0;
-    if (rgba.empty() || scale < 2 || !pvr::frameWriteRange(regs, stats, first, last)) {
-        highValid_ = false;
+    if (!pvr::frameWriteRange(regs, stats, first, last)) {
+        for (auto& k : high_) k.valid = false;
         return;
     }
-    high_.rgba.swap(rgba);
-    high_.width = stats.width * scale;
-    high_.height = stats.height * scale;
-    high_.scale = scale;
-    high_.address = first;
-    ++high_.serial;
-    highFirst_ = first;
-    highLast_ = last;
-    highValid_ = true;
+    dropHigh(first, last);
+    if (rgba.empty() || scale < 2) return;
+    // The place of a discarded picture, or of the oldest one.
+    auto& kept = *std::min_element(high_.begin(), high_.end(), [](const KeptHigh& a, const KeptHigh& b) {
+        return a.valid != b.valid ? !a.valid : a.frame.serial < b.frame.serial;
+    });
+    kept.frame.rgba.swap(rgba);
+    kept.frame.width = stats.width * scale;
+    kept.frame.height = stats.height * scale;
+    kept.frame.scale = scale;
+    kept.frame.address = first;
+    kept.frame.serial = ++highSerial_;
+    kept.first = first;
+    kept.last = last;
+    kept.valid = true;
 }
 
 void BootBus::finishRender(unsigned reason) {

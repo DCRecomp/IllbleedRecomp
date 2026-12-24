@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -247,7 +248,11 @@ void HybridMachine::attachFrames(port::FrameSink& sink) {
             if (const auto* high = bus.highFrameAt(regs(0x005f8050))) { // FB_R_SOF1
                 view.width = int(high->width);
                 view.height = int(high->height);
-                view.rgba = high->rgba;
+                // Only the lines that the console shows: the display ends before the picture does (478 of 480). One
+                // field of an interlaced picture has half of them, and there the large picture is shown whole.
+                const int shown = h * int(high->scale);
+                if (shown < view.height && 2 * shown > view.height) view.height = shown;
+                view.rgba = std::span(high->rgba).first(size_t(view.width) * size_t(view.height));
                 view.content = high->serial;
             }
         }
