@@ -45,7 +45,8 @@ fim, com o pacote final. Assim uma só gravação vale para as duas edições, p
 ## 3. IB15: remoção do legado
 
 **Desde a IB15.5:** tudo o que o jogo executa é C++, o `Illbleed.exe` não tem interpretador e o jogo fala com os aparelhos
-só por serviços com nome ou por funções em C++. Falta o ritmo do parque (IB15.5b) e o fechamento (IB15.6).
+só por serviços com nome ou por funções em C++. Desde a IB15.5b, a rota do parque fica em 60
+imagens por segundo fora das pausas de carga. Falta o fechamento (IB15.6).
 
 | ID | Entrega | Portão |
 |---|---|---|
@@ -54,7 +55,7 @@ só por serviços com nome ou por funções em C++. Falta o ritmo do parque (IB1
 | IB15.3 | Produto e validação separados: `system/` no jogo, `legacy/` nos testes | o mapa do vinculador reprova se um interpretador voltar ao jogo; três testes negativos |
 | IB15.4 | Tempo por eventos em vez de trabalho a cada bloco | referências iguais |
 | IB15.5 | Funções da biblioteca do console em C++ (temporizador, som, controles) e serviços com nome no lugar dos acessos diretos a registradores | referências iguais com e sem cada troca; acesso fora dos serviços é detectado |
-| IB15.5b | Ritmo do parque: o custo de processador estimado por bloco (hoje 20 ciclos, igual para todos) deixa de causar quedas abaixo de 60 | 60 imagens por segundo nas rotas do parque; mesma duração do jogo; referências novas, com a diferença explicada |
+| IB15.5b | Ritmo do parque: o custo de processador estimado por bloco (20 ciclos até a IB15.5, igual para todos) deixa de causar quedas abaixo de 60 | 60 imagens por segundo nas rotas do parque; mesma duração do jogo; referências novas, com a diferença explicada |
 | IB15.6 | Regressão completa, instalação pelo Builder, saves da versão anterior e pacote 0.15.0 pronto | seção 2; desempenho sem piora no parque |
 
 **Critério de saída:**
@@ -129,7 +130,7 @@ jogo, comparando a lista de desenho de cada quadro com a anterior. Ela não depe
 | Tela OPTIONS | 60 | nada |
 | Cena da escola, feita com os modelos do jogo | 30 | quadros intermediários |
 | Parque, trechos leves | 60 | nada |
-| Parque, trechos pesados | 32 a 58 | IB15.5b |
+| Parque, trechos pesados | 60 desde a IB15.5b (antes, 30 a 58); 46 a 50 em duas pausas de carga do próprio jogo | nada |
 | Telas de estado, personagem e itens | 60 desenhadas; menos imagens diferentes quando a tela está parada | nada |
 | Mapa, monitor de horror, mensagens, fases, combates, chefes e as outras cenas | **não medido** | rotas próprias, até a IB16.3 |
 

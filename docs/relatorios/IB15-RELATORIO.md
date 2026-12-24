@@ -10,8 +10,8 @@
 | IB15.3 Produto e validação separados | feita (24/12/2026) |
 | IB15.4 Tempo por eventos | feita (24/12/2026) |
 | IB15.5 Serviços nativos com nome | feita (24/12/2026) |
-| IB15.5b Ritmo do parque | próxima |
-| IB15.6 Fechamento | a fazer |
+| IB15.5b Ritmo do parque | feita (24/12/2026) |
+| IB15.6 Fechamento | próxima |
 
 **Como o jogo está:** o `Illbleed.exe` não tem interpretador de processador (IB15.3) e fala com os aparelhos por serviços
 com nome ou funções em C++ (IB15.5). Continuam quatro formatos de dados do console, por decisão do mantenedor de
@@ -357,3 +357,76 @@ Os mesmos da IB15.2, em `tmp/` ou na pasta de trabalho do Builder.
 ### 9. Próximos passos
 
 IB15.5b: o ritmo do parque, que hoje cai abaixo de 60 imagens por segundo nos trechos pesados.
+
+## IB15.5b: ritmo do parque
+
+### 1. Objetivo e escopo
+
+O parque caía para 30 a 58 imagens por segundo nos trechos pesados, em qualquer computador. A causa era o relógio interno:
+cada bloco de código do jogo custava 20 ciclos, e o trabalho de um quadro não cabia em 1/60 de segundo.
+
+### 2. Arquivos alterados
+
+- `system/machine/hybrid_machine.*`: 10 ciclos por bloco e a espera do laço de fundo. Os dois valores também são
+  entradas da máquina, para os testes compararem com o antigo.
+- `tests/integration/ib15_rate.cpp`: mede imagens diferentes por segundo de jogo. Teste novo `ib15_park_rate`.
+- `config/ib15_route_park_us.txt`: a rota do parque. São só botões e direções.
+
+### 3. Evidências e decisões
+
+- **Por que 10 ciclos:** nos trechos medidos do parque, um bloco tem de 9 a 11 instruções em média. O processador do
+  Dreamcast inicia até duas por ciclo e perde tempo com a memória. Cerca de 1 ciclo por instrução é uma estimativa
+  razoável. Com 9 e 11 ciclos o parque também fica em 60, então o valor não está no limite.
+- **O laço de fundo:** com blocos mais baratos, o jogo dá mais voltas enquanto espera o próximo quadro, e isso custava 36%
+  a mais de tempo na mesma rota. A espera é um laço sem fim em `8c1005f8`, que só roda quando não há mais nada pronto.
+  Agora cada volta espera 60 microssegundos de jogo, ou até uma interrupção chamar o jogo de volta.
+- **A espera não muda o jogo:** com 3000, 6000, 12000 e 48000 ciclos, cada um dos 50 segundos teve o mesmo número de
+  imagens, leituras do controle e setores lidos. Com 24000, um segundo teve uma imagem a menos.
+- **Para desfazer:** voltar `kBlockCycles` a 20 e `kIdleCycles` a 0 dá o ritmo anterior.
+
+### 4. Comandos e resultados
+
+```
+ib15_rate measure, rota do parque, 50 s de jogo
+  custo 20, sem espera -> a partir do segundo 27, 9 segundos abaixo de 60 (o pior com 30)
+  custo 10, com espera -> 2 segundos abaixo de 60 (50 e 46), os dois em pausa de carga
+  tempo de processador -> 20,8 s antes e 22,8 s agora (média de 2, sem desenhar)
+ctest -E "<GPU>|builder_install"  -> 68 de 68
+ctest -R builder_install          -> 1 de 1
+ctest -R "<GPU>"                  -> 7 de 7
+```
+
+### 5. Comparação com a referência
+
+- **Referências novas:** as 40 linhas da IB15.1 foram gravadas de novo, porque o relógio mudou. As três configurações
+  (interpretador, produto e funções do kit como no disco) deram arquivos idênticos.
+- **A diferença para as antigas:** a abertura carrega mais rápido e o jogo lê o controle pela primeira vez 50 campos antes
+  (0,8 s). Do campo 240 ao 2400, essa vantagem fica em exatamente 50. Depois da carga inicial, o jogo não anda nem mais
+  rápido nem mais devagar.
+- As comparações com o emulador de referência (`us_*`) passam sem mudança nos critérios.
+- **Caso negativo:** `ib15_park_rate` roda também com o custo antigo e exige que ele falhe.
+
+### 6. Riscos e limitações
+
+- **Só uma rota do parque foi medida.** Mapa, combates, chefes e outras fases ficam para as rotas da IB16.
+- Continua sendo uma estimativa por bloco. O Dreamcast real não foi medido, e não se sabe se ele também caía ali.
+- O número é de imagens que o jogo produz por segundo de jogo. A fluidez na tela depende da placa e do computador.
+- O jogo usa cerca de 9% a mais de processador nessa rota, em parte porque agora faz os quadros que antes faltavam. A
+  medida no programa aberto, com desenho, é da IB15.6.
+- Os 30 quadros do título, do menu e das cenas são do próprio jogo e não mudam aqui.
+- Linux não foi testado (IB18). Revisão própria; o Codex não está disponível nesta conta.
+
+### 7. Dados privados não versionados
+
+As referências novas (`tmp/rel156/refs.txt`) e os mesmos da IB15.2.
+
+### 8. Critérios de saída
+
+- [x] 60 imagens por segundo na rota do parque, fora das pausas de carga do jogo.
+- [x] Mesma duração do jogo depois da carga inicial.
+- [x] Referências novas, com a diferença explicada.
+- [x] Suíte completa sem falha.
+
+### 9. Próximos passos
+
+IB15.6: regressão completa, instalação pelo Builder, saves da versão anterior, desempenho e o pacote 0.15.0.
