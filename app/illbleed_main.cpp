@@ -21,6 +21,7 @@
 #endif
 #include "system/aica/sound_driver.hpp"
 #include "system/machine/hybrid_machine.hpp"
+#include "system/sdk/sdk_us.hpp"
 #include "sh4/image.hpp"
 #ifdef IB_HAS_VULKAN
 #include "ib/vulkan_backend.hpp"
@@ -281,6 +282,7 @@ void compiledCode(ib::boot::HybridMachine::Inputs& in) {
     in.bootstrap = {&ib::bootimage::runBlock, ib::bootimage::words, ib::bootimage::wordCount};
     in.codeCopies = ib::boot::usCodeCopies();
     in.soundDriver = &ib::sound::runDriver;
+    in.sdk = &ib::sdk::installUs; // the SDK's hardware functions, in C++
 }
 
 // Headless check used by the Builder: boot from the disc and reach the first
@@ -620,6 +622,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             }
             InvalidateRect(window, nullptr, FALSE);
         };
+        size_t outsideLogged = 0;
         try {
         while (running) {
             recorder.begin(counters());
@@ -661,6 +664,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             recorder.emulating();
             while (m.bus.fields < targetField) m.step();
             recorder.emulated();
+            // A device access the native services do not name was served; the log keeps where.
+            for (; outsideLogged < m.outsideAccesses.size(); ++outsideLogged) {
+                const auto& o = m.outsideAccesses[outsideLogged];
+                char text[96];
+                std::snprintf(text, sizeof text, "acesso fora dos servicos nativos: bloco %08x, %s%u em %08x", o.block,
+                              o.access.writing ? "escrita" : "leitura", o.access.width * 8, o.access.address);
+                if (diag) diag << text << std::endl;
+                recorder.error(text);
+            }
             const auto produced = std::chrono::nanoseconds(int64_t((m.aica.samples - samplesBefore) * 1000000000ull / 44100));
             // Write the card once the game has stopped writing for a second.
             if (card.blockWrites != cardWrites) { cardWrites = card.blockWrites; quietFields = 0; }
@@ -700,6 +712,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             else if (now - deadline > std::chrono::milliseconds(100)) deadline = now; // behind: do not catch up
             recorder.slept(wanted, counters(), picture());
         }
+        } catch (const ib::legacy::ReturnToConsole&) {
+            // The game's own exit (on the console, back to its menu): close as the window does.
+            if (diag) diag << "o jogo pediu para sair" << std::endl;
+            if (IsWindow(window)) DestroyWindow(window);
         } catch (const std::exception& error) {
             recorder.error(error.what());
             recorder.finish(picture());

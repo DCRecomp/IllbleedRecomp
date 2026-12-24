@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include <vector>
 #include <string>
+#include <sstream>
+#include <map>
 
 namespace {
 using namespace hh::sh4;
@@ -24,7 +26,7 @@ std::string preamble() {
            "#ifdef IB_IMAGE_STOP_CHECKS\n"
            "#define IB_STOP_AT(offset) if (stop == offset) { s.pc = alias + offset; s.set_t(t); return; }\n"
            "#else\n#define IB_STOP_AT(offset)\n#endif\n"
-           "namespace " +
+           "#ifndef IB_SITE\n#define IB_SITE(address) ((void)0)\n#endif\nnamespace " +
            nameSpace + " {\nusing namespace hh::sh4;\n";
 }
 constexpr auto parameters = "(Sh4State& s, Sh4Bus& bus, unsigned index, std::uint32_t alias, std::uint32_t stop)";
@@ -214,6 +216,27 @@ int main(int argc, char** argv) {
             return 0;
         }
         int first = 1;
+        // IB15.5: --sites FILE BASE ... : device accesses compiled as native service calls.
+        // Lines "address service [name] [# comment]"; addresses in any mirror of the load base.
+        std::map<std::uint32_t, std::uint32_t> table;
+        if (argc >= 6 && fs::path(argv[1]) == fs::path("--sites")) {
+            std::ifstream sites{fs::path(argv[2])};
+            if (!sites) throw std::runtime_error("cannot read the native sites table");
+            const std::uint32_t base = std::uint32_t(std::stoul(fs::path(argv[3]).string(), nullptr, 16)) & 0x1fffffffu;
+            for (std::string line; std::getline(sites, line);) {
+                if (line.empty() || line[0] == '#') continue;
+                std::istringstream fields(line);
+                std::string address, id;
+                if (!(fields >> address >> id)) throw std::runtime_error("invalid native sites line: " + line);
+                const std::uint32_t pc = std::uint32_t(std::stoul(address, nullptr, 16)) & 0x1fffffffu;
+                const unsigned long service = std::stoul(id);
+                if (pc < base || (pc & 1)) throw std::runtime_error("native site outside the image: " + address);
+                if (service == 0 || service > 0xffff) throw std::runtime_error("invalid native service: " + line);
+                table[pc - base] = std::uint32_t(service);
+            }
+            argv += 3;
+            argc -= 3;
+        }
         if (argc == 5 && fs::path(argv[1]) == fs::path("--namespace")) {
             const fs::path ns(argv[2]);
             nameSpace = ns.string();
@@ -221,7 +244,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("invalid namespace");
             first = 3;
         } else if (argc != 3)
-            throw std::runtime_error("usage: ib-recomp [--namespace NAME] INPUT_BINARY NEW_OUTPUT_DIRECTORY\n"
+            throw std::runtime_error("usage: ib-recomp [--sites TABLE BASE] [--namespace NAME] INPUT_BINARY NEW_OUTPUT_DIRECTORY\n"
                                      "       ib-recomp --arm7 SOUND_DRIVER NEW_OUTPUT_DIRECTORY");
         std::ifstream input(fs::path(argv[first]), std::ios::binary | std::ios::ate);
         const std::streamoff bytes = input.tellg();
@@ -234,6 +257,9 @@ int main(int argc, char** argv) {
             if (!input.read(reinterpret_cast<char*>(pair), 2)) throw std::runtime_error("incomplete image");
             word = uint16_t(pair[0] | unsigned(pair[1]) << 8);
         }
+        if (!table.empty() && table.rbegin()->first >= 2 * words.size())
+            throw std::runtime_error("native site outside the image");
+        ib::codegen::setNativeSites(table);
         const fs::path dest(argv[first + 1]);
         if (!fs::create_directory(dest)) throw std::runtime_error("expected a new output directory");
         generate(words, dest);

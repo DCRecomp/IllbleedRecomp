@@ -243,6 +243,9 @@ void BootFirmware::miscCall(hh::sh4::Sh4State& state, hh::sh4::Sh4Bus& bus) {
         state.r[0] = 0;
         break;
     }
+    case 1: // Return to the console's menu (the two exits of the routine at 0x8c0d5a94).
+    case 3:
+        throw ReturnToConsole("the game returned to the console menu");
     default:
         unsupported("unsupported system misc function", state.r[4]);
     }

@@ -8,9 +8,13 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 namespace ib::legacy {
+
+// The game asked for the console's menu (its exit): the game program closes, saving as usual.
+struct ReturnToConsole : std::runtime_error { using std::runtime_error::runtime_error; };
 
 // High-level firmware calls for the GD-ROM boot path. Sector data is always
 // read from the user's local tracks. Time is measured in SH-4 clock cycles.

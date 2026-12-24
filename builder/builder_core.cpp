@@ -436,8 +436,12 @@ Result build(const Request& input, const Callbacks& cb) {
                 throw Failure("unexpected sound driver for the supported edition");
             writeBytes(driverImage, std::vector<uint8_t>(driver.begin() + 32, driver.end()));
         }
-        // The translator is part of the identity: a new one generates again.
-        const std::string inputs = digest + " " + ipDigest + " " + kDriverSha256 + " " + sha256(fileBytes(recomp));
+        // Tables of the device accesses compiled as native service calls (no game data).
+        const fs::path sitesMain = kit / L"config" / L"ib15_sites_main_us.tsv", sitesBoot = kit / L"config" / L"ib15_sites_boot_us.tsv";
+        if (!fs::exists(sitesMain) || !fs::exists(sitesBoot)) throw Failure("native services tables not found in the kit");
+        // The translator and the tables are part of the identity: a new one generates again.
+        const std::string inputs = digest + " " + ipDigest + " " + kDriverSha256 + " " + sha256(fileBytes(recomp)) + " " +
+                                   sha256(fileBytes(sitesMain)) + " " + sha256(fileBytes(sitesBoot));
         bool fresh = true;
         if (fs::exists(generated / L"input.sha256")) {
             std::ifstream f(generated / L"input.sha256");
@@ -448,10 +452,11 @@ Result build(const Request& input, const Callbacks& cb) {
         }
         if (fresh) {
             fs::remove_all(generated);
-            if (run({recomp.wstring(), image.wstring(), generated.wstring()}, nullptr, work, log))
-                throw Failure("translation of the boot file failed");
-            if (run({recomp.wstring(), L"--namespace", L"ib::bootimage", ipImage.wstring(), (generated / L"boot").wstring()},
+            if (run({recomp.wstring(), L"--sites", sitesMain.wstring(), L"8c010000", image.wstring(), generated.wstring()},
                     nullptr, work, log))
+                throw Failure("translation of the boot file failed");
+            if (run({recomp.wstring(), L"--sites", sitesBoot.wstring(), L"8c008000", L"--namespace", L"ib::bootimage",
+                     ipImage.wstring(), (generated / L"boot").wstring()}, nullptr, work, log))
                 throw Failure("translation of the IP.BIN bootstrap failed");
             if (run({recomp.wstring(), L"--arm7", driverImage.wstring(), (generated / L"sound").wstring()}, nullptr, work, log))
                 throw Failure("translation of the sound driver failed");

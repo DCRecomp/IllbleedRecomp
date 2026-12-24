@@ -158,6 +158,8 @@ std::vector<std::string> run(const Route& route, const char* gdi, const char* fl
         lines.push_back(line.str());
     }
     const uint64_t arm = m.aica.cpu().interpreted;
+    std::printf("native_sdk_calls=%llu service_calls=%llu outside_services=%llu\n", (unsigned long long)m.nativeCalls,
+                (unsigned long long)m.bus.serviceCalls, (unsigned long long)m.bus.outsideContract);
     std::printf("blocks=%llu interpreted_instructions=%llu arm_interpreted=%llu compiled=%d\n", (unsigned long long)m.blocks,
                 (unsigned long long)m.interpreted, (unsigned long long)arm, int(compiledRequested()));
     if (compiledRequested() && (m.interpreted || arm)) throw std::runtime_error("the compiled configuration reached an interpreter");
