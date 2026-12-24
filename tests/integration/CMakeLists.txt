@@ -58,7 +58,7 @@ elseif(IB_US_SHADOW_GDI)
 endif()
 if(TARGET ib_game_image)
     add_executable(ib_us_input_route us_input_route.cpp)
-    target_link_libraries(ib_us_input_route PRIVATE ib_game_image ib_legacy_hybrid)
+    target_link_libraries(ib_us_input_route PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid)
     if(TARGET ib_native_vulkan)
         target_link_libraries(ib_us_input_route PRIVATE ib_native_vulkan)
         target_compile_definitions(ib_us_input_route PRIVATE IB_HAS_VULKAN)
@@ -79,7 +79,7 @@ if(TARGET ib_game_image)
         target_compile_definitions(ib_us_perf_route PRIVATE IB_HAS_VULKAN)
     endif()
     add_executable(ib_us_disc_entry us_disc_entry.cpp)
-    target_link_libraries(ib_us_disc_entry PRIVATE ib_game_image ib_legacy_hybrid)
+    target_link_libraries(ib_us_disc_entry PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid)
     if(IB_US_FIRST_FRAME_REFERENCE AND IB_US_GDI AND IB_US_FLASH)
         add_test(NAME us_disc_entry
                  COMMAND ib_us_disc_entry "${IB_US_FIRST_FRAME_REFERENCE}" "${IB_US_GDI}" "${IB_US_FLASH}")
@@ -117,7 +117,7 @@ endif()
 set(IB_US_IB15_REFS "" CACHE FILEPATH "Referencias da IB15 (ib15_refs capture), arquivo privado")
 if(TARGET ib_game_image)
     add_executable(ib15_refs ib15_refs.cpp)
-    target_link_libraries(ib15_refs PRIVATE ib_game_image ib_legacy_hybrid)
+    target_link_libraries(ib15_refs PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid)
     if(IB_US_GDI AND IB_US_FLASH)
         # Without a file: two runs are equal and a press one poll later is detected.
         add_test(NAME ib15_references_repeat
@@ -128,6 +128,11 @@ if(TARGET ib_game_image)
                      COMMAND ib15_refs check "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}"
                              2400 60 "${IB_US_IB15_REFS}")
             set_tests_properties(ib15_references PROPERTIES TIMEOUT 900)
+            # IB15.2: the same reference with the bootstrap, copied routines and sound driver compiled.
+            add_test(NAME ib15_references_compiled
+                     COMMAND ib15_refs check "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}"
+                             2400 60 "${IB_US_IB15_REFS}")
+            set_tests_properties(ib15_references_compiled PROPERTIES TIMEOUT 900 ENVIRONMENT "IB_COMPILED=1")
         endif()
     endif()
 endif()
@@ -165,12 +170,12 @@ if(TARGET ib_us_input_route AND TARGET ib_native_vulkan AND IB_US_ROUTE_REFERENC
              COMMAND ib_us_input_route "${IB_US_ROUTE_REFERENCE}" "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt"
                      "${IB_US_GDI}" "${IB_US_FLASH}" "${CMAKE_CURRENT_BINARY_DIR}/us_input_route_vulkan")
     set_tests_properties(us_input_route_vulkan PROPERTIES TIMEOUT 900 ENVIRONMENT "IB_RENDER_BACKEND=vulkan"
-                         PASS_REGULAR_EXPRESSION "render_backend=vulkan fallbacks=0")
+                         PASS_REGULAR_EXPRESSION "render_backend=vulkan fallbacks=0.*route ok")
 endif()
 # IB14: AICA output along the IB06 route: voice events, levels and the sample clock.
 if(TARGET ib_game_image)
     add_executable(ib_us_audio_route us_audio_route.cpp)
-    target_link_libraries(ib_us_audio_route PRIVATE ib_game_image ib_legacy_hybrid)
+    target_link_libraries(ib_us_audio_route PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid)
     if(TARGET ib_native_vulkan)
         target_link_libraries(ib_us_audio_route PRIVATE ib_native_vulkan)
         target_compile_definitions(ib_us_audio_route PRIVATE IB_HAS_VULKAN)
@@ -190,7 +195,7 @@ if(TARGET ib_us_input_route AND TARGET ib_native_vulkan AND IB_US_ROUTE_REFERENC
                      "${IB_US_GDI}" "${IB_US_FLASH}" "${CMAKE_CURRENT_BINARY_DIR}/us_input_route_game_config")
     set_tests_properties(us_input_route_game_config PROPERTIES TIMEOUT 900
                          ENVIRONMENT "IB_RENDER_BACKEND=vulkan;IB_ASYNC_RENDER=1"
-                         PASS_REGULAR_EXPRESSION "render_backend=vulkan fallbacks=0")
+                         PASS_REGULAR_EXPRESSION "render_backend=vulkan fallbacks=0.*route ok")
 endif()
 # IB14: internal resolution 2x (Vulkan): the reduced frame in VRAM still matches the Flycast captures.
 if(TARGET ib_us_input_route AND TARGET ib_native_vulkan AND IB_US_ROUTE_REFERENCE AND IB_US_GDI AND IB_US_FLASH)
@@ -199,5 +204,36 @@ if(TARGET ib_us_input_route AND TARGET ib_native_vulkan AND IB_US_ROUTE_REFERENC
                      "${IB_US_GDI}" "${IB_US_FLASH}" "${CMAKE_CURRENT_BINARY_DIR}/us_input_route_scale2")
     set_tests_properties(us_input_route_scale2 PROPERTIES TIMEOUT 900
                          ENVIRONMENT "IB_RENDER_BACKEND=vulkan;IB_ASYNC_RENDER=1;IB_RENDER_SCALE=2"
-                         PASS_REGULAR_EXPRESSION "render_backend=vulkan fallbacks=0")
+                         PASS_REGULAR_EXPRESSION "render_backend=vulkan fallbacks=0.*route ok")
+endif()
+# IB15.2: the product configuration (compiled IP.BIN bootstrap, routines copied to RAM and sound
+# driver); the interpreters are counted, to prove that nothing reaches them.
+if(TARGET ib_game_image)
+    add_executable(ib15_compiled_code ib15_compiled_code.cpp)
+    target_link_libraries(ib15_compiled_code PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid)
+    if(IB_US_ROUTE_REFERENCE AND IB_US_GDI AND IB_US_FLASH)
+        foreach(_part driver disc)
+            add_test(NAME ib15_compiled_${_part}
+                     COMMAND ib15_compiled_code "${IB_US_ROUTE_REFERENCE}" "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt"
+                             "${IB_US_GDI}" "${IB_US_FLASH}" 1300 ${_part})
+            set_tests_properties(ib15_compiled_${_part} PROPERTIES TIMEOUT 900)
+        endforeach()
+    endif()
+    if(IB_US_FIRST_FRAME_REFERENCE AND IB_US_GDI AND IB_US_FLASH)
+        add_test(NAME us_disc_entry_compiled COMMAND ib_us_disc_entry "${IB_US_FIRST_FRAME_REFERENCE}" "${IB_US_GDI}" "${IB_US_FLASH}")
+        set_tests_properties(us_disc_entry_compiled PROPERTIES TIMEOUT 600 ENVIRONMENT "IB_COMPILED=1")
+        add_test(NAME us_audio_route_compiled COMMAND ib_us_audio_route "${IB_US_FIRST_FRAME_REFERENCE}"
+                 "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}"
+                 "${CMAKE_CURRENT_BINARY_DIR}/audio-route-compiled")
+        set_tests_properties(us_audio_route_compiled PROPERTIES TIMEOUT 900 ENVIRONMENT "IB_COMPILED=1"
+                             PASS_REGULAR_EXPRESSION "audio route ok")
+    endif()
+    if(TARGET ib_native_vulkan AND IB_US_ROUTE_REFERENCE AND IB_US_GDI AND IB_US_FLASH)
+        add_test(NAME us_input_route_compiled
+                 COMMAND ib_us_input_route "${IB_US_ROUTE_REFERENCE}" "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt"
+                         "${IB_US_GDI}" "${IB_US_FLASH}" "${CMAKE_CURRENT_BINARY_DIR}/us_input_route_compiled")
+        set_tests_properties(us_input_route_compiled PROPERTIES TIMEOUT 900
+                             ENVIRONMENT "IB_COMPILED=1;IB_RENDER_BACKEND=vulkan;IB_ASYNC_RENDER=1"
+                             PASS_REGULAR_EXPRESSION "render_backend=vulkan fallbacks=0.*route ok")
+    endif()
 endif()

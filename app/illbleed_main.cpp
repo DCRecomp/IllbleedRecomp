@@ -19,7 +19,9 @@
 #include "ib/sdl_audio.hpp"
 #include "ib/sdl_gamepads.hpp"
 #endif
+#include "legacy/aica/sound_driver.hpp"
 #include "legacy/boot/hybrid_machine.hpp"
+#include "sh4/image.hpp"
 #ifdef IB_HAS_VULKAN
 #include "ib/vulkan_backend.hpp"
 #include "ib/vulkan_present.hpp"
@@ -277,12 +279,21 @@ LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(window, msg, wParam, lParam);
 }
 
+// IB15: everything the game runs is compiled at installation: the boot file, the
+// IP.BIN bootstrap, the routines the game copies to RAM and the sound driver.
+void compiledCode(ib::boot::HybridMachine::Inputs& in) {
+    in.bootstrap = {&ib::bootimage::runBlock, ib::bootimage::words, ib::bootimage::wordCount};
+    in.codeCopies = ib::boot::usCodeCopies();
+    in.soundDriver = &ib::sound::runDriver;
+}
+
 // Headless check used by the Builder: boot from the disc and reach the first
 // frame drawn by the game and the first audible sound within the field budget.
 int verify(const fs::path& dir, uint64_t budget) {
     auto disc = openDisc(dir);
     ib::boot::HybridMachine::Inputs in;
     in.disc = disc.get();
+    compiledCode(in);
     ib::boot::HybridMachine m(in);
     // The game stays silent until Start: one press at the 120th controller poll.
     uint32_t polls = 0;
@@ -309,7 +320,12 @@ int verify(const fs::path& dir, uint64_t budget) {
         if (drawn && !drawnField) drawnField = m.bus.fields;
         if (!soundField && m.aica.output.keyOns && m.aica.output.audibleFrames) soundField = m.bus.fields;
     }
-    const bool ok = drawn && soundField;
+    const uint64_t armInterpreted = m.aica.cpu().interpreted;
+    const bool compiledOnly = m.interpreted == 0 && armInterpreted == 0;
+    if (!compiledOnly)
+        std::printf("verify failed: code outside the compiled images (sh4=%llu arm=%llu)\n",
+                    static_cast<unsigned long long>(m.interpreted), static_cast<unsigned long long>(armInterpreted));
+    const bool ok = drawn && soundField && compiledOnly;
     if (ok)
         std::printf("verify ok: first drawn frame at field %llu, first sound at field %llu\n",
                     static_cast<unsigned long long>(drawnField), static_cast<unsigned long long>(soundField));
@@ -369,6 +385,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         ib::boot::HybridMachine::Inputs in;
         in.disc = &recorder.meter(*disc);
         in.flashImage = flashSave.data;
+        compiledCode(in);
         bool useVulkan = false;
 #ifdef IB_HAS_VULKAN
         // Declared before the machine: a render in flight still uses it.
@@ -386,6 +403,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         uint64_t softwareFrames = 0; // frames Vulkan could not draw
         m.bus.onRender = [&](const ib::pvr::RenderStats& stats) {
             if (stats.fallbacks && !softwareFrames++) recorder.error("o Vulkan nao desenhou um quadro; usado o desenho por software");
+        };
+        // IB15: nothing should run outside the compiled code; the first time goes to the report.
+        uint64_t outsideCode = 0;
+        m.onInterpret = [&](uint32_t address, uint16_t) {
+            if (outsideCode++) return;
+            char text[80];
+            std::snprintf(text, sizeof text, "codigo fora do jogo compilado em 0x%08x", static_cast<unsigned>(address));
+            recorder.error(text);
         };
         uint64_t cardWrites = 0, quietFields = 0;
         Controls controls;

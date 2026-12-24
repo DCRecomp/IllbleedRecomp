@@ -6,9 +6,11 @@
 // repository); `check` runs again and compares line by line, so each later cut
 // of IB15 must give the same game or explain the difference. `repeat` needs no
 // file: two runs must match, and a run whose first press comes one poll later
-// must be reported from that press on.
+// must be reported from that press on. With IB_COMPILED=1 the bootstrap, the
+// copied routines and the sound driver are the compiled ones, and any
+// interpreted instruction is a failure.
+#include "compiled_inputs.hpp"
 #include "ib/port/providers.hpp"
-#include "legacy/boot/hybrid_machine.hpp"
 #include "legacy/firmware/gdi_disc.hpp"
 #include "legacy/pvr/pvr_render.hpp"
 
@@ -94,7 +96,7 @@ std::vector<std::string> run(const Route& route, const char* gdi, const char* fl
     in.flash = flash;
     static const ib::port::FixedClock clock(1'600'000'000);
     in.clock = &clock;
-    ib::boot::HybridMachine m(in);
+    ib::boot::HybridMachine m(withCompiledCode(in));
     uint32_t polls = 0;
     ib::port::FunctionPad pad([&] {
         ++polls;
@@ -144,7 +146,10 @@ std::vector<std::string> run(const Route& route, const char* gdi, const char* fl
              << " disc_hash=" << h(disc.hash);
         lines.push_back(line.str());
     }
-    std::printf("blocks=%llu interpreted_instructions=%llu\n", (unsigned long long)m.blocks, (unsigned long long)m.interpreted);
+    const uint64_t arm = m.aica.cpu().interpreted;
+    std::printf("blocks=%llu interpreted_instructions=%llu arm_interpreted=%llu compiled=%d\n", (unsigned long long)m.blocks,
+                (unsigned long long)m.interpreted, (unsigned long long)arm, int(compiledRequested()));
+    if (compiledRequested() && (m.interpreted || arm)) throw std::runtime_error("the compiled configuration reached an interpreter");
     return lines;
 }
 }
