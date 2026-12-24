@@ -37,6 +37,7 @@ endif()
 add_subdirectory(tools/extractor)
 add_subdirectory(translator/sh4)
 add_subdirectory(runtime)
+add_subdirectory(system)
 add_subdirectory(legacy)
 add_subdirectory(builder)
 if(IB_GENERATED_DIR)
@@ -70,7 +71,7 @@ if(IB_GENERATED_DIR)
   if(EXISTS "${IB_GENERATED_DIR}/sound/coverage.txt")
     file(GLOB _sound_parts "${IB_GENERATED_DIR}/sound/driver_*.cpp")
     add_library(ib_sound_driver STATIC "${IB_GENERATED_DIR}/sound/driver.cpp" ${_sound_parts})
-    target_link_libraries(ib_sound_driver PUBLIC ib_legacy_boot)
+    target_link_libraries(ib_sound_driver PUBLIC ib_system)
     if(MSVC)
       target_compile_options(ib_sound_driver PRIVATE /bigobj)
     endif()
@@ -81,7 +82,7 @@ if(IB_GENERATED_DIR)
   # The installed game (IB06): recompiled image on the hybrid boot.
   if(WIN32)
     add_executable(Illbleed WIN32 app/illbleed_main.cpp app/settings_menu.cpp app/bug_recorder.cpp)
-    target_link_libraries(Illbleed PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid ib_native_controls ib_native_files ib_native_diagnostics user32 gdi32 advapi32)
+    target_link_libraries(Illbleed PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_product_runtime ib_native_controls ib_native_files ib_native_diagnostics user32 gdi32 advapi32)
     target_compile_definitions(Illbleed PRIVATE IB_VERSION_TEXT="${IB_VERSION}") # VERSION.txt: 0.<etapa>.<correcao>
     if(WIN32 AND NOT MSVC)
       # MinGW (portable compiler): wWinMain is the entry point; the runtime is linked statically.
@@ -96,6 +97,27 @@ if(IB_GENERATED_DIR)
       target_compile_definitions(Illbleed PRIVATE IB_HAS_SDL3)
     endif()
     install(TARGETS Illbleed RUNTIME DESTINATION . COMPONENT Game)
+    if(MSVC)
+      # IB15 ratchet: the linker map shows which objects the product holds.
+      target_link_options(Illbleed PRIVATE "/MAP:$<TARGET_FILE_DIR:Illbleed>/Illbleed.map")
+      if(BUILD_TESTS)
+        set(_roles -DMAP=$<TARGET_FILE_DIR:Illbleed>/Illbleed.map -DEXE=$<TARGET_FILE:Illbleed>
+                   -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_product_map.cmake")
+        add_test(NAME ib15_product_roles COMMAND "${CMAKE_COMMAND}" ${_roles})
+        set_tests_properties(ib15_product_roles PROPERTIES PASS_REGULAR_EXPRESSION "product roles ok")
+        # Negatives: the same check must refuse a map with an interpreter, a legacy library
+        # or without the product's compiled-only ends.
+        add_test(NAME ib15_product_roles_negative_interpreter COMMAND "${CMAKE_COMMAND}" -DMUTATION=interpreter ${_roles})
+        set_tests_properties(ib15_product_roles_negative_interpreter PROPERTIES
+                             PASS_REGULAR_EXPRESSION "FAIL: validation object cpu")
+        add_test(NAME ib15_product_roles_negative_legacy_lib COMMAND "${CMAKE_COMMAND}" -DMUTATION=legacy_lib ${_roles})
+        set_tests_properties(ib15_product_roles_negative_legacy_lib PROPERTIES
+                             PASS_REGULAR_EXPRESSION "FAIL: validation object gdi_disc.*ib_legacy_disc")
+        add_test(NAME ib15_product_roles_negative_missing COMMAND "${CMAKE_COMMAND}" -DMUTATION=missing ${_roles})
+        set_tests_properties(ib15_product_roles_negative_missing PROPERTIES
+                             PASS_REGULAR_EXPRESSION "FAIL: missing ib_product_runtime:hybrid_compiled_only")
+      endif()
+    endif()
   endif()
 endif()
 

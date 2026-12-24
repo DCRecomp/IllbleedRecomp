@@ -10,7 +10,8 @@ sem BIOS, sem interpretador e sem simulação de hardware no produto.
 
 ## Estratégia em três camadas
 
-1. **legacy/**: simulação temporária do hardware, só para chegar ao primeiro quadro e à primeira área jogável.
+1. **legacy/**: o que serviu para chegar ao jogo e hoje só valida: interpretadores e leitor de GDI. Não entra no
+   `Illbleed.exe` desde a IB15.3. Os serviços do console usados pelo jogo ficam em **system/** e encolhem até sair.
 2. **transitional/**: adaptadores entre o código do jogo (guest) e os sistemas nativos, com provedores `legado` e
    `nativo` lado a lado.
 3. **native/**: sistemas definitivos; cada um vira padrão só com equivalência comprovada, e o legado sai do produto.

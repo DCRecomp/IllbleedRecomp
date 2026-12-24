@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Synthetic checks for the IB05 hybrid-boot providers. No game data.
-#include "legacy/aica/aica.hpp"
-#include "legacy/aica/arm7.hpp"
-#include "legacy/boot/boot_bus.hpp"
-#include "legacy/firmware/disc_boot.hpp"
-#include "legacy/pvr/pvr_render.hpp"
-#include "legacy/pvr/pvr_ta.hpp"
+#include "system/aica/aica.hpp"
+#include "system/aica/arm7.hpp"
+#include "system/bus/boot_bus.hpp"
+#include "system/firmware/disc_boot.hpp"
+#include "system/pvr/pvr_render.hpp"
+#include "system/pvr/pvr_ta.hpp"
 
 #include <algorithm>
 #include <array>

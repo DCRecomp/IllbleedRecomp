@@ -63,6 +63,7 @@ public:
 
 struct Result {
     uint64_t ram = 0, vram = 0, fieldsRun = 0, sh4Interpreted = 0;
+    size_t copiesInRam = 0;
     uint64_t audio = 0, frames = 0, events = 0, eventHash = 0, armInstructions = 0, armInterpreted = 0, soundRam = 0,
              armState = 0, audible = 0;
     bool operator==(const Result& o) const {
@@ -138,6 +139,7 @@ Result run(const fs::path& entry, const Route& route, const char* gdi, const cha
     r.vram = fnv(0xcbf29ce484222325ull, m.bus.vram.data(), m.bus.vram.size());
     r.fieldsRun = m.bus.fields;
     r.sh4Interpreted = m.interpreted;
+    for (const auto& copy : ib::boot::usCodeCopies()) r.copiesInRam += m.copyIntact(copy);
     return r;
 }
 
@@ -155,14 +157,15 @@ int discPart(const Route& route, const char* gdi, const char* flash, uint64_t fi
     const Result discCompiled = run({}, route, gdi, flash, fields, &ib::sound::runDriver, nullptr, true);
     const bool discSame = discInterp == discCompiled && discInterp.ram == discCompiled.ram &&
                           discInterp.vram == discCompiled.vram && discCompiled.sh4Interpreted == 0 &&
-                          discCompiled.armInterpreted == 0 && discInterp.sh4Interpreted > 0;
+                          discCompiled.armInterpreted == 0 && discInterp.sh4Interpreted > 0 &&
+                          discCompiled.copiesInRam == ib::boot::usCodeCopies().size();
     std::printf("disc interpreted: ram=%016llx vram=%016llx audio=%016llx sh4_interpreted=%llu\n",
                 (unsigned long long)discInterp.ram, (unsigned long long)discInterp.vram,
                 (unsigned long long)discInterp.audio, (unsigned long long)discInterp.sh4Interpreted);
     std::printf("disc compiled:    ram=%016llx vram=%016llx audio=%016llx sh4_interpreted=%llu\n",
                 (unsigned long long)discCompiled.ram, (unsigned long long)discCompiled.vram,
                 (unsigned long long)discCompiled.audio, (unsigned long long)discCompiled.sh4Interpreted);
-    std::printf("disc_same=%d\n", int(discSame));
+    std::printf("copies_in_ram=%zu\ndisc_same=%d\n", discCompiled.copiesInRam, int(discSame));
     std::printf(discSame ? "disc compiled ok\n" : "disc compiled FAILED\n");
     return discSame ? 0 : 1;
 }

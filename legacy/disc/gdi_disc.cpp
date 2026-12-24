@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "gdi_disc.hpp"
+#include "system/firmware/boot_firmware.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -68,4 +69,7 @@ port::SectorRead GdiDisc::read(uint32_t fad, uint32_t count, std::span<uint8_t> 
 
 std::string GdiDisc::describe() const { return "gdi:" + path_.filename().string(); }
 
+void mountGdi(BootFirmware& firmware, const std::filesystem::path& gdi) {
+    firmware.adoptDisc(std::make_unique<GdiDisc>(gdi));
+}
 } // namespace ib::legacy

@@ -10,8 +10,8 @@
 #include "ib/vulkan_backend.hpp"
 #endif
 #include <cstdlib>
-#include "legacy/firmware/gdi_disc.hpp"
-#include "legacy/pvr/pvr_render.hpp"
+#include "legacy/disc/gdi_disc.hpp"
+#include "system/pvr/pvr_render.hpp"
 
 #include <cmath>
 #include <cstdio>

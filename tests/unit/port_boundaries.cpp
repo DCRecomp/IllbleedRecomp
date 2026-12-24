@@ -2,7 +2,7 @@
 // IB07: port boundaries with synthetic providers. No game data.
 #include "ib/port/file_disc.hpp"
 #include "ib/port/providers.hpp"
-#include "legacy/firmware/gdi_disc.hpp"
+#include "legacy/disc/gdi_disc.hpp"
 
 #include <cstring>
 #include <filesystem>

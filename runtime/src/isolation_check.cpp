@@ -5,7 +5,7 @@
 #include "ib/port/file_disc.hpp"
 #include "ib/port/providers.hpp"
 
-#if __has_include("sh4/cpu.hpp") || __has_include("legacy/boot/boot_bus.hpp")
+#if __has_include("sh4/cpu.hpp") || __has_include("system/bus/boot_bus.hpp")
 #error "the port include path must not reach SH-4 or legacy headers"
 #endif
 

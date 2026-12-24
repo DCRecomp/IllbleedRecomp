@@ -4,7 +4,7 @@
 // comparing the pixels and the time each takes.
 #include "ib/port/providers.hpp"
 #include "ib/vulkan_backend.hpp"
-#include "legacy/boot/hybrid_machine.hpp"
+#include "system/machine/hybrid_machine.hpp"
 
 #include <algorithm>
 #include <chrono>
