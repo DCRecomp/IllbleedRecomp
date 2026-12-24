@@ -87,4 +87,14 @@ private:
     bool ended_ = false;
 };
 
+// A player made of a text file, for the tests. "press POLL BBBB" and "stick POLL YYXX" (hexadecimal) hold from that
+// poll on; "end POLL" is where the player is done; "capture", "every" and "max N" belong to other tools; # is a comment.
+struct InputRoute {
+    std::vector<Session::Input> inputs;
+    uint64_t end = 0; // 0: never
+    PadState at(uint64_t poll) const;
+};
+// Throws std::runtime_error with the word that is not part of a route.
+InputRoute readRoute(const std::filesystem::path& file);
+
 } // namespace ib::port

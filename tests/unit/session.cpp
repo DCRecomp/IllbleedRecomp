@@ -101,6 +101,19 @@ int main() {
     }
     spill(bad, good + "s 150 00000001\n");
     check(!refusal(bad).empty(), "text after the end");
+    // A route: held values, both kinds at one poll, any order, the end and what is not a route.
+    const fs::path way = dir / "route.txt";
+    spill(way, "# two buttons\npress 10 8\npress 14 0\nstick 12 80ff\nstick 14 8080\ncapture 9\npress 12 4\nend 40\n");
+    const auto route = readRoute(way);
+    check(route.end == 40 && route.inputs.size() == 3, "route entries");
+    check(route.at(9) == PadState{} && route.at(11).buttons == 8 && route.at(12).buttons == 4 && route.at(13).stickX == 0xff &&
+              route.at(13).stickY == 0x80 && route.at(14) == PadState{} && route.at(1000) == PadState{}, "route values");
+    for (const char* text : {"jump 3 4\n", "press 3\n", "press x 4\n", "press 3 12345\n", "end\n"}) {
+        spill(way, text);
+        bool refused = false;
+        try { readRoute(way); } catch (const std::runtime_error&) { refused = true; }
+        check(refused, (std::string("route refused: ") + text).c_str());
+    }
     fs::remove_all(dir);
     if (!failures) std::cout << "session ok\n";
     return failures ? 1 : 0;

@@ -654,11 +654,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             options.root = folderArgument(L"--pasta").value_or(fs::path{});
             options.test = args.find(L"--teste") != std::wstring::npos;
             options.replay = campaignReplay(dir);
+            options.route = folderArgument(L"--rota").value_or(fs::path{});
+            if (!options.route.empty() && !options.test) throw std::runtime_error("--rota so vale com --teste.");
             return ib::app::campaignWindow(instance, options);
         }
         const auto recordFolder = folderArgument(L"--gravar");
         if (recordFolder && fs::exists(*recordFolder / kSessionFile))
             throw std::runtime_error("Ja existe uma gravacao em " + recordFolder->string() + ". Escolha outra pasta.");
+        // For the tests: the buttons come from a file, and the game closes where it ends.
+        std::optional<ib::port::InputRoute> route;
+        if (const auto file = folderArgument(L"--rota")) {
+            if (!recordFolder) throw std::runtime_error("--rota so vale com --gravar.");
+            route = ib::port::readRoute(*file);
+        }
         const bool portuguese = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE;
         ib::app::BugRecorder recorder(dir, portuguese);
         struct Unset { ~Unset() { bugs = nullptr; } } unset;
@@ -724,8 +732,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         Controls controls;
         loadControls(controls, dir / "controles.txt");
         ib::port::PadState lastPoll;
+        uint64_t polls = 0;
         ib::port::FunctionPad pad([&] {
-            lastPoll = controls.poll();
+            ++polls;
+            lastPoll = route ? route->at(polls) : controls.poll();
             if (session) session->poll(lastPoll);
             return lastPoll;
         });
@@ -986,7 +996,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 std::ofstream(dir / "controles.txt", std::ios::trunc)
                     << "# Illbleed: controles (acao = entradas). Entradas: key:<tecla>, button:<botao>, axis:<eixo>[+|-]\n"
                     << controls.map.save();
-            if (menu.quitRequested()) { DestroyWindow(window); continue; }
+            if (menu.quitRequested() || (route && route->end && polls >= route->end)) { DestroyWindow(window); continue; }
             if (menu.isOpen()) {
                 // Paused: the last picture, dimmed, with the menu on top.
                 std::vector<uint32_t> dimmed = frameRgba;

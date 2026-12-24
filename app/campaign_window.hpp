@@ -36,6 +36,7 @@ struct MonitorOptions {
     std::string version;
     std::filesystem::path root; // of the campaigns; empty: %LOCALAPPDATA%\IllbleedRecomp\campanhas
     bool test = false;          // test campaigns, kept apart and never approved
+    std::filesystem::path route; // test campaigns: plays the sessions instead of a person
     Campaign::Replay replay;
 };
 int campaignWindow(HINSTANCE instance, const MonitorOptions& options);
