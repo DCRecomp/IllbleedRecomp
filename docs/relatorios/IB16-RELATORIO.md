@@ -8,7 +8,7 @@
 | IB16.0 Gravar e reproduzir uma sessão | feita (24/12/2026) |
 | IB16.1 Monitor de campanha | feita (24/12/2026) |
 | IB16.2 Cobertura e fim do jogo | feita (24/12/2026) |
-| IB16.3 Sessão piloto | pendente |
+| IB16.3 Sessão piloto | feita (24/12/2026) |
 | IB16.4 Guia curto | pendente |
 | IB16.5 Pacote da partida | pendente |
 | IB16.6 A partida, pelo mantenedor | pendente |
@@ -295,3 +295,82 @@ nomes de arquivos do disco, sem conteúdo.
 ### 9. Próximos passos
 
 IB16.3: sessão piloto com jogo novo, save feito pelo próprio jogo, continuar noutro dia, derrubar o jogo e retomar.
+
+## IB16.3: sessão piloto
+
+### 1. Objetivo e escopo
+
+Fazer, sem o mantenedor, uma campanha curta como a dele: jogo novo, save pelo próprio jogo, fechar, continuar noutro dia,
+salvar de novo, derrubar o jogo e retomar. Tudo gravado e conferido.
+
+- As três sessões rodam no teste `ib16_pilot` e no jogo instalado, pela janela do monitor.
+- Telas que nenhuma gravação abria (mapa, itens, personagem, salvar e carregar) entraram na conta dos acessos a
+  aparelhos: uma busca no programa do disco acha os acessos sem precisar executar cada tela.
+
+### 2. Arquivos alterados
+
+- `tools/dev/find_device_sites.py`: a busca. `tests/unit/device_sites.py` (`device_sites`) e os testes
+  `us_device_sites_main` e `us_device_sites_boot`, sobre o disco.
+- `config/ib15_sites_main_us.tsv` (de 380 para 451 linhas) e `config/ib15_sites_boot_us.tsv` (de 136 para 162).
+- `runtime/.../session.*`: um só leitor de rotas de botões (`readRoute`), usado pelos testes e pelo jogo.
+- `app/illbleed_main.cpp`, `app/campaign_window.*`: `--rota ARQUIVO`, só para testes. O jogo aperta os botões do arquivo e
+  fecha no fim. Só vale com `--gravar`, ou com `--campanha --teste`.
+- `config/ib16_route_pilot_{1,2,3}_us.txt`: os botões das três sessões. `tests/integration/ib16_session.cpp`: o modo
+  `pilot`; o modo `write` serve para sessões longas.
+
+### 3. Evidências e decisões
+
+- **O save é do jogo.** A rota vai a pé até o estúdio de fotos do parque e responde "sim" à câmera. O jogo grava 36
+  blocos no cartão. A resposta "não" vem marcada, então apertar A sem olhar não salva.
+- **Carregar volta ao lugar exato.** A sessão 3 não anda até o estúdio: ela aparece onde a sessão 2 salvou.
+- **O caso negativo.** Sem o botão que troca "não" por "sim", o jogo não salva, e a conferência acusa a diferença antes do
+  campo do save.
+- **A busca de acessos.** Ela segue o código a partir de cada função e guarda as constantes que podem estar em cada
+  registrador. Três trechos ficaram de fora com motivo escrito: a tela de erro do kit da SEGA, a linha serial de
+  desenvolvimento e um falso positivo. As linhas novas têm a marca `(static)`: foram lidas, ainda não vistas rodando.
+- **`--rota` não aprova nada.** Uma campanha de teste nunca é aprovada, e sem `--teste` a opção é recusada.
+
+### 4. Comandos e resultados
+
+```
+ctest ib16_pilot
+  sessão 1: 5427 campos, 1 save de 36 blocos
+  sessão 2: 5424 campos, continua do save, salva de novo e é cortada
+  sessão 3: 3262 campos, aparece onde a sessão 2 salvou
+  3 min 55 s de jogo                   -> as três reproduzidas iguais; "teste reproduzido"
+  sem o botão que troca "não" por "sim" -> outro jogo, acusado no campo 3865
+sessão longa, uma hora de jogo         -> 216250 campos, 216000 leituras do controle, 3179 entradas, 1 save,
+                                          arquivo de 1,9 MB; o jogo instalado a reproduziu igual em 19 min
+jogo instalado, pela janela do monitor
+  sessão 1: joga, salva, fecha sozinha -> conferida igual
+  sessão 2: continua, salva; o jogo e a janela são derrubados 4 s depois
+  janela aberta de novo                -> recupera a sessão 2 sozinha e a confere igual
+  sessão 3: continua do save           -> 3 min 35 s em 3 sessões, "teste reproduzido"
+  saves normais do jogador             -> mesmos bytes e mesma data antes e depois
+```
+
+### 5. Comparação com a referência
+
+O Blue Stinger fez a sessão piloto à mão, com o jogo aberto. Aqui ela é uma rota fixa, que virou teste. O código é novo.
+
+### 6. Riscos e limitações
+
+- A rota fica no parque. Fases, combates e chefes não foram jogados nem gravados.
+- A busca não acha um endereço que o jogo calcula a partir de dados. O jogo atende e registra um acesso assim, e a IB16.7
+  cobra a lista vazia.
+- "Noutro dia" é o relógio do teste um dia à frente. No jogo instalado, as três sessões foram seguidas.
+- A sessão de uma hora usa a rota do piloto e depois botões e direções sorteados com semente fixa. Ela prova duração, não
+  avanço no jogo.
+
+### 7. Dados privados não versionados
+
+A instalação, os saves e as gravações de teste (`tmp/rel163/`). As rotas versionadas têm só botões e contagens.
+
+### 8. Critérios de saída
+
+- [x] Verificação aprovada de ponta a ponta. Por ser teste, o resultado é "teste reproduzido".
+- [x] Saves normais do jogador intactos.
+
+### 9. Próximos passos
+
+IB16.4: guia curto em português, com onde salvar e como terminar.

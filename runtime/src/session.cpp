@@ -205,4 +205,38 @@ void SessionWriter::end(SessionEnd reason, uint32_t card, uint32_t flash, const 
     write();
 }
 
+PadState InputRoute::at(uint64_t poll) const {
+    const auto next = std::upper_bound(inputs.begin(), inputs.end(), poll, [](uint64_t p, const Session::Input& i) { return p < i.poll; });
+    return next == inputs.begin() ? PadState{} : std::prev(next)->state;
+}
+
+InputRoute readRoute(const std::filesystem::path& file) {
+    std::ifstream in(file);
+    if (!in) throw std::runtime_error("cannot open the route " + file.filename().string());
+    struct Change { uint64_t poll; bool stick; uint32_t value; };
+    std::vector<Change> changes;
+    InputRoute route;
+    for (std::string word; in >> word;) {
+        if (word[0] == '#') { std::getline(in, word); continue; }
+        uint64_t poll = 0;
+        uint32_t value = 0;
+        const bool stick = word == "stick", change = stick || word == "press";
+        if (!change && word != "end" && word != "capture" && word != "every" && word != "max")
+            throw std::runtime_error("invalid route entry: " + word);
+        if (!(in >> poll) || (change && !(in >> std::hex >> value >> std::dec)) || value > 0xffff)
+            throw std::runtime_error("invalid number in the route after: " + word);
+        if (change) changes.push_back({poll, stick, value});
+        else if (word == "end") route.end = poll;
+    }
+    std::stable_sort(changes.begin(), changes.end(), [](const Change& a, const Change& b) { return a.poll < b.poll; });
+    PadState state;
+    for (const auto& c : changes) {
+        if (c.stick) { state.stickX = uint8_t(c.value); state.stickY = uint8_t(c.value >> 8); }
+        else state.buttons = uint16_t(c.value);
+        if (!route.inputs.empty() && route.inputs.back().poll == c.poll) route.inputs.back().state = state;
+        else route.inputs.push_back({c.poll, state});
+    }
+    return route;
+}
+
 } // namespace ib::port

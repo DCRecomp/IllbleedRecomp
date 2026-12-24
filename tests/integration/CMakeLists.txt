@@ -8,9 +8,20 @@ set(IB_US_ROUTINE_CAPTURE "" CACHE PATH "Captura da rotina USA e de seu retorno"
 set(IB_US_CHAIN_CAPTURE "" CACHE PATH "Captura contínua da entrada USA até o retorno da rotina")
 set(IB_US_STARTUP_CAPTURE "" CACHE PATH "Captura contínua da entrada até a primeira chamada em 8C02E394")
 set(IB_US_STARTUP_RETURN_CAPTURE "" CACHE PATH "Captura contínua até o retorno em 8C02E398")
+set(IB_US_IP_IMAGE "" CACHE FILEPATH "IP.BIN do disco USA")
 if(IB_US_BOOT_IMAGE)
     include(boot_blocks.cmake)
 endif()
+# IB16.3: every device access the search finds in the two boot images is in the site tables.
+function(ib_device_sites name image base)
+    if(image AND Python3_Interpreter_FOUND)
+        add_test(NAME us_device_sites_${name} COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/tools/dev/find_device_sites.py"
+                 "${image}" ${base} "${PROJECT_SOURCE_DIR}/config/ib15_sites_${name}_us.tsv")
+        set_tests_properties(us_device_sites_${name} PROPERTIES TIMEOUT 120)
+    endif()
+endfunction()
+ib_device_sites(main "${IB_US_BOOT_IMAGE}" 8c010000)
+ib_device_sites(boot "${IB_US_IP_IMAGE}" 8c008000)
 if(TARGET ib_game_image)
     # The replays stop inside a block; the product image has no such check.
     get_target_property(_image_sources ib_game_image SOURCES)
@@ -177,6 +188,12 @@ if(TARGET ib_game_image)
                          "${CMAKE_CURRENT_BINARY_DIR}/ib16-campaign")
         set_tests_properties(ib16_campaign_check PROPERTIES TIMEOUT 900 PROCESSORS 3 ENVIRONMENT "IB_COMPILED=1"
                              PASS_REGULAR_EXPRESSION "campaign ok" FAIL_REGULAR_EXPRESSION "FAILED")
+        # IB16.3: a new game, two saves made by the game itself, a cut and two loads.
+        add_test(NAME ib16_pilot
+                 COMMAND ib16_session pilot "${PROJECT_SOURCE_DIR}/config/ib16_route_pilot_1_us.txt" "${IB_US_GDI}" 9000
+                         "${CMAKE_CURRENT_BINARY_DIR}/ib16-pilot")
+        set_tests_properties(ib16_pilot PROPERTIES TIMEOUT 1200 PROCESSORS 3 ENVIRONMENT "IB_COMPILED=1"
+                             PASS_REGULAR_EXPRESSION "pilot ok" FAIL_REGULAR_EXPRESSION "FAILED")
         # IB16.2: the watcher of a session against the machine, and the credits of both endings run to their end.
         add_test(NAME ib16_coverage_route
                  COMMAND ib16_coverage route "${PROJECT_SOURCE_DIR}/config/ib15_route_park_us.txt" "${IB_US_GDI}" 1500)

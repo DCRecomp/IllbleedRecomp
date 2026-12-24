@@ -59,6 +59,12 @@ target_link_libraries(ib_system_contract_tests PRIVATE ib_legacy_boot)
 add_test(NAME system_contract COMMAND ib_system_contract_tests)
 add_executable(ib_recomp_sites_tests unit/recomp_sites.cpp)
 add_test(NAME recomp_sites COMMAND ib_recomp_sites_tests $<TARGET_FILE:ib-recomp> "${CMAKE_CURRENT_BINARY_DIR}/recomp-sites")
+# IB16.3: the static search for device accesses, on an invented program.
+find_package(Python3 3.11 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME device_sites COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/unit/device_sites.py"
+             "${PROJECT_SOURCE_DIR}/tools/dev/find_device_sites.py")
+endif()
 
 add_executable(ib_port_boundaries_tests unit/port_boundaries.cpp)
 target_link_libraries(ib_port_boundaries_tests PRIVATE ib_legacy_boot ib_port)

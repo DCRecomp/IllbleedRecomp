@@ -185,13 +185,14 @@ private:
     void play() {
         const auto next = campaign_->begin(options_.version, program_);
         if (!next.notice.empty()) ask(widen(next.notice), MB_OK | MB_ICONINFORMATION);
-        try { game_ = startGame(L"--gravar", next.folder); }
+        try { game_ = startGame(L"--gravar", next.folder, options_.route); }
         catch (const std::exception&) { campaign_->finish(); throw; }
         refresh();
     }
-    static HANDLE startGame(const std::wstring& option, const fs::path& folder) {
+    static HANDLE startGame(const std::wstring& option, const fs::path& folder, const fs::path& route = {}) {
         const auto file = programFile();
         std::wstring line = L"\"" + file.wstring() + L"\" " + option + L" \"" + folder.wstring() + L"\"";
+        if (!route.empty()) line += L" --rota \"" + route.wstring() + L"\"";
         STARTUPINFOW start{};
         start.cb = sizeof(start);
         PROCESS_INFORMATION process{};

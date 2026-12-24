@@ -36,20 +36,7 @@ void check(bool ok, const std::string& what) {
     std::printf("%s: %s\n", ok ? "ok" : "FAILED", what.c_str());
     failures += !ok;
 }
-struct Route { std::vector<std::pair<uint32_t, uint32_t>> buttons, stick; };
-Route readRoute(const char* path) {
-    std::ifstream in(path);
-    if (!in) throw std::runtime_error("cannot open the route");
-    Route r;
-    for (std::string word; in >> word;) {
-        uint32_t a = 0, b = 0;
-        in >> a;
-        if (word != "press" && word != "stick") continue;
-        in >> std::hex >> b >> std::dec;
-        (word == "press" ? r.buttons : r.stick).emplace_back(a, b);
-    }
-    return r;
-}
+using Route = ib::port::InputRoute;
 struct Blank final : native::render::Backend {
     const char* name() const override { return "none"; }
     bool render(const native::render::RenderList& l, std::vector<uint32_t>& p) override {
@@ -72,16 +59,9 @@ struct Game {
     Game(const char* gdi, const Route& route)
         : disc(gdi), watch(disc), pad([this, &route] {
               ++reads;
+              if (!press) return route.at(reads);
               port::PadState s;
-              uint32_t buttons = 0, stick = 0x8080;
-              if (press) buttons = field / 30 % 2 ? (field / 60 % 2 ? port::PadStart : port::PadA) : 0;
-              else {
-                  for (auto& [p, v] : route.buttons) if (p <= reads) buttons = v;
-                  for (auto& [p, v] : route.stick) if (p <= reads) stick = v;
-              }
-              s.buttons = uint16_t(buttons);
-              s.stickX = uint8_t(stick);
-              s.stickY = uint8_t(stick >> 8);
+              if (field / 30 % 2) s.buttons = field / 60 % 2 ? port::PadStart : port::PadA;
               return s;
           }) {
         boot::HybridMachine::Inputs in;
@@ -241,7 +221,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     try {
-        const Route r = readRoute(argv[2]);
+        const Route r = port::readRoute(argv[2]);
         if (mode == "route") route(r, argv[3], std::stoull(argv[4]));
         else ending(r, argv[3], argv[4][0]);
     } catch (const std::exception& e) {
