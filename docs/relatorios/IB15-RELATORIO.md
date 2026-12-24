@@ -1,7 +1,7 @@
 # IB15: remoção do legado do produto
 
-**Situação: `EM_ANDAMENTO`.** A etapa sai em PRs pequenos, um por subetapa do
-[plano até a partida](../planos/PLANO-ATE-A-PARTIDA.md). Este relatório cresce a cada um.
+**Situação: `CONCLUIDA`, com ressalvas.** A etapa saiu em PRs pequenos, um por subetapa do
+[plano até a partida](../planos/PLANO-ATE-A-PARTIDA.md). As ressalvas estão na seção 6 de cada subetapa.
 
 | Subetapa | Situação |
 |---|---|
@@ -11,7 +11,7 @@
 | IB15.4 Tempo por eventos | feita (24/12/2026) |
 | IB15.5 Serviços nativos com nome | feita (24/12/2026) |
 | IB15.5b Ritmo do parque | feita (24/12/2026) |
-| IB15.6 Fechamento | próxima |
+| IB15.6 Fechamento | feita (24/12/2026) |
 
 **Como o jogo está:** o `Illbleed.exe` não tem interpretador de processador (IB15.3) e fala com os aparelhos por serviços
 com nome ou funções em C++ (IB15.5). Continuam quatro formatos de dados do console, por decisão do mantenedor de
@@ -430,3 +430,81 @@ As referências novas (`tmp/rel156/refs.txt`) e os mesmos da IB15.2.
 ### 9. Próximos passos
 
 IB15.6: regressão completa, instalação pelo Builder, saves da versão anterior, desempenho e o pacote 0.15.0.
+
+## IB15.6: fechamento
+
+### 1. Objetivo e escopo
+
+Conferir o que o jogador recebe: o pacote 0.15.0, a instalação a partir dele, os saves da 0.14.6 e o desempenho no
+programa aberto. Nenhum código do jogo mudou nesta subetapa.
+
+### 2. Arquivos alterados
+
+- `VERSION.txt`: 0.15.0.
+- `README.md`, `ARCHITECTURE.md`, `STATUS.md` e o plano: o estado atual, sem os "modelos de transição".
+- `transitional/`: a pasta só tinha um `.gitkeep` e saiu.
+
+### 3. Evidências e decisões
+
+- **Pacote:** montado a partir do commit, sem arquivos do disco. O jogo foi instalado duas vezes a partir do zip, uma com
+  o Visual Studio e outra com o compilador portátil.
+- **Saves:** a 0.14.6 instalada criou a `flash.sav`, e a 0.15.0 abriu e regravou o arquivo no mesmo formato. As diferenças
+  ficam nos bytes de registro da própria flash, que também mudam entre duas execuções da 0.14.6. O código que grava os
+  saves (`native/`) é o mesmo nas duas versões.
+- **Cartão de memória:** nenhum save feito pelo jogo existe ainda. Os cartões do teste foram montados por um script no
+  formato que a 0.14.6 usa: vazio, com um arquivo e cheio.
+- **Um cartão impossível:** a primeira versão do script esqueceu um campo do cartão. Com ele, o próprio jogo pede para
+  voltar ao menu do console: a 0.14.6 mostrava um erro e a 0.15.0 fecha sem mensagem. O cartão que o programa cria tem
+  esse campo, então um jogador só chega a isso com um arquivo feito por outra ferramenta.
+
+### 4. Comandos e resultados
+
+```
+ib-builder a partir do zip 0.15.0   -> ok com MSVC 14.50 e com zig 0.13.0 (532 s, os dois juntos)
+jogo instalado, cartão com arquivo  -> 0.14.6 e 0.15.0 (duas compilações): abre, sem aviso, cartão intacto
+jogo instalado, cartão danificado   -> as três avisam "CRC mismatch" e não alteram o arquivo
+ib_us_save_route, 1500 leituras     -> vazio, com arquivo e cheio: 16 blocos lidos, cartão intacto
+ctest -E "<GPU>|builder_install"    -> 68 de 68
+ctest -R builder_install            -> 1 de 1
+ctest -R "<GPU>"                    -> 7 de 7
+```
+
+### 5. Comparação com a referência
+
+Andando no parque, com o jogo instalado, Vulkan em 640x480, cerca de 9,5 s por medida. "Trabalho" é o tempo gasto
+em cada quadro; o limite para manter 60 é 16,7 ms.
+
+| Versão | Medidas | Trabalho médio (ms) | 95% dos quadros até (ms) | Quadros acima de 16,7 ms | Faltas de som |
+|---|---|---|---|---|---|
+| 0.14.6, compilador portátil | 2 | 4,54 e 4,56 | 5,36 e 5,33 | 0 e 0 | 0 e 0 |
+| 0.15.0, compilador portátil | 2 | 2,86 e 2,63 | 3,42 e 3,15 | 0 e 0 | 0 e 0 |
+| 0.15.0, Visual Studio | 4 | 6,36, 2,79, 2,95 e 2,71 | 8,83, 3,31, 3,51 e 3,27 | 3, 0, 0 e 0 | 1, 0, 0 e 0 |
+
+A 0.15.0 também desenha todos os quadros do trecho (1,00 por campo, contra 0,94 na 0.14.6).
+
+### 6. Riscos e limitações
+
+- **Uma parada não explicada.** Na primeira medida com o Visual Studio, um quadro esperou 0,43 s pelo desenho e o som
+  falhou uma vez. As três medidas seguintes, uma delas numa pasta nova, não repetiram. O PC estava dividido com outros
+  projetos, mas isso não prova a causa. O monitor da IB16 registra os tempos da campanha.
+- **Nenhum save feito pelo próprio jogo foi testado.** A sessão piloto da IB16.3 faz isso.
+- Só a rota até o parque foi jogada. A lista de acessos vazia na campanha inteira é da IB16.7.
+- As medidas são de um PC só, com RTX 5080. Não valem como mínimo para outros computadores.
+- A Recomp Store e um PC sem Visual Studio não foram testados. Linux é da IB18.
+- Quatro formatos de dados do console continuam no jogo, por decisão do mantenedor, até a IB19.
+
+### 7. Dados privados não versionados
+
+As instalações (`tmp/rel157*/`), os cartões de teste, os relatórios de desempenho e as referências da IB15.5b.
+
+### 8. Critérios de saída da IB15
+
+- [x] Nenhum interpretador de processador no `Illbleed.exe`, provado pelo mapa do vinculador (IB15.3).
+- [x] Aparelhos só por serviços com nome ou funções em C++, no roteiro conferido (IB15.5).
+- [x] Modelos antigos só nos testes (IB15.3).
+- [x] Regressão completa sem falha, instalação pelo pacote e desempenho sem piora no parque.
+- [ ] Confirmação na campanha inteira: IB16.
+
+### 9. Próximos passos
+
+IB16.0: gravar e reproduzir uma sessão. A publicação da 0.15.0 depende do pedido do mantenedor.

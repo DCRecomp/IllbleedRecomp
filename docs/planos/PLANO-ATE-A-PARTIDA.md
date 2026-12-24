@@ -46,7 +46,8 @@ fim, com o pacote final. Assim uma só gravação vale para as duas edições, p
 
 **Desde a IB15.5:** tudo o que o jogo executa é C++, o `Illbleed.exe` não tem interpretador e o jogo fala com os aparelhos
 só por serviços com nome ou por funções em C++. Desde a IB15.5b, a rota do parque fica em 60
-imagens por segundo fora das pausas de carga. Falta o fechamento (IB15.6).
+imagens por segundo fora das pausas de carga. O fechamento (IB15.6) está no pacote 0.15.0, e a confirmação na campanha
+inteira é da IB16.
 
 | ID | Entrega | Portão |
 |---|---|---|

@@ -5,9 +5,10 @@ do próprio disco de Illbleed. O aplicativo valida a edição, extrai os recurso
 máquina SH-4 para **C++20** e compila esse código localmente para gerar **Illbleed.exe** para Windows x64.
 O código do jogo executa nativamente, sem um interpretador SH-4.
 
-> **Estado: pré-lançamento (0.14.x).** O Recompiler gera e instala o `Illbleed.exe` a partir do seu disco. O jogo abre,
-> passa pela abertura e chega à área controlável com som, Vulkan e saves, mas ainda roda sobre modelos de hardware de
-> transição (etapa IB15 em diante). Baixe o pacote em [Releases](../../releases). O projeto segue o mesmo caminho do
+> **Estado: pré-lançamento (0.15.x).** O Recompiler gera e instala o `Illbleed.exe` a partir do seu disco. O jogo abre,
+> passa pela abertura e chega à área controlável com som, Vulkan e saves. Tudo o que o jogo executa é C++, sem
+> interpretador. A campanha inteira ainda não foi conferida do começo ao fim. Baixe o pacote em
+> [Releases](../../releases). O projeto segue o mesmo caminho do
 > [Blue Stinger Recompiled](https://github.com/DCRecomp/BlueStingerRecomp) e do
 > [Head Hunter Recompiled](https://github.com/DCRecomp/HeadHunterRecomp).
 
@@ -26,7 +27,7 @@ O código do jogo executa nativamente, sem um interpretador SH-4.
 | Render Vulkan com recuo para software | concluído (IB13) |
 | Áudio (64 vozes do AICA, saída SDL3) | concluído (IB14) |
 | Recompiler com tela, compilador portátil e Recomp Store | concluído (IB14) |
-| Remoção dos modelos de hardware de transição | próxima etapa (IB15) |
+| Jogo sem interpretador, com serviços nativos no lugar dos registradores do console | concluído; falta confirmar na campanha inteira (IB15) |
 | Campanha completa, remasterização, Linux | planejado (IB16–IB20) |
 
 Detalhes: `STATUS.md` (estado oficial) e `ROADMAP.md` (plano completo).
@@ -92,7 +93,7 @@ desalinhado (`unaligned`) ou dependente de dados que o tradutor não conseguiu d
 | `native/` | sistemas definitivos (render, áudio, entrada, saves, lógica elevada) |
 | `system/` | serviços do console usados pelo jogo |
 | `legacy/` | interpretadores e leitor de GDI, só para validação e para o Builder |
-| `runtime/`, `transitional/` | camadas temporárias da migração |
+| `runtime/` | interfaces entre o jogo e o sistema |
 | `config/` | endereços, fronteiras e metadados por versão do disco |
 | `tools/`, `tests/` | extração, análise, distribuição e testes |
 
@@ -106,8 +107,9 @@ Contribuições seguem as regras de `LEGAL.md`: nada de bytes, imagens ou dados 
 
 Illbleed (Sega Dreamcast, 2001) running **natively on PC**, with no emulator. The Recompiler translates the SH-4 game
 code to C++ and compiles it on your PC from **your own disc** (USA, GDI or CHD). This repository contains no game data.
-**State: pre-release (0.14.x)**: the game boots, plays its opening and reaches the controllable area with sound, Vulkan
-and saves; it still runs on transitional hardware models. Download the package from [Releases](../../releases).
+**State: pre-release (0.15.x)**: the game boots, plays its opening and reaches the controllable area with sound, Vulkan
+and saves. Everything the game runs is C++, with no interpreter; the full campaign has not been checked yet.
+Download the package from [Releases](../../releases).
 **Settings:** press **Esc**, **F1**, **F10** or the gamepad's **Back** button in the game: display mode, window size,
 aspect ratio, VSync, internal resolution, volume, key and button bindings, stick dead zone and quit to desktop.
 **Found a problem?** Press **F5** in the game when it happens, play a few more seconds and press **F5** again. The game
