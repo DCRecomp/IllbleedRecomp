@@ -4,8 +4,8 @@ Roteiro do repositório vazio ao produto nativo final, no padrão DCRecomp (`doc
 organização, seção 6). As etapas organizam evidências e relatórios; o agente conclui uma, registra o resultado e segue
 automaticamente, parando só numa decisão humana material (política ao final).
 
-**Estado deste documento:** esqueleto da IB00. Os entregáveis e critérios de saída detalhados de cada etapa são
-escritos depois da forense do disco (IB01), com o reuso do Blue Stinger e do Head Hunter medido etapa por etapa.
+**Estado deste documento:** os critérios da IB00 à IB14 estão abaixo. Os da IB15 à IB20 e dos idiomas, com a ordem e as
+dependências até a partida completa, estão em [`docs/planos/PLANO-ATE-A-PARTIDA.md`](docs/planos/PLANO-ATE-A-PARTIDA.md).
 
 ## Portões globais
 
@@ -40,6 +40,7 @@ Uma etapa só termina quando:
 | IB15 | Remoção do legado do produto | V3 |
 | IB16 | Campanha completa gravada | V3 |
 | IB17 | Remasterização (edições Original e Remastered) | V3 |
+| IB17-L | Idiomas: português do Brasil, inglês, espanhol, francês, russo, japonês e chinês | V2 |
 | IB18 | Linux nativo | V3 |
 | IB19 | Gameplay editável e mods | V3 |
 | IB20 | Produto e lançamento 1.0 | V3 |
@@ -79,6 +80,22 @@ por interfaces nativas, adaptadores e provedores selecionáveis. Os resultados d
 | IB12 | A validação cobre sincronização de imagem e som, proporção, término e interrupção da reprodução. |
 | IB13 | Os backends Vulkan e de software executam o mesmo conjunto de comandos de renderização. Comparações cobrem quadros e desempenho. |
 | IB14 | A saída nativa é validada por eventos de início e fim, níveis, mixagem, loops e sincronização. |
+
+## Critérios de entrega da IB15 à IB20
+
+O detalhe de cada subetapa está em [`docs/planos/PLANO-ATE-A-PARTIDA.md`](docs/planos/PLANO-ATE-A-PARTIDA.md).
+
+| Etapa | Evidência para fechar |
+|---|---|
+| IB15 | Nenhum interpretador de CPU no executável do jogo, provado pelo mapa do vinculador. O jogo chega aos dispositivos só por serviços nativos com nome. Quadros, RAM e som iguais às referências. |
+| IB16 | Uma campanha gravada pelo mantenedor é reproduzida sem janela até os créditos, sessão por sessão. A mesma gravação é conferida nas duas edições. |
+| IB17 | Original e Remastered instalam do mesmo pacote e usam o mesmo núcleo. A Original passa nas referências da IB15. A rota gravada dá o mesmo estado de jogo nas duas. |
+| IB17-L | Sete idiomas em menus, textos e legendas, onde for tecnicamente possível. O que não puder ser trocado é listado. Traduções não revisadas são marcadas e ficam fora do repositório. |
+| IB18 | As referências são iguais no Windows e no Linux. O pacote instala num sistema limpo. O Vulkan é conferido numa placa real. |
+| IB19 | Pacotes de mods são validados e não mudam o jogo quando ausentes. O projeto exportado compila. Cada função elevada tem duas evidências e é igual à gerada. |
+| IB20 | Licenças, instalação, atualização, remoção e privacidade conferidas no pacote final. A 1.0 vem depois da campanha aprovada. |
+
+## Notas da IB04 e da IB05
 
 A IB04 registra os destinos inferidos pelo analisador e as transferências que dependem de dados.
 O despacho da imagem completa resolve o endereço efetivo entre os blocos compilados.
