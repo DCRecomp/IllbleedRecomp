@@ -44,8 +44,8 @@ fim, com o pacote final. Assim uma só gravação vale para as duas edições, p
 
 ## 3. IB15: remoção do legado
 
-**Hoje no branch principal:** o jogo usa C++ gerado, mas ainda interpreta três trechos (o início do disco, duas rotinas
-de interrupção copiadas para a RAM e o driver de som ARM7) e fala com os modelos de hardware de `legacy/`.
+**Desde a IB15.3:** tudo o que o jogo executa é C++ gerado e o `Illbleed.exe` não tem interpretador. Falta trocar as
+funções do kit da SEGA e os acessos a aparelhos por serviços com nome (IB15.5).
 
 | ID | Entrega | Portão |
 |---|---|---|
@@ -112,7 +112,7 @@ Um só núcleo, um só código. A edição é escolhida na instalação e muda p
 | IB17.3 | Imagem larga de verdade: mais cenário nos lados, com menus e textos na proporção certa | cena e interface separadas em todas as telas da rota; objetos não somem nas bordas |
 | IB17.4 | Suavização de bordas, filtro de texturas, sombra de contato e níveis de qualidade | opções independentes; nível seguro na placa integrada |
 | IB17.5 | Texturas em alta definição por pacotes, reconhecidas pelo conteúdo | pacote de teste próprio; sem pacote, imagem igual |
-| IB17.6 | Quadros intermediários onde o jogo desenha 30, até 60 por segundo. Ligados na Remastered; opção no menu da Original | seção 5.1 |
+| IB17.6 | Obrigatória nas duas edições: 60 por segundo onde o jogo desenha 30, com quadros intermediários. Opção no menu das duas; vem ligada na Remastered e desligada na Original | seção 5.1 |
 | IB17.7 | Câmera com o analógico direito e controles modernos | estudo antes: só entra se mira, sustos e eventos funcionarem; Original intacta |
 | IB17.8 | Filmes e músicas substituíveis; legenda com tamanho, contorno e fundo | fim do filme no mesmo momento do jogo |
 | IB17.9 | Estabilização: memória de vídeo medida, perda da placa, troca de janela, 2 horas seguidas; desempenho em vídeo integrado e PC fraco | nenhuma queda; ritmo igual ao da Original no nível seguro; configuração mínima publicada só com base em medição |
@@ -140,18 +140,20 @@ jogo, comparando a lista de desenho de cada quadro com a anterior. Ela não depe
 
 **Regras dos quadros intermediários**
 - Só na apresentação. Lógica, física, tempo, som, saves e a gravação da campanha não mudam.
-- O jogador sempre pode desligar. Acima de 60 fica fora por enquanto.
+- A opção existe e funciona nas duas edições (mantenedor, 24/12/2026: "Permite ligar nas duas"). O jogador liga e desliga
+  no menu. Padrão: ligada na Remastered, desligada na Original. Acima de 60 fica fora por enquanto.
 - Corte de câmera, teletransporte, interface, partículas e transparências têm tratamento próprio. Na dúvida, aparece o
   quadro original. No estudo, cerca de 90% dos triângulos tiveram par no quadro vizinho, com mínimo de 43%.
 - A imagem do meio só existe depois que o quadro seguinte fica pronto. O atraso esperado no controle é de um campo
   (16,7 ms) nos trechos de 30. O valor real é medido.
 - Entram depois da troca da parte gráfica, para não refazer o trabalho.
 
-**Prova**
+**Prova**, feita nas duas edições
 - tempo por quadro (mediana, 95% e 99%) em trechos leves e pesados, com a placa e a resolução informadas;
 - imagens diferentes por segundo em cada situação da tabela;
 - mesma duração do jogo com 30 e com 60;
 - estado final idêntico com a opção ligada e desligada, na rota gravada;
+- som, saves e gravação da campanha iguais com a opção ligada e desligada;
 - atraso do controle com e sem a opção.
 
 **Critério de saída:** as duas edições instalam do mesmo pacote; a Original passa nas referências da IB15; a rota gravada
