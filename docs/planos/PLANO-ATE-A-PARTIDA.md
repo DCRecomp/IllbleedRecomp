@@ -13,7 +13,7 @@ confirmada.
 
 | Ordem | Etapa | Depende de |
 |---|---|---|
-| 1 | IB15: remoção do legado | nada; ver a pendência P1 (seção 9) |
+| 1 | IB15: remoção do legado | nada; P1 resolvida em 24/12/2026 (seção 9) |
 | 2 | IB16.0 a IB16.2: gravar, reproduzir e monitorar | IB15, porque o tempo e os serviços mudam nela |
 | 3 | IB17: edições Original e Remastered | IB15; IB16.0 para provar que a apresentação não muda o jogo |
 | 4 | IB17-L: idiomas | IB17.0 (perfil da edição); IB17.1 para a escolha no instalador |
@@ -233,9 +233,6 @@ A IB19.4 fica depois da partida. Reescrever funções nunca vistas em execução
 
 | ID | Assunto | Recomendação | O que fica parado |
 |---|---|---|---|
-| P1 | Existe uma versão da IB15 e da tradução em português só na pasta de trabalho do mantenedor, ainda sem commit e baseada na 0.14.3. A regra atual proíbe colocar mudanças locais em PR | Autorizar a cópia, sem mexer na pasta original. O código entra em PRs pequenos, conferido de novo sobre a versão atual; a tradução vai para `mods-padrao/`, fora do Git | IB15.1 a IB15.6 e o que depende delas |
+| P1 | **Resolvida em 24/12/2026: o mantenedor autorizou a cópia.** A IB15 e a tradução em português existiam só na pasta de trabalho dele, sem commit e baseadas na 0.14.3 | Como fica: a pasta original não é alterada. O código entra em PRs pequenos, conferido de novo sobre a versão atual. Os textos traduzidos do jogo ficam fora do GitHub e entram só no pacote | nada |
 | P2 | Teste de Vulkan numa placa real no Linux | Um PC com Linux ou Steam Deck, quando houver | só o fechamento da IB18 |
 | P3 | Revisão das traduções por falantes nativos | Pedir à comunidade; até lá, a marca de não revisada | nada |
-
-Sem a resposta da P1, seguem as partes que não dependem do código novo: leitura e testes do monitor de campanha,
-formato dos pacotes de idioma, perfil da edição e inventário de licenças.
