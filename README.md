@@ -28,6 +28,7 @@ O código do jogo executa nativamente, sem um interpretador SH-4.
 | Áudio (64 vozes do AICA, saída SDL3) | concluído (IB14) |
 | Recompiler com tela, compilador portátil e Recomp Store | concluído (IB14) |
 | Jogo sem interpretador, com serviços nativos no lugar dos registradores do console | concluído; falta confirmar na campanha inteira (IB15) |
+| Gravar e reproduzir uma sessão | concluído (IB16.0) |
 | Campanha completa, remasterização, Linux | planejado (IB16–IB20) |
 
 Detalhes: `STATUS.md` (estado oficial) e `ROADMAP.md` (plano completo).
@@ -49,6 +50,12 @@ tela cheia. As opções de vídeo, o som e a zona morta também aparecem no Reco
 Aperte **F5** quando o problema aparecer, jogue mais alguns segundos e aperte **F5** de novo. O jogo mostra a pasta
 do relatório (`bugs\bug-<número>\`, dentro da pasta do jogo). Envie os arquivos dessa pasta com o seu relato. Os 10
 segundos anteriores ao F5 também entram. Nada é enviado pela internet.
+
+## Gravar uma sessão inteira
+
+`Illbleed.exe --gravar PASTA` joga e guarda tudo o que você fez no controle. A sessão usa saves próprios, dentro da
+pasta; os seus saves normais não mudam. `Illbleed.exe --reproduzir PASTA` joga a sessão de novo sozinho, sem janela, e
+diz se o jogo fez a mesma coisa. Nada é enviado pela internet.
 
 ---
 

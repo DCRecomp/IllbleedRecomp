@@ -82,6 +82,8 @@ compilado encerra o jogo, com mensagem e com a gravação preservada.
 
 Referências: `docs/CAMPANHA.md` e `tools/dev/campanha.py` do Blue Stinger (MIT).
 
+**Feito:** IB16.0, em [IB16-RELATORIO.md](../relatorios/IB16-RELATORIO.md).
+
 | ID | Entrega | Portão |
 |---|---|---|
 | IB16.0 | `--gravar` e `--reproduzir`: a entrada efetiva do controle, a hora fixa da sessão, o resumo do estado do jogo e os saves | gravar e reproduzir igual em três repetições; entrada trocada de propósito é acusada no ponto certo |

@@ -96,6 +96,11 @@ add_executable(ib_diagnostic_recording_tests unit/diagnostic_recording.cpp)
 target_link_libraries(ib_diagnostic_recording_tests PRIVATE ib_native_diagnostics)
 add_test(NAME diagnostic_recording COMMAND ib_diagnostic_recording_tests)
 
+# IB16.0: the recorded session file (round trip, every cut, changes out of order).
+add_executable(ib_session_tests unit/session.cpp)
+target_link_libraries(ib_session_tests PRIVATE ib_port)
+add_test(NAME session_file COMMAND ib_session_tests)
+
 add_executable(ib_native_movie_tests unit/native_movie.cpp)
 target_link_libraries(ib_native_movie_tests PRIVATE ib_native_movie)
 add_test(NAME native_movie COMMAND ib_native_movie_tests)
