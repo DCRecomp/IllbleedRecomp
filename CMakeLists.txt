@@ -41,7 +41,7 @@ add_subdirectory(system)
 add_subdirectory(legacy)
 add_subdirectory(builder)
 # The recorded campaign (IB16.1): sessions in a row, their seals and the check. No window.
-add_library(ib_campaign STATIC app/campaign.cpp tools/extractor/util/hash.cpp)
+add_library(ib_campaign STATIC app/campaign.cpp app/coverage_report.cpp tools/extractor/util/hash.cpp)
 target_include_directories(ib_campaign PUBLIC app PRIVATE tools/extractor)
 target_link_libraries(ib_campaign PUBLIC ib_system_machine ib_port ib_native_files)
 if(IB_GENERATED_DIR)

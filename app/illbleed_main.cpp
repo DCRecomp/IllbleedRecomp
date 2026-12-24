@@ -9,6 +9,8 @@
 // says whether it was the same game (IB16.0). Illbleed.exe --campanha opens the
 // monitor of the recorded campaign (--teste: a test one; --pasta FOLDER: where the
 // campaigns are), and --verificar-campanha FOLDER checks one without a window (IB16.1).
+// Illbleed.exe --assistir FOLDER shows a recorded session again, with picture and sound,
+// and writes nothing (IB16.2); --a-partir MINUTES goes there first, without picture.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -43,6 +45,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -391,6 +394,7 @@ ib::app::Campaign::Replay campaignReplay(const fs::path& dir) {
         compiledCode(in);
         ib::boot::ReplayOptions options;
         options.progress = [&](uint64_t field, uint64_t) { progress(field); };
+        options.coverage = true;
         return ib::boot::replaySession(in, session, flash, card, options);
     };
 }
@@ -420,7 +424,176 @@ std::optional<fs::path> folderArgument(const wchar_t* name) {
     if (missing) throw std::runtime_error(fs::path(name).string() + " precisa de uma pasta");
     return found;
 }
+
+// The number after `name`, or nothing. Throws when it is not one.
+std::optional<double> numberArgument(const wchar_t* name) {
+    int count = 0;
+    std::optional<double> found;
+    wchar_t** words = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!words) return found;
+    bool wrong = false;
+    for (int i = 1; i < count; ++i)
+        if (std::wstring_view(words[i]) == name) {
+            wchar_t* stop = nullptr;
+            const double v = i + 1 < count ? std::wcstod(words[i + 1], &stop) : 0;
+            if (stop && stop != words[i + 1] && !*stop && v >= 0 && v < 1e6) found = v;
+            else wrong = true;
+            break;
+        }
+    LocalFree(words);
+    if (wrong) throw std::runtime_error(fs::path(name).string() + " precisa de um numero de minutos");
+    return found;
 }
+
+std::wstring wide(const std::string& s) { // from UTF-8
+    std::wstring w(size_t(MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0)), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), int(w.size()));
+    return w;
+}
+
+// A recorded session with picture and sound (IB16.2). It is the same replay as the check: the
+// recording plays, field by field, and the state of the game is compared all the time. Nothing
+// is written, neither saves nor settings. 0: seen, or closed before; 1: another game; 2: not played.
+int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, double fromMinutes, bool quiet) {
+    const wchar_t* const kTitle = L"Illbleed (gravação)";
+    struct Unset { // the picture is of this session only
+        ~Unset() {
+#ifdef IB_HAS_VULKAN
+            presenter = nullptr;
+#endif
+        }
+    };
+    try {
+        const auto session = ib::port::readSession(folder / kSessionFile);
+        const auto flash = flashStoreIn(folder / "inicio").load(), card = cardStoreIn(folder / "inicio").load();
+        const uint64_t of = session.digests.size();
+        const uint64_t from = std::min<uint64_t>(uint64_t(fromMinutes * 3600 / 1.001), of);
+        ib::native::GameSettings settings;
+        if (fs::exists(dir / "configuracoes.toml")) settings.load(dir / "configuracoes.toml");
+        auto disc = openDisc(dir);
+        ib::boot::HybridMachine::Inputs in;
+        in.disc = disc.get();
+        compiledCode(in);
+        ib::native::render::Backend* picture = nullptr; // the software one
+#ifdef IB_HAS_VULKAN
+        ib::native::render::VulkanBackend vulkan; // before the machine: a render in flight still uses it
+        if (settings.vulkan && vulkan.available()) picture = &vulkan;
+#endif
+        ib::boot::SessionReplay replay(in, session, flash.data, card.data);
+        auto& m = replay.machine();
+        m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4));
+        WindowFrames frames;
+#ifdef IB_HAS_SDL3
+        ib::native::SdlAudio sound;
+        sound.setMuted(settings.mute || quiet);
+        sound.setGain(float(settings.volume) / 100.f);
+        ib::port::AudioSink* const speaker = sound.available() ? &sound : nullptr;
+#else
+        ib::port::AudioSink* const speaker = nullptr;
+#endif
+        WNDCLASSW cls{};
+        cls.lpfnWndProc = windowProc;
+        cls.hInstance = instance;
+        cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        cls.lpszClassName = L"IllbleedGravacao";
+        RegisterClassW(&cls);
+        RECT rect{0, 0, kWidth, kHeight};
+        AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+        HWND window = CreateWindowW(cls.lpszClassName, kTitle, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
+                                    rect.bottom - rect.top, nullptr, nullptr, instance, nullptr);
+        if (!window) throw std::runtime_error("a janela nao abriu");
+        ShowWindow(window, SW_SHOWNORMAL);
+        stretchPicture = settings.stretch;
+        const Unset unset;
+#ifdef IB_HAS_VULKAN
+        auto vulkanWindow = std::make_unique<ib::native::VulkanPresenter>(window, instance);
+        if (vulkanWindow->available()) {
+            presenter = vulkanWindow.get();
+            presenter->setVsync(settings.vsync);
+            presenter->setSmooth(settings.smooth);
+            presenter->setStretch(settings.stretch);
+        }
+#endif
+        const int height = ib::native::GameSettings::fitWindowHeight(settings.windowHeight, maxWindowHeight(window));
+        if (height != kHeight) resizeWindowed(window, height);
+        auto show = [&] {
+#ifdef IB_HAS_VULKAN
+            if (presenter && presenter->present(frameRgba.empty() ? nullptr : frameRgba.data(), uint32_t(frameRgba.empty() ? 0 : screenWidth),
+                                                uint32_t(frameRgba.empty() ? 0 : screenHeight), frameContent))
+                return;
+            presenter = nullptr;
+#endif
+            InvalidateRect(window, nullptr, FALSE);
+        };
+        auto title = [&](const std::wstring& state) {
+            SetWindowTextW(window, (std::wstring(kTitle) + L": " + wide(ib::app::playedTime(replay.result().fields)) + L" de " +
+                                    wide(ib::app::playedTime(of)) + state + L" | Espaço: pausa, seta para a direita: avança, Esc: fecha").c_str());
+        };
+        using clock = std::chrono::steady_clock;
+        auto deadline = clock::now();
+        bool paused = false, seen = false, playing = true;
+        std::wstring state;
+        for (uint64_t turn = 0; running; ++turn) {
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (!running) break;
+            for (UINT vk : std::exchange(keyPresses, {})) {
+                if (vk == VK_ESCAPE) DestroyWindow(window);
+                if (vk == VK_SPACE) paused = !paused;
+            }
+            if (!running) break;
+            const bool there = replay.result().fields >= from; // before it: no picture, no sound, no waiting
+            if (there && !seen) {
+                seen = true;
+                m.bus.renderBackend = picture;
+                m.bus.asyncRender = true; // as in the game
+                m.attachFrames(frames);
+                deadline = clock::now();
+            }
+            const bool fast = playing && !paused && keys[VK_RIGHT];
+            const std::wstring now = !playing ? state : !there ? L" (indo até " + wide(ib::app::playedTime(from)) + L")" : paused ? L" (em pausa)" : fast ? L" (avançando)" : L"";
+            if (now != state || turn % 30 == 0) title(state = now);
+            if (there && (paused || !playing)) {
+                show();
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                deadline = clock::now();
+                continue;
+            }
+            m.aica.audio = there && !fast ? speaker : nullptr;
+            const uint64_t samples = m.aica.samples;
+            if (!replay.step()) {
+                playing = false;
+                const auto& r = replay.result();
+                state = r.same ? L" (fim: igual ao que foi gravado)" : L" (parou: ficou diferente do que foi gravado)";
+                title(state);
+                if (!r.same && !quiet)
+                    MessageBoxW(window, (L"A reprodução ficou diferente da gravação aos " + wide(ib::app::playedTime(r.field)) + L" (campo " +
+                                         std::to_wstring(r.field) + L").\nUse \"Conferir tudo\" na janela da campanha para ver o motivo.").c_str(), L"Illbleed", MB_OK | MB_ICONWARNING);
+                seen = true;
+                if (quiet) DestroyWindow(window); // a test
+                continue;
+            }
+            if (!there) { deadline = clock::now(); continue; }
+            if (!fast || turn % 8 == 0) show();
+            deadline += std::chrono::nanoseconds(int64_t((m.aica.samples - samples) * 1000000000ull / 44100));
+            const auto at = clock::now();
+            if (fast || at - deadline > std::chrono::milliseconds(100)) deadline = at;
+            else if (deadline > at) std::this_thread::sleep_until(deadline);
+        }
+        const auto& r = replay.result();
+        std::printf("assistida: %llu de %llu campos%s\n", static_cast<unsigned long long>(r.fields), static_cast<unsigned long long>(of),
+                    r.same ? ", igual" : playing ? ", fechada antes do fim" : ", diferente");
+        return playing || r.same ? 0 : 1;
+    } catch (const std::exception& error) {
+        std::printf("nao reproduzida: %s\n", error.what());
+        if (!quiet) MessageBoxW(nullptr, (L"A gravação não pôde ser aberta: " + wide(error.what())).c_str(), L"Illbleed", MB_OK | MB_ICONERROR);
+        return 2;
+    }
+}
+} // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) {
     const fs::path dir = exeDir();
@@ -465,6 +638,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             console();
             SetConsoleOutputCP(CP_UTF8);
             const int result = ib::app::checkCampaign(*campaignFolder, campaignReplay(dir));
+            std::fflush(stdout);
+            return result;
+        }
+        if (const auto watched = folderArgument(L"--assistir")) {
+            const bool quiet = args.find(L"--sem-avisos") != std::wstring::npos; // for the tests: silent, closes by itself
+            if (quiet) console();
+            const int result = watch(instance, dir, *watched, numberArgument(L"--a-partir").value_or(0), quiet);
             std::fflush(stdout);
             return result;
         }

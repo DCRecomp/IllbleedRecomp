@@ -163,6 +163,8 @@ endif()
 if(TARGET ib_game_image)
     add_executable(ib16_session ib16_session.cpp)
     target_link_libraries(ib16_session PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid ib_native_files ib_campaign)
+    add_executable(ib16_coverage ib16_coverage.cpp)
+    target_link_libraries(ib16_coverage PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid ib_native_files ib_campaign)
     if(IB_US_GDI)
         add_test(NAME ib16_session_replay
                  COMMAND ib16_session check "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" 1500
@@ -175,6 +177,15 @@ if(TARGET ib_game_image)
                          "${CMAKE_CURRENT_BINARY_DIR}/ib16-campaign")
         set_tests_properties(ib16_campaign_check PROPERTIES TIMEOUT 900 PROCESSORS 3 ENVIRONMENT "IB_COMPILED=1"
                              PASS_REGULAR_EXPRESSION "campaign ok" FAIL_REGULAR_EXPRESSION "FAILED")
+        # IB16.2: the watcher of a session against the machine, and the credits of both endings run to their end.
+        add_test(NAME ib16_coverage_route
+                 COMMAND ib16_coverage route "${PROJECT_SOURCE_DIR}/config/ib15_route_park_us.txt" "${IB_US_GDI}" 1500)
+        foreach(_ending A B)
+            add_test(NAME ib16_ending_${_ending}
+                     COMMAND ib16_coverage ending "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" ${_ending})
+        endforeach()
+        set_tests_properties(ib16_coverage_route ib16_ending_A ib16_ending_B PROPERTIES TIMEOUT 900 ENVIRONMENT "IB_COMPILED=1"
+                             PASS_REGULAR_EXPRESSION "coverage ok" FAIL_REGULAR_EXPRESSION "FAILED")
     endif()
 endif()
 # IB11: route with a memory card from the save store.

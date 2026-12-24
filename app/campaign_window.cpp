@@ -37,7 +37,7 @@ unsigned replayWorkers() { return std::clamp(std::thread::hardware_concurrency()
 
 constexpr UINT kProgress = WM_APP + 1, kChecked = WM_APP + 2;
 constexpr UINT_PTR kGameTimer = 1;
-enum Id { IdPlay = 100, IdCheck, IdStop, IdFolder, IdNew, IdHelp, IdList };
+enum Id { IdPlay = 100, IdCheck, IdStop, IdWatch, IdFolder, IdNew, IdHelp, IdList };
 
 const wchar_t* const kHelp =
     L"1. Clique em \"Jogar e gravar\". O jogo abre e grava tudo o que você faz.\n"
@@ -46,7 +46,9 @@ const wchar_t* const kHelp =
     L"Se o jogo ou o computador cair, nada se perde além do que veio depois do último save.\n"
     L"Quando o jogo fecha, esta janela joga a sessão de novo sozinha, sem imagem, e confere se ficou igual. "
     L"Você pode voltar a jogar antes de ela acabar.\n"
-    L"F5 durante o jogo marca um problema na gravação.\n\n"
+    L"F5 durante o jogo marca um problema na gravação.\n"
+    L"No fim do jogo, deixe os créditos passarem inteiros: é por eles que a campanha sabe que você terminou.\n"
+    L"\"Assistir\" mostra de novo a sessão marcada na lista, com imagem e som, sem gravar nada.\n\n"
     L"Seus saves de fora da campanha não são usados nem alterados. Não mude nada na pasta da campanha.";
 
 class Monitor {
@@ -97,6 +99,7 @@ public:
         play_ = button(L"Jogar e gravar", IdPlay, BS_DEFPUSHBUTTON);
         check_ = button(L"Conferir tudo", IdCheck);
         stop_ = button(L"Parar", IdStop);
+        watch_ = button(L"Assistir", IdWatch);
         folder_ = button(L"Abrir a pasta", IdFolder);
         new_ = button(L"Nova campanha", IdNew);
         help_ = button(L"Ajuda", IdHelp);
@@ -182,18 +185,34 @@ private:
     void play() {
         const auto next = campaign_->begin(options_.version, program_);
         if (!next.notice.empty()) ask(widen(next.notice), MB_OK | MB_ICONINFORMATION);
+        try { game_ = startGame(L"--gravar", next.folder); }
+        catch (const std::exception&) { campaign_->finish(); throw; }
+        refresh();
+    }
+    static HANDLE startGame(const std::wstring& option, const fs::path& folder) {
         const auto file = programFile();
-        std::wstring line = L"\"" + file.wstring() + L"\" --gravar \"" + next.folder.wstring() + L"\"";
+        std::wstring line = L"\"" + file.wstring() + L"\" " + option + L" \"" + folder.wstring() + L"\"";
         STARTUPINFOW start{};
         start.cb = sizeof(start);
         PROCESS_INFORMATION process{};
-        if (!CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, file.parent_path().c_str(), &start, &process)) {
-            campaign_->finish();
+        if (!CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, file.parent_path().c_str(), &start, &process))
             throw std::runtime_error("o jogo não abriu (erro " + std::to_string(GetLastError()) + " do Windows)");
-        }
         CloseHandle(process.hThread);
-        game_ = process.hProcess;
-        refresh();
+        return process.hProcess;
+    }
+    // The session marked in the list, or the last one that can be seen.
+    const CampaignSession* watched() const {
+        const auto& all = campaign_->sessions();
+        const int marked = ListView_GetNextItem(list_, -1, LVNI_SELECTED);
+        if (marked >= 0 && size_t(marked) < all.size()) return all[size_t(marked)].state == CampaignSession::State::Closed ? &all[size_t(marked)] : nullptr;
+        for (size_t i = all.size(); i--;) if (all[i].state == CampaignSession::State::Closed) return &all[i];
+        return nullptr;
+    }
+    void watch() {
+        const auto* s = watched();
+        if (!s) { say(L"Marque na lista uma sessão gravada para assistir."); return; }
+        CloseHandle(startGame(L"--assistir", campaign_->sessionFolder(s->number))); // it only reads: nothing to wait for
+        say(L"Assistindo à sessão " + std::to_wstring(s->number) + L" em outra janela.");
     }
     bool gameOpen() const {
         if (!campaign_->pending()) return false;
@@ -278,6 +297,9 @@ private:
             return s.state == CampaignSession::State::Closed;
         }));
         EnableWindow(stop_, checking_);
+        EnableWindow(watch_, std::any_of(campaign_->sessions().begin(), campaign_->sessions().end(), [](const auto& s) {
+            return s.state == CampaignSession::State::Closed;
+        }));
         EnableWindow(new_, !playing && !checking_);
         if (playing) say(L"O jogo está aberto. Salve em um ponto de save antes de fechar a janela dele.");
         const auto& sessions = campaign_->sessions();
@@ -341,7 +363,7 @@ private:
         const int top = m + px(44), bottom = h - m - px(18 + 36 + 30) - 2 * gap;
         MoveWindow(list_, m, top, w - 2 * m, std::max(px(60), bottom - gap - top), TRUE);
         int x = m;
-        for (HWND b : {play_, check_, stop_, folder_, new_, help_}) { MoveWindow(b, x, bottom, px(124), px(30), TRUE); x += px(124) + gap; }
+        for (HWND b : {play_, check_, stop_, watch_, folder_, new_, help_}) { MoveWindow(b, x, bottom, px(108), px(30), TRUE); x += px(108) + gap; }
         MoveWindow(status_, m, bottom + px(30) + gap, w - 2 * m, px(36), TRUE);
         MoveWindow(progress_, m, h - m - px(18), w - 2 * m, px(18), TRUE);
     }
@@ -354,6 +376,7 @@ private:
             break;
         case IdCheck: check(false); break;
         case IdStop: stopping_ = true; break;
+        case IdWatch: watch(); break;
         case IdFolder: ShellExecuteW(window_, L"open", campaign_->folder().c_str(), nullptr, nullptr, SW_SHOW); break;
         case IdNew:
             if (ask(L"Começar outra campanha, do início do jogo? A atual continua guardada na pasta, mas esta janela passa a usar a nova.",
@@ -413,7 +436,7 @@ private:
     std::string error_;
     int dpi_ = 96;
     HFONT font_ = nullptr;
-    HWND window_ = nullptr, summary_ = nullptr, list_ = nullptr, play_ = nullptr, check_ = nullptr, stop_ = nullptr, folder_ = nullptr,
+    HWND window_ = nullptr, summary_ = nullptr, list_ = nullptr, play_ = nullptr, check_ = nullptr, stop_ = nullptr, watch_ = nullptr, folder_ = nullptr,
          new_ = nullptr, help_ = nullptr, status_ = nullptr, progress_ = nullptr;
 };
 } // namespace

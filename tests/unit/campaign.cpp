@@ -3,6 +3,7 @@
 // what can happen to one: closed, cut by a crash or a power failure, without a
 // save, empty, unreadable. A changed file, a session that starts from other
 // saves and a replay that differs must each fail the check, and say where.
+// IB16.2: only a session with both signals of the end approves a campaign.
 #include "campaign.hpp"
 #include "ib/save_store.hpp"
 #include "system/firmware/disc_boot.hpp"
@@ -14,6 +15,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -89,6 +91,8 @@ void play(const fs::path& folder, const Play& p) {
     out.end(SessionEnd::Closed, ib::native::crc32(card), ib::native::crc32(flash));
     flashStoreIn(folder / "fim").save(flash);
 }
+// The length of a hand-made session says how it ended: 240 fields with both signals of the end of the game, 241 with
+// only the one of the disc, 242 with only the one of the memory.
 ib::boot::ReplayResult replay(const ib::port::Session& s, const std::vector<uint8_t>&, const std::vector<uint8_t>&,
                               const std::function<void(uint64_t)>& progress) {
     ib::boot::ReplayResult r;
@@ -97,6 +101,14 @@ ib::boot::ReplayResult replay(const ib::port::Session& s, const std::vector<uint
         if (++r.fields % 60 == 0) progress(r.fields);
     }
     r.same = true;
+    ib::boot::Coverage seen;
+    seen.fields = r.fields;
+    seen.files["A/EVENT.EVE"] = {4, {{0, r.fields > 200 ? 3u : 1u}}};
+    seen.files["A/NEVER.EVE"] = {2, {}};
+    seen.routines = {{0x8c010000u, true}, {0x8c010020u, false}};
+    if (r.fields == 240 || r.fields == 241) { seen.end.disc = 230; seen.end.which = 'A'; }
+    if (r.fields == 240 || r.fields == 242) seen.end.memory = 235;
+    r.coverage = seen;
     return r;
 }
 Campaign::Verdict verify(Campaign& c, bool onlyNew = false, const std::string& program = kProgram) {
@@ -163,6 +175,23 @@ int main() {
         how.onlyNew = true;
         auto counting = [&](const auto& s, const auto& a, const auto& b, const auto& p) { ++replays; return replay(s, a, b, p); };
         check(again.verify(counting, how).ok() && replays == 0, "nothing is new");
+        // What a session went through is part of its check: without its file, or with another one, it is played again.
+        const auto kept = good / "cobertura";
+        const std::string file = slurp(kept / "sessao_002.txt");
+        auto lookAgain = [&](unsigned expected, const std::string& what) {
+            replays = 0;
+            check(again.verify(counting, how).ok() && replays == int(expected), what);
+            check(slurp(kept / "sessao_002.txt") == file, what + ", and the file is right again");
+        };
+        fs::remove(kept / "sessao_002.txt");
+        lookAgain(1, "a coverage file that is gone");
+        change(kept / "sessao_002.txt", "A/EVENT.EVE", "A/EVENT.EVF");
+        lookAgain(1, "a changed coverage file");
+        spill(kept / "sessao_002.txt", file.substr(0, file.size() - 30));
+        lookAgain(1, "a cut coverage file");
+        spill(kept / "sessao_002.txt", slurp(kept / "sessao_004.txt"));
+        lookAgain(1, "the coverage file of another session");
+        replays = 0;
         how.program = kOther;
         how.workers = 1;
         check(again.verify(counting, how).ok() && replays == 5, "another program checks everything");
@@ -258,6 +287,40 @@ int main() {
         check(v.problems.size() == 1 && says(v.problems, "sessão 2: a reprodução ficou diferente no campo 100"), "a replay that differs");
         check(v.sessions.size() == 2 && v.sessions[0].ok && !v.sessions[1].ok, "says which one");
         check(Campaign::open(folder).sessions()[1].checked.empty(), "and is not kept as checked");
+    }
+    { // The end of the game: both signals, in the same session.
+        for (const auto& [name, lengths, signal] : std::vector<std::tuple<std::string, std::vector<uint64_t>, std::string>>{
+                 {"disc", {241}, "a música dos créditos"}, {"memory", {242}, "a cena dos créditos"}, {"apart", {241, 242}, "a música dos créditos"}}) {
+            const auto folder = fresh("end-" + name);
+            auto c = Campaign::create(folder, false);
+            uint32_t clock = 2'400'000'000u;
+            for (uint64_t fields : lengths) { add(c, {How::Closed, 1, clock, -1, fields}); clock += 10000; }
+            const auto v = verify(c);
+            check(v.ok() && !v.complete && v.headline(false).rfind("REPRODUZIDA, MAS INCOMPLETA", 0) == 0, "one signal is not the end: " + name);
+            check(says(v.notes, "sessão 1: só um dos dois sinais do fim do jogo apareceu (" + signal), "and the note says which one: " + name);
+        }
+        const auto folder = fresh("end");
+        auto c = Campaign::create(folder, false);
+        add(c, {How::Closed, 1});
+        add(c, {How::Closed, 2, 2'400'010'000u, -1, 240});
+        auto v = verify(c);
+        check(v.ok() && v.complete && v.headline(false) == "APROVADA", "the end of the game approves the campaign");
+        check(says(v.notes, "sessão 2: chegou ao fim do jogo aos 3 s, final A"), "says where and which one");
+        check(v.headline(true).rfind("TESTE REPRODUZIDO", 0) == 0, "but never a test");
+        c.writeReport(v);
+        const auto text = slurp(folder / "relatorio.txt"), list = slurp(folder / "cobertura.txt");
+        check(text.find("Resultado: APROVADA\n") != std::string::npos && text.find("fim do jogo: visto, final A") != std::string::npos &&
+                  text.find("arquivos do disco lidos: 1 de 2") != std::string::npos, "the report has what was seen");
+        check(list.find("A/NEVER.EVE") != std::string::npos && list.find("A/EVENT.EVE") == std::string::npos && list.find("8c010020") != std::string::npos &&
+                  list.find("8c010000") == std::string::npos, "the list has what was never seen");
+        // Kept: the next look, with the files only, says the same.
+        auto again = Campaign::open(folder);
+        check(verify(again, true).headline(false) == "APROVADA", "approved again without a replay");
+        // A session that is not the recorded one brings nothing, not even the end.
+        change(folder / "sessao_002" / "gravacao.txt", "00000064", "00000065");
+        reseal(folder);
+        v = verify(folder);
+        check(!v.complete && v.headline(false) == "REPROVADA", "the end of another game is not the end");
     }
     { // The saves the next session needs are gone.
         const auto folder = copy("nosave");

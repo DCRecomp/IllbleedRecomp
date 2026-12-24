@@ -29,7 +29,7 @@ O código do jogo executa nativamente, sem um interpretador SH-4.
 | Recompiler com tela, compilador portátil e Recomp Store | concluído (IB14) |
 | Jogo sem interpretador, com serviços nativos no lugar dos registradores do console | concluído; falta confirmar na campanha inteira (IB15) |
 | Gravar e reproduzir uma sessão | concluído (IB16.0) |
-| Monitor da campanha gravada | concluído (IB16.1); falta detectar o fim do jogo (IB16.2) |
+| Monitor da campanha gravada, com fim do jogo, lista do que foi visto e botão para assistir | concluído (IB16.1 e IB16.2) |
 | Campanha completa, remasterização, Linux | planejado (IB16–IB20) |
 
 Detalhes: `STATUS.md` (estado oficial) e `ROADMAP.md` (plano completo).

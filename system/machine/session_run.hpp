@@ -3,10 +3,13 @@
 // Recording and replay of a play session (IB16.0) over the machine: the digest
 // of the game's state in each field, when the card goes to its file, and the
 // headless replay that compares a second run field by field.
+#include "ib/port/providers.hpp"
 #include "ib/port/session.hpp"
+#include "system/machine/coverage.hpp"
 #include "system/machine/hybrid_machine.hpp"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -73,15 +76,50 @@ struct ReplayResult {
     uint64_t field = 0, pollAt = 0;
     std::string what;               // empty when same
     std::string error;              // the error that stopped the session, when it had one and it happened again
+    std::optional<Coverage> coverage; // what it went through, when asked for and the whole session was the same
 };
 struct ReplayOptions {
     // Renderer of the replay; none: nothing is drawn, which the game cannot notice.
     native::render::Backend* backend = nullptr;
     std::function<void(uint64_t field, uint64_t of)> progress; // each 60 fields; what it throws ends the replay
-    std::function<void(uint64_t field, VmuDevice& card)> beforeField; // tests: a card write no route makes
+    std::function<void(uint64_t field, HybridMachine& m, VmuDevice& card)> beforeField; // tests: what no route does
+    bool coverage = false;
 };
-// Plays the session again without a window, as fast as it goes. `in` brings the disc and the
-// compiled code; the flash and the card are the starting ones of the recording.
+// A recording being played again, one field at a time: without a window, or with one that shows it
+// (IB16.2). `in` brings the disc and the compiled code; the flash and the card are the starting ones
+// of the recording. `session` must live as long as this object.
+class SessionReplay {
+public:
+    SessionReplay(HybridMachine::Inputs in, const port::Session& session, const std::vector<uint8_t>& flash,
+                  const std::vector<uint8_t>& card, const ReplayOptions& options = {});
+    // Plays the next recorded field; false when there was none, or when it was not the recorded one.
+    bool step();
+    HybridMachine& machine() { return m_; }
+    const ReplayResult& result() const { return r_; } // `same` only after the last field
+    const port::PadState& pad() const { return state_; }
+
+private:
+    bool differs(std::string what);
+    bool last();
+    static HybridMachine::Inputs prepared(HybridMachine::Inputs in, const port::Session& session, const std::vector<uint8_t>& flash,
+                                          const std::vector<uint8_t>& card, const port::Clock& clock, CoverageRecorder* coverage);
+    const port::Session& session_;
+    ReplayOptions options_;
+    port::FixedClock clock_;
+    VmuDevice card_;
+    std::unique_ptr<CoverageRecorder> coverage_; // before the machine, which reads the disc through it
+    HybridMachine m_;
+    port::PadState state_;
+    port::FunctionPad pad_;
+    FieldDigest digest_;
+    CardSaver saver_;
+    uint64_t polls_ = 0;
+    size_t next_ = 0, saves_ = 0;
+    std::optional<uint32_t> saved_;
+    ReplayResult r_;
+    bool over_ = false;
+};
+// Plays the whole session again without a window, as fast as it goes.
 ReplayResult replaySession(HybridMachine::Inputs in, const port::Session& session, const std::vector<uint8_t>& flash,
                            const std::vector<uint8_t>& card, const ReplayOptions& options = {});
 

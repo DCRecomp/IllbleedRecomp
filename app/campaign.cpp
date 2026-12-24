@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "campaign.hpp"
 
+#include "coverage_report.hpp"
 #include "ib/save_store.hpp"
 #include "system/firmware/disc_boot.hpp"
 #include "system/maple/vmu.hpp"
@@ -404,6 +405,15 @@ std::vector<std::string> Campaign::altered(const CampaignSession& s) const {
 
 // ---- The check ----
 
+fs::path Campaign::coverageFile(const CampaignSession& s) const { return folder_ / "cobertura" / ("sessao_" + number3(s.number) + ".txt"); }
+
+namespace {
+CoverageKey coverageKey(const CampaignSession& s, const std::string& program) {
+    for (const auto& [path, sha] : s.seals) if (path == Campaign::kRecording) return {sha, program};
+    return {"?", program};
+}
+} // namespace
+
 Campaign::Verdict Campaign::verify(const Replay& replay, const Check& check) {
     using State = CampaignSession::State;
     Verdict v;
@@ -413,6 +423,7 @@ Campaign::Verdict Campaign::verify(const Replay& replay, const Check& check) {
         std::vector<uint8_t> flash, card;
         bool skip = false, same = false;
         std::string text;
+        std::optional<boot::Coverage> seen;
     };
     std::vector<Job> jobs;
     std::set<std::string> programs, versions;
@@ -430,7 +441,7 @@ Campaign::Verdict Campaign::verify(const Replay& replay, const Check& check) {
         versions.insert(s.version);
         for (auto& text : altered(s)) v.problems.push_back(std::move(text));
         const auto folder = sessionFolder(s.number);
-        Job job{&s, {}, {}, {}, false, false, {}};
+        Job job{&s, {}, {}, {}, false, false, {}, {}};
         try {
             job.session = port::readSession(folder / kRecording);
             job.flash = flashStoreIn(folder / "inicio").load().data;
@@ -466,7 +477,10 @@ Campaign::Verdict Campaign::verify(const Replay& replay, const Check& check) {
         if (!job.session.end) v.notes.push_back(named(s.number) + ": foi interrompida; vale até o último instante gravado");
         else if (job.session.end->reason == port::SessionEnd::Error)
             v.notes.push_back(named(s.number) + ": terminou com um erro do jogo (" + job.session.end->text + ")");
-        job.skip = check.onlyNew && s.checkedBy == check.program;
+        if (check.onlyNew && s.checkedBy == check.program) {
+            job.seen = readCoverage(coverageFile(s), coverageKey(s, check.program));
+            job.skip = job.seen.has_value(); // without it the session has to be played again
+        }
         v.fields += job.session.digests.size();
         jobs.push_back(std::move(job));
         last = &jobs.back().session;
@@ -498,11 +512,12 @@ Campaign::Verdict Campaign::verify(const Replay& replay, const Check& check) {
                 if (check.progress) check.progress(now, total);
             };
             try {
-                const auto r = replay(j.session, j.flash, j.card, [&](uint64_t field) {
+                auto r = replay(j.session, j.flash, j.card, [&](uint64_t field) {
                     if (check.cancel && *check.cancel) throw Cancelled{};
                     advance(field);
                 });
                 j.same = r.same;
+                if (r.same) j.seen = std::move(r.coverage);
                 if (!r.same)
                     j.text = "a reprodução ficou diferente no campo " + std::to_string(r.field) + ", aos " + playedTime(r.field) + " (" + inPortuguese(r.what) + ")";
             } catch (const Cancelled&) { return; }
@@ -518,18 +533,29 @@ Campaign::Verdict Campaign::verify(const Replay& replay, const Check& check) {
     std::string checked;
     for (const auto& j : jobs) {
         const auto n = j.s->number;
-        if (j.skip) { v.sessions.push_back({n, true, "igual (conferida em " + shown(j.s->checked) + ")"}); continue; }
-        if (j.same) {
+        if (j.skip) v.sessions.push_back({n, true, "igual (conferida em " + shown(j.s->checked) + ")"});
+        else if (j.same) {
             v.sessions.push_back({n, true, "igual"});
             checked += "conferida " + std::to_string(n) + ' ' + today() + ' ' + check.program + '\n';
         } else if (!j.text.empty()) {
             v.sessions.push_back({n, false, j.text});
             v.problems.push_back(named(n) + ": " + j.text);
         }
+        if (!j.seen) continue;
+        const auto& end = j.seen->end;
+        if (end.both()) {
+            v.complete = true;
+            v.notes.push_back(named(n) + ": chegou ao fim do jogo aos " + playedTime(std::max(end.disc, end.memory)) + ", " + endingName(end));
+        } else if (end.disc || end.memory)
+            v.notes.push_back(named(n) + ": só um dos dois sinais do fim do jogo apareceu (" + (end.disc ? "a música dos créditos" : "a cena dos créditos") +
+                              "); o fim não é contado");
+        if (v.seen) v.seen->add(*j.seen);
+        else v.seen = *j.seen;
     }
     std::sort(v.sessions.begin(), v.sessions.end(), [](const auto& a, const auto& b) { return a.number < b.number; });
     // A good replay is only worth keeping for files that are the sealed ones.
     if (!checked.empty() && v.problems.empty()) {
+        for (const auto& j : jobs) if (!j.skip && j.same && j.seen) writeCoverage(coverageFile(*j.s), coverageKey(*j.s, check.program), *j.seen);
         append(checked);
         std::istringstream in(checked);
         for (std::string l; std::getline(in, l);) line(l);
@@ -541,7 +567,7 @@ std::string Campaign::Verdict::headline(bool test) const {
     if (cancelled) return "CONFERÊNCIA CANCELADA";
     if (!ok()) return "REPROVADA";
     if (test) return "TESTE REPRODUZIDO: todas as sessões são iguais (um teste nunca é aprovado)";
-    if (!complete) return "REPRODUZIDA, MAS INCOMPLETA: todas as sessões são iguais; o fim do jogo ainda não é reconhecido";
+    if (!complete) return "REPRODUZIDA, MAS INCOMPLETA: todas as sessões são iguais; os créditos do fim do jogo ainda não apareceram";
     return "APROVADA";
 }
 
@@ -565,14 +591,19 @@ std::string Campaign::report(const Verdict& v) const {
             << f.saves << (f.saves == 1 ? " save" : " saves") << "  " << f.end << "  " << l.text << "\n";
     }
     list("Observações:", v.notes);
+    if (v.seen) list("O que a campanha viu do jogo (a lista completa está em cobertura.txt):", coverageSummary(*v.seen));
     return out.str();
 }
 
 void Campaign::writeReport(const Verdict& v) const {
-    std::ofstream out(folder_ / kReport, std::ios::binary | std::ios::trunc);
-    out << "\xEF\xBB\xBF" << report(v); // the mark, so every editor shows the accents
-    out.flush();
-    if (!out) throw std::runtime_error("não foi possível escrever o relatório em " + utf8(folder_));
+    const auto write = [&](const char* name, const std::string& text) {
+        std::ofstream out(folder_ / name, std::ios::binary | std::ios::trunc);
+        out << "\xEF\xBB\xBF" << text; // the mark, so every editor shows the accents
+        out.flush();
+        if (!out) throw std::runtime_error("não foi possível escrever o relatório em " + utf8(folder_));
+    };
+    write(kReport, report(v));
+    if (v.seen) write(kCoverage, coverageList(*v.seen));
 }
 
 } // namespace ib::app

@@ -82,7 +82,7 @@ compilado encerra o jogo, com mensagem e com a gravação preservada.
 
 Referências: `docs/CAMPANHA.md` e `tools/dev/campanha.py` do Blue Stinger (MIT).
 
-**Feito:** IB16.0 e IB16.1, em [IB16-RELATORIO.md](../relatorios/IB16-RELATORIO.md).
+**Feito:** IB16.0 a IB16.2, em [IB16-RELATORIO.md](../relatorios/IB16-RELATORIO.md).
 
 | ID | Entrega | Portão |
 |---|---|---|
