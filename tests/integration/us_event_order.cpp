@@ -4,7 +4,7 @@
 // DMA, Maple, render, vertical blank and TA list ends) happen at the same
 // emulated cycles in the same order, and that the machines end identical.
 #include "ib/port/providers.hpp"
-#include "legacy/boot/hybrid_machine.hpp"
+#include "system/machine/hybrid_machine.hpp"
 
 #include <fstream>
 #include <iostream>

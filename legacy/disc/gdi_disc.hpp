@@ -8,6 +8,7 @@
 #include <vector>
 
 namespace ib::legacy {
+class BootFirmware;
 
 // Disc provider over the raw tracks of a GDI descriptor (Mode 1 data tracks
 // of 2048 or 2352 bytes per sector, audio tracks listed but not readable).
@@ -29,4 +30,6 @@ private:
     std::vector<Track> tracks_;
 };
 
+// Validation and tools (IB15): the firmware service reading raw GDI tracks.
+void mountGdi(BootFirmware& firmware, const std::filesystem::path& gdi);
 } // namespace ib::legacy

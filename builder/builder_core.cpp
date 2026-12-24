@@ -5,9 +5,9 @@
 #include <regex>
 #include <thread>
 
-#include "legacy/firmware/boot_firmware.hpp"
-#include "legacy/firmware/disc_boot.hpp"
-#include "legacy/firmware/gdi_disc.hpp"
+#include "system/firmware/boot_firmware.hpp"
+#include "system/firmware/disc_boot.hpp"
+#include "legacy/disc/gdi_disc.hpp"
 #include "ib/port/file_disc.hpp"
 #include "util/hash.h"
 
@@ -393,7 +393,7 @@ Result build(const Request& input, const Callbacks& cb) {
         step(Step::Identity);
         const auto boot = [&] {
             legacy::BootFirmware fw; // closes the track files before staging moves them
-            fw.mountGdi(discDir / L"disc.gdi");
+            legacy::mountGdi(fw, discDir / L"disc.gdi");
             return legacy::readDiscBoot(fw);
         }();
         const std::string digest = sha256(boot.bootFile);

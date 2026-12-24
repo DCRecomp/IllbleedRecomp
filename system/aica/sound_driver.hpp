@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "legacy/aica/arm7.hpp"
+#include "system/aica/arm7.hpp"
 
 namespace ib::sound {
 // The game's sound driver (AMAZON/MANATEE.DRV), compiled at installation by

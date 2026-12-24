@@ -11,8 +11,8 @@
 // interpreted instruction is a failure.
 #include "compiled_inputs.hpp"
 #include "ib/port/providers.hpp"
-#include "legacy/firmware/gdi_disc.hpp"
-#include "legacy/pvr/pvr_render.hpp"
+#include "legacy/disc/gdi_disc.hpp"
+#include "system/pvr/pvr_render.hpp"
 
 #include <algorithm>
 #include <cstdint>

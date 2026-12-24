@@ -3,8 +3,8 @@
 // IB15: IB_COMPILED=1 runs a validation host in the product configuration
 // (compiled IP.BIN bootstrap, routines copied to RAM and sound driver), with
 // the interpreters linked only to count what still reaches them (must be 0).
-#include "legacy/aica/sound_driver.hpp"
-#include "legacy/boot/hybrid_machine.hpp"
+#include "system/aica/sound_driver.hpp"
+#include "system/machine/hybrid_machine.hpp"
 #include "sh4/image.hpp"
 
 #include <cstdlib>

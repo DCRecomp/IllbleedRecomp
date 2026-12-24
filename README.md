@@ -90,7 +90,9 @@ desalinhado (`unaligned`) ou dependente de dados que o tradutor não conseguiu d
 | `builder/` | Recompiler, Developer e `ib-builder` |
 | `translator/` | decodificador SH-4, análise e gerador de C++ |
 | `native/` | sistemas definitivos (render, áudio, entrada, saves, lógica elevada) |
-| `runtime/`, `transitional/`, `legacy/` | camadas temporárias da migração |
+| `system/` | serviços do console usados pelo jogo |
+| `legacy/` | interpretadores e leitor de GDI, só para validação e para o Builder |
+| `runtime/`, `transitional/` | camadas temporárias da migração |
 | `config/` | endereços, fronteiras e metadados por versão do disco |
 | `tools/`, `tests/` | extração, análise, distribuição e testes |
 

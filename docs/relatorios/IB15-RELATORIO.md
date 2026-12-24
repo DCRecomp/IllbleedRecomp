@@ -7,11 +7,12 @@
 |---|---|
 | IB15.1 Referências com relógio fixo | feita (24/12/2026) |
 | IB15.2 Trechos interpretados viram C++ gerado na instalação | feita (24/12/2026) |
-| IB15.3 Produto e validação separados | próxima |
-| IB15.4 a IB15.6 | a fazer |
+| IB15.3 Produto e validação separados | feita (24/12/2026) |
+| IB15.4 Tempo por eventos | próxima |
+| IB15.5, IB15.5b e IB15.6 | a fazer |
 
-**O que ainda falta no jogo:** desde a IB15.2, o roteiro inteiro roda sem interpretar nada. Os interpretadores do SH-4 e
-do ARM7 continuam dentro do `Illbleed.exe`, como rede de segurança contada. Eles saem na IB15.3.
+**O que ainda falta no jogo:** desde a IB15.3, o `Illbleed.exe` não tem interpretador de processador. O código do jogo
+ainda fala com registradores do console atendidos por `system/`. A IB15.5 troca esses acessos por serviços com nome.
 
 ## IB15.1: referências com relógio fixo
 
@@ -158,3 +159,70 @@ IP.BIN, driver de som, C++ gerado, referências, GDI e flash ficam em `tmp/` ou 
 
 IB15.3: serviços do jogo em `system/`, ferramentas de validação em `legacy/`, e um teste que reprova o jogo se um
 interpretador voltar.
+
+## IB15.3: o jogo sem interpretadores
+
+### 1. Objetivo e escopo
+
+Separar o que vai para o jogador do que só serve para validar. `system/` tem os serviços do jogo. `legacy/` tem os
+interpretadores e o leitor de GDI, usados só pelos testes e pelo Builder (o Builder lê o disco, não interpreta nada).
+
+### 2. Arquivos alterados
+
+- `legacy/{aica,boot,firmware,pvr}` foram para `system/{aica,bus,machine,maple,firmware,pvr}`, sem mudar o comportamento.
+- `system/machine/hybrid_compiled_only.cpp` e `system/aica/arm7_compiled_only.cpp`: a resposta do jogo a código não
+  compilado é um erro com o endereço.
+- `legacy/interpreters/` e `legacy/disc/`: o que saiu do jogo.
+- `cmake/check_product_map.cmake` e `CMakeLists.txt`: teste `ib15_product_roles`, com três casos negativos.
+- `system/machine/hybrid_machine.hpp`: as quatro rotinas que o jogo copia para a RAM (eram duas).
+- `app/illbleed_main.cpp`: sem o leitor de GDI. Includes ajustados no Builder, no tradutor e nos testes.
+- `docs/planos/PLANO-ATE-A-PARTIDA.md`: a opção de 60 imagens por segundo existe nas duas edições, com a prova de cada uma.
+- `README.md` e `STATUS.md`.
+
+### 3. Evidências e decisões
+
+- **Nenhum outro arquivo do disco tem código SH-4.** Uma varredura dos 2365 arquivos achou 2210 finais de função no
+  `1ST_READ.BIN`. O segundo colocado tem 24 em 3,9 MB, compatível com dados.
+- **Todo endereço do `1ST_READ.BIN` está compilado:** 554.504 posições traduzidas; as demais não são instruções válidas.
+- **A rotina `0x8c0df8a0` copia quatro trechos, não dois.** Além dos já conhecidos, instala os tratadores de exceção
+  (`0x8c00f500`) e de falta de TLB (`0x8c00f800`). Nunca rodaram no roteiro, mas agora também são atendidos pelo código
+  compilado. O teste confere os quatro na RAM.
+- **Erro explícito em vez de interpretar:** é a regra do projeto. O erro mostra o endereço e entra no registro.
+- **Instalações anteriores à IB08** (com as faixas do disco na pasta `disc`) precisam instalar de novo. Os saves não mudam.
+
+### 4. Comandos e resultados
+
+```
+ctest -E "<GPU>|builder_install"  -> 63 de 63
+ctest -R builder_install          -> 1 de 1
+ctest -R "<GPU>"                  -> 7 de 7
+```
+
+### 5. Comparação com a referência
+
+- `ib15_references` e `ib15_references_compiled`: as 40 linhas iguais.
+- `ib15_compiled_disc`: RAM, memória de vídeo e som iguais; `copies_in_ram=4`.
+- `ib15_product_roles`: o mapa do `Illbleed.exe` não tem objeto de validação. O mesmo teste reprova um mapa com
+  interpretador, um com biblioteca `legacy` e um sem o final próprio do jogo.
+
+### 6. Riscos e limitações
+
+- A varredura do disco não vê código comprimido nem montado na RAM por outra rotina. Só a campanha inteira confirma.
+  Se acontecer, o jogo para com o endereço no erro.
+- O mapa é conferido no build do MSVC. O compilador portátil do Builder usa as mesmas bibliotecas, sem essa conferência.
+- Quando o jogo pede para voltar ao menu do console, ele ainda termina com erro, como antes. Fica para a IB15.5.
+- Linux não foi testado (IB18). Revisão própria; o Codex não está disponível nesta conta.
+
+### 7. Dados privados não versionados
+
+Os mesmos da IB15.2, em `tmp/` ou na pasta de trabalho do Builder.
+
+### 8. Critérios de saída
+
+- [x] `Illbleed.exe` sem interpretador, provado pelo mapa do vinculador.
+- [x] Três testes negativos.
+- [x] Referências iguais e suíte completa sem falha.
+
+### 9. Próximos passos
+
+IB15.4: conferir o tempo por eventos contra as referências.

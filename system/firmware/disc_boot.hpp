@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "legacy/boot/boot_bus.hpp"
-#include "legacy/firmware/boot_firmware.hpp"
+#include "system/bus/boot_bus.hpp"
+#include "system/firmware/boot_firmware.hpp"
 #include "sh4/cpu.hpp"
 
 #include <array>

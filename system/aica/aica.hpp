@@ -4,7 +4,7 @@
 #include "aica_voice.hpp"
 #include "arm7.hpp"
 #include "ib/port/port.hpp"
-#include "legacy/boot/boot_bus.hpp"
+#include "system/bus/boot_bus.hpp"
 
 #include <array>
 #include <functional>

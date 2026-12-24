@@ -3,10 +3,11 @@
 // first drawn frame, compared with a paired Flycast reference capture.
 // Every input (entry capture, disc tracks, flash, reference frames and
 // event log) is a private local file; nothing from the game is embedded.
-#include "legacy/aica/aica.hpp"
-#include "legacy/boot/boot_bus.hpp"
-#include "legacy/firmware/boot_firmware.hpp"
-#include "legacy/pvr/pvr_render.hpp"
+#include "legacy/disc/gdi_disc.hpp"
+#include "system/aica/aica.hpp"
+#include "system/bus/boot_bus.hpp"
+#include "system/firmware/boot_firmware.hpp"
+#include "system/pvr/pvr_render.hpp"
 #include "sh4/image.hpp"
 
 #include <algorithm>
@@ -168,7 +169,7 @@ int main(int argc, char** argv) {
         ib::aica::Aica aica(bus.soundRam);
         bus.soundCpu = &aica;
         ib::legacy::BootFirmware firmware;
-        firmware.mountGdi(argv[2]);
+        ib::legacy::mountGdi(firmware, argv[2]);
         firmware.loadFlash(argv[3]);
         readExact(reference / "start.ram", bus.ram.data(), bus.ram.size());
         {

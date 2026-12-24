@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "legacy/aica/aica.hpp"
-#include "legacy/boot/boot_bus.hpp"
+#include "system/aica/aica.hpp"
+#include "system/bus/boot_bus.hpp"
 #include "ib/port/port.hpp"
-#include "legacy/firmware/boot_firmware.hpp"
+#include "system/firmware/boot_firmware.hpp"
 #include "sh4/cpu.hpp"
 
 #include <array>
@@ -32,10 +32,14 @@ struct CompiledImage {
 struct CodeCopy {
     uint32_t ram, image, length;
 };
-// The two interrupt routines of the USA edition (IB15 inventory): copied from
-// the boot file to the vector area, at 0x8c00f400 and 0x8c00fa00.
+// The USA edition copies code to the vector area (routine at 0x8c0df8a0): the
+// return routine at VBR (0x8c00f400) and the handlers of the general exceptions
+// (+0x100), TLB misses (+0x400) and interrupts (+0x600). IB15.3 report, section 3.
 inline const std::vector<CodeCopy>& usCodeCopies() {
-    static const std::vector<CodeCopy> copies{{0x8c00f400, 0x8c1045dc, 0x34}, {0x8c00fa00, 0x8c104580, 0x50}};
+    static const std::vector<CodeCopy> copies{{0x8c00f400, 0x8c1045dc, 0x34},
+                                              {0x8c00f500, 0x8c104548, 0x28},
+                                              {0x8c00f800, 0x8c104548, 0x28},
+                                              {0x8c00fa00, 0x8c104580, 0x50}};
     return copies;
 }
 
@@ -75,6 +79,8 @@ public:
 
     // Runs one compiled block, firmware call or interpreted instruction
     // (with its delay slot), then advances devices and time.
+    // The RAM at the copy still holds the boot file's routine.
+    bool copyIntact(const CodeCopy& copy);
     void step();
     std::string describe(const std::exception& error) const;
     // Video adapter: every field is read from the framebuffer registers and
@@ -104,9 +110,10 @@ private:
     std::unordered_map<uint64_t, uint16_t> stepCache_;
     unsigned blockSteps(unsigned image, const uint16_t* words, uint32_t count, uint32_t index);
     bool runOutsideImage();
-    bool copyIntact(const CodeCopy& copy);
-    // Anything not compiled runs on the IB03 interpreter and is counted.
+    // Validation: the IB03 interpreter, counted; product: an explicit error (IB15.3).
     void interpretFallback();
+    // Validation: raw GDI tracks; product: an explicit error (the game reads its installed files).
+    void openGdi(const std::filesystem::path& gdi);
 };
 
 } // namespace ib::boot

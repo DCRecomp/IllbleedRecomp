@@ -159,11 +159,11 @@ void generateArm7(const std::vector<uint32_t>& words, const fs::path& dir) {
     constexpr unsigned armPart = 2048;
     const auto total = static_cast<unsigned>(words.size());
     auto router = output(dir / "driver.cpp");
-    router << "#include \"legacy/aica/arm7.hpp\"\nnamespace ib::sound {\n";
+    router << "#include \"system/aica/arm7.hpp\"\nnamespace ib::sound {\n";
     for (unsigned first = 0; first < total; first += armPart) {
         const auto part = first / armPart;
         auto out = output(dir / ("driver_" + std::to_string(part) + ".cpp"));
-        out << "#include \"legacy/aica/arm7.hpp\"\nnamespace ib::sound {\nnamespace {\n"
+        out << "#include \"system/aica/arm7.hpp\"\nnamespace ib::sound {\nnamespace {\n"
                // One small function per word (its own stack frame); execute() is inlined into it.
                "template <std::uint32_t A, std::uint32_t I> IB_ARM_NOINLINE unsigned op(ib::aica::Arm7& c) { return c.execute(A, I); }\n}\n"
                "bool driver_" << part << "(ib::aica::Arm7& c, unsigned index, unsigned& cycles) {\nswitch (index) {\n";

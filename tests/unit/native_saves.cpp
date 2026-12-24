@@ -2,8 +2,8 @@
 // IB11: save store (recovery after a failed or torn write, integrity,
 // migration) and the memory card protocol through the Maple bus.
 #include "ib/save_store.hpp"
-#include "legacy/boot/boot_bus.hpp"
-#include "legacy/boot/vmu.hpp"
+#include "system/bus/boot_bus.hpp"
+#include "system/maple/vmu.hpp"
 
 #include <filesystem>
 #include <fstream>

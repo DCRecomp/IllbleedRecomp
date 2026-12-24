@@ -3,9 +3,9 @@
 
 #include "ib/event_queue.hpp"
 #include "ib/port/port.hpp"
-#include "legacy/boot/vmu.hpp"
-#include "legacy/pvr/pvr_render.hpp"
-#include "legacy/pvr/pvr_ta.hpp"
+#include "system/maple/vmu.hpp"
+#include "system/pvr/pvr_render.hpp"
+#include "system/pvr/pvr_ta.hpp"
 #include "sh4/cpu.hpp"
 
 #include <array>

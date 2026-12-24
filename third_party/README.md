@@ -20,7 +20,7 @@ Toda dependência de terceiros é registrada aqui com origem, licença, versão 
 
 ## Modelos de hardware
 
-O som do AICA (IB14, `legacy/aica/aica_voice.*`) usa dados públicos da Yamaha: tempos do envelope, ADPCM, altura
+O som do AICA (IB14, `system/aica/aica_voice.*`) usa dados públicos da Yamaha: tempos do envelope, ADPCM, altura
 e níveis. O filtro, o início do ataque e o monitor de envelope são modelos próprios. O Flycast (GPL-2.0) serve
 só como oráculo externo de comparação, e nenhum código dele foi copiado ou adaptado.
 

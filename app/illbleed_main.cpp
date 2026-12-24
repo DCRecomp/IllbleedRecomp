@@ -19,15 +19,14 @@
 #include "ib/sdl_audio.hpp"
 #include "ib/sdl_gamepads.hpp"
 #endif
-#include "legacy/aica/sound_driver.hpp"
-#include "legacy/boot/hybrid_machine.hpp"
+#include "system/aica/sound_driver.hpp"
+#include "system/machine/hybrid_machine.hpp"
 #include "sh4/image.hpp"
 #ifdef IB_HAS_VULKAN
 #include "ib/vulkan_backend.hpp"
 #include "ib/vulkan_present.hpp"
 #endif
-#include "legacy/firmware/gdi_disc.hpp"
-#include "legacy/pvr/pvr_render.hpp"
+#include "system/pvr/pvr_render.hpp"
 #include "bug_recorder.hpp"
 #include "settings_menu.hpp"
 
@@ -72,15 +71,12 @@ fs::path exeDir() {
     return fs::path(std::wstring(buffer, n)).parent_path();
 }
 
-// Disc provider of the installation: the extracted files (data\disc.index)
-// or, for installations made before IB08, the raw tracks in disc\.
+// Disc provider of the installation: the extracted files (data\disc.index).
+// Installations made before IB08 (raw tracks in disc\) must be installed again.
 std::unique_ptr<ib::port::DiscSource> openDisc(const fs::path& dir) {
     if (fs::exists(dir / "data" / "disc.index"))
         return std::make_unique<ib::port::FileTreeDisc>(dir / "data" / "files", ib::port::loadIndex(dir / "data" / "disc.index"));
-    if (fs::exists(dir / "disc"))
-        for (const auto& entry : fs::directory_iterator(dir / "disc"))
-            if (entry.path().extension() == ".gdi") return std::make_unique<ib::legacy::GdiDisc>(entry.path());
-    throw std::runtime_error("no game data in " + dir.string());
+    throw std::runtime_error("no game data in " + dir.string() + " (install the game again with Illbleed-Recompiler)");
 }
 
 void message(const std::string& text) {
@@ -320,12 +316,7 @@ int verify(const fs::path& dir, uint64_t budget) {
         if (drawn && !drawnField) drawnField = m.bus.fields;
         if (!soundField && m.aica.output.keyOns && m.aica.output.audibleFrames) soundField = m.bus.fields;
     }
-    const uint64_t armInterpreted = m.aica.cpu().interpreted;
-    const bool compiledOnly = m.interpreted == 0 && armInterpreted == 0;
-    if (!compiledOnly)
-        std::printf("verify failed: code outside the compiled images (sh4=%llu arm=%llu)\n",
-                    static_cast<unsigned long long>(m.interpreted), static_cast<unsigned long long>(armInterpreted));
-    const bool ok = drawn && soundField && compiledOnly;
+    const bool ok = drawn && soundField;
     if (ok)
         std::printf("verify ok: first drawn frame at field %llu, first sound at field %llu\n",
                     static_cast<unsigned long long>(drawnField), static_cast<unsigned long long>(soundField));
@@ -403,14 +394,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         uint64_t softwareFrames = 0; // frames Vulkan could not draw
         m.bus.onRender = [&](const ib::pvr::RenderStats& stats) {
             if (stats.fallbacks && !softwareFrames++) recorder.error("o Vulkan nao desenhou um quadro; usado o desenho por software");
-        };
-        // IB15: nothing should run outside the compiled code; the first time goes to the report.
-        uint64_t outsideCode = 0;
-        m.onInterpret = [&](uint32_t address, uint16_t) {
-            if (outsideCode++) return;
-            char text[80];
-            std::snprintf(text, sizeof text, "codigo fora do jogo compilado em 0x%08x", static_cast<unsigned>(address));
-            recorder.error(text);
         };
         uint64_t cardWrites = 0, quietFields = 0;
         Controls controls;

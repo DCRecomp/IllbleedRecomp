@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // IB14 synthetic audio checks: voice start and end events, levels, mixing,
 // loops, pitch, ADPCM decoding and the sample clock. No game data.
-#include "legacy/aica/aica.hpp"
+#include "system/aica/aica.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -5,7 +5,7 @@
 // The hash must not change when an optimisation only makes the code faster.
 #include "ib/port/file_disc.hpp"
 #include "ib/port/providers.hpp"
-#include "legacy/boot/hybrid_machine.hpp"
+#include "system/machine/hybrid_machine.hpp"
 #ifdef IB_HAS_VULKAN
 #include "ib/vulkan_backend.hpp"
 #endif

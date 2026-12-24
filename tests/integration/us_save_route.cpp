@@ -4,7 +4,7 @@
 // the files on the card and, optionally, periodic frames.
 #include "ib/port/providers.hpp"
 #include "ib/save_store.hpp"
-#include "legacy/boot/hybrid_machine.hpp"
+#include "system/machine/hybrid_machine.hpp"
 
 #include <cstdio>
 #include <filesystem>

@@ -2,8 +2,8 @@
 #include "hybrid_machine.hpp"
 
 #include "ib/port/providers.hpp"
-#include "legacy/firmware/disc_boot.hpp"
-#include "legacy/pvr/pvr_render.hpp"
+#include "system/firmware/disc_boot.hpp"
+#include "system/pvr/pvr_render.hpp"
 #include "sh4/image.hpp"
 #include "sh4/ops.hpp"
 
@@ -33,11 +33,6 @@ std::vector<uint8_t> readAll(const std::filesystem::path& path) {
     return data;
 }
 
-bool hasDelaySlot(uint16_t op) {
-    const uint16_t low = op & 0xf0ff, high = op & 0xf000, cond = op & 0xff00;
-    return op == 0x000b || op == 0x002b || low == 0x0003 || low == 0x0023 || low == 0x402b || low == 0x400b ||
-           high == 0xa000 || high == 0xb000 || cond == 0x8d00 || cond == 0x8f00;
-}
 }
 
 HybridMachine::HybridMachine(const Inputs& in)
@@ -45,7 +40,7 @@ HybridMachine::HybridMachine(const Inputs& in)
     bus.soundCpu = &aica;
     if (in.soundDriver) aica.cpu().setCompiled(in.soundDriver);
     if (in.disc) firmware.setDisc(*in.disc);
-    else firmware.mountGdi(in.gdi);
+    else openGdi(in.gdi);
     if (in.entry.empty()) {
         // Console clock in seconds since 1950-01-01, for the RTC and the flash settings.
         const port::HostClock host;
@@ -154,21 +149,6 @@ bool HybridMachine::runOutsideImage() {
         return bootstrap_.run(state, bus, region | 0x0c008000u, UINT32_MAX);
     }
     return false;
-}
-
-void HybridMachine::interpretFallback() {
-    auto s = state.step(bus);
-    interpretedPcs.insert(s.addr);
-    ++interpreted;
-    if (onInterpret) onInterpret(s.addr, s.opcode);
-    if (!s.illegal && hasDelaySlot(s.opcode)) {
-        // Interrupts are not accepted between a branch and its delay slot.
-        s = state.step(bus);
-        interpretedPcs.insert(s.addr);
-        ++interpreted;
-        if (onInterpret) onInterpret(s.addr, s.opcode);
-    }
-    if (s.illegal) throw std::runtime_error("illegal instruction outside the compiled image");
 }
 
 std::string HybridMachine::describe(const std::exception& error) const {

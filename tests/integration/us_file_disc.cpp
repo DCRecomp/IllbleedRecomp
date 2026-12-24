@@ -3,7 +3,7 @@
 // writes the disc index, then compares every sector of every data track read
 // through the native file provider with the raw tracks of the GDI.
 #include "ib/port/file_disc.hpp"
-#include "legacy/firmware/gdi_disc.hpp"
+#include "legacy/disc/gdi_disc.hpp"
 
 #include <cstring>
 #include <filesystem>

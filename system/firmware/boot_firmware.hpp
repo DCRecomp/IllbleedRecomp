@@ -16,9 +16,9 @@ namespace ib::legacy {
 // read from the user's local tracks. Time is measured in SH-4 clock cycles.
 class BootFirmware {
 public:
-    // Disc provider: a GDI owned by the firmware, or any provider owned by the caller.
-    void mountGdi(const std::filesystem::path& path);
+    // Disc provider owned by the caller, or (adoptDisc) by the firmware.
     void setDisc(port::DiscSource& disc);
+    void adoptDisc(std::unique_ptr<port::DiscSource> disc);
     port::DiscSource* disc() const { return disc_; }
     void loadFlash(const std::filesystem::path& path);
     void setFlash(std::vector<uint8_t> image);

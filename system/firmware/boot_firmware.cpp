@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 #include "boot_firmware.hpp"
-#include "gdi_disc.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -25,9 +24,9 @@ uint64_t readDelay(uint32_t sectors) {
 }
 }
 
-void BootFirmware::mountGdi(const std::filesystem::path& path) {
+void BootFirmware::adoptDisc(std::unique_ptr<port::DiscSource> disc) {
     if (status_ != idle) throw std::logic_error("disc command pending");
-    ownedDisc_ = std::make_unique<GdiDisc>(path);
+    ownedDisc_ = std::move(disc);
     setDisc(*ownedDisc_);
 }
 
