@@ -8,8 +8,9 @@
 | IB15.1 Referências com relógio fixo | feita (24/12/2026) |
 | IB15.2 Trechos interpretados viram C++ gerado na instalação | feita (24/12/2026) |
 | IB15.3 Produto e validação separados | feita (24/12/2026) |
-| IB15.4 Tempo por eventos | próxima |
-| IB15.5, IB15.5b e IB15.6 | a fazer |
+| IB15.4 Tempo por eventos | feita (24/12/2026) |
+| IB15.5 Serviços nativos com nome | próxima |
+| IB15.5b e IB15.6 | a fazer |
 
 **O que ainda falta no jogo:** desde a IB15.3, o `Illbleed.exe` não tem interpretador de processador. O código do jogo
 ainda fala com registradores do console atendidos por `system/`. A IB15.5 troca esses acessos por serviços com nome.
@@ -226,3 +227,60 @@ Os mesmos da IB15.2, em `tmp/` ou na pasta de trabalho do Builder.
 ### 9. Próximos passos
 
 IB15.4: conferir o tempo por eventos contra as referências.
+
+## IB15.4: tempo por eventos conferido
+
+### 1. Objetivo e escopo
+
+Imagem, som, controle e disco só precisam ser atualizados quando algo vai acontecer. O jogo já faz isso desde a 0.14.4.
+Faltava provar, contra uma medida independente, que esse atalho não muda o jogo. O escopo é essa prova.
+
+### 2. Arquivos alterados
+
+- `system/bus/boot_bus.hpp`: `deviceDeadline()`, a hora do próximo evento, para o teste ler e alterar. O jogo não usa.
+- `tests/integration/ib15_refs.cpp`: modo `everyblock`.
+- `tests/integration/CMakeLists.txt`: teste `ib15_events_every_block`.
+
+### 3. Evidências e decisões
+
+- O mesmo roteiro roda três vezes, por 1200 campos, na configuração do jogo:
+  1. com o tempo por eventos, como o jogador usa;
+  2. com os aparelhos atualizados depois de cada um dos 177.961.385 blocos, sem atalho nenhum;
+  3. com cada evento atrasado em 20.000 ciclos (0,1 ms). É o caso negativo.
+- A segunda tem de ser igual à primeira. A terceira tem de ser diferente.
+- **O custo de tempo por bloco continua o mesmo.** Trocar essa estimativa muda o jogo e é a IB15.5b.
+
+### 4. Comandos e resultados
+
+```
+ctest -R ib15_events_every_block  -> iguais: 20 de 20 linhas; com atraso: 20 de 20 diferentes
+ctest -E "<GPU>|builder_install"  -> 64 de 64
+ctest -R builder_install          -> 1 de 1
+ctest -R "<GPU>"                  -> 7 de 7
+```
+
+### 5. Comparação com a referência
+
+As 40 linhas de `ib15_references` e `ib15_references_compiled` continuam iguais.
+
+### 6. Riscos e limitações
+
+- A prova vale para os 1200 campos do roteiro. Outras partes do jogo podem usar aparelhos de outro jeito.
+- O teste não diz se o tempo é igual ao do Dreamcast real, que não foi medido.
+- Linux não foi testado (IB18). Revisão própria; o Codex não está disponível nesta conta.
+
+### 7. Dados privados não versionados
+
+Os mesmos da IB15.2, em `tmp/`.
+
+### 8. Critérios de saída
+
+- [x] Referências iguais.
+- [x] Atualizar os aparelhos a cada bloco dá o mesmo jogo.
+- [x] Um evento atrasado é detectado.
+- [x] Suíte completa sem falha.
+
+### 9. Próximos passos
+
+IB15.5: as funções do kit da SEGA que falam com os aparelhos passam a ser C++, e os outros acessos passam por serviços
+com nome.
