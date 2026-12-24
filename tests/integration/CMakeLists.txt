@@ -113,6 +113,24 @@ if(TARGET ib_game_image)
         set_tests_properties(us_event_order PROPERTIES TIMEOUT 600)
     endif()
 endif()
+# IB15.1: references of the whole route with a fixed console clock, to compare each later cut of IB15.
+set(IB_US_IB15_REFS "" CACHE FILEPATH "Referencias da IB15 (ib15_refs capture), arquivo privado")
+if(TARGET ib_game_image)
+    add_executable(ib15_refs ib15_refs.cpp)
+    target_link_libraries(ib15_refs PRIVATE ib_game_image ib_legacy_hybrid)
+    if(IB_US_GDI AND IB_US_FLASH)
+        # Without a file: two runs are equal and a press one poll later is detected.
+        add_test(NAME ib15_references_repeat
+                 COMMAND ib15_refs repeat "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}" 600 60)
+        set_tests_properties(ib15_references_repeat PROPERTIES TIMEOUT 600)
+        if(IB_US_IB15_REFS)
+            add_test(NAME ib15_references
+                     COMMAND ib15_refs check "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}"
+                             2400 60 "${IB_US_IB15_REFS}")
+            set_tests_properties(ib15_references PROPERTIES TIMEOUT 900)
+        endif()
+    endif()
+endif()
 # IB11: route with a memory card from the save store.
 if(TARGET ib_game_image)
     add_executable(ib_us_save_route us_save_route.cpp)
