@@ -468,7 +468,7 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
         const auto flash = flashStoreIn(folder / "inicio").load(), card = cardStoreIn(folder / "inicio").load();
         const uint64_t of = session.digests.size();
         const uint64_t from = std::min<uint64_t>(uint64_t(fromMinutes * 3600 / 1.001), of);
-        ib::native::GameSettings settings;
+        auto settings = ib::native::GameSettings::defaults(ib::native::Installation::load(dir).edition);
         if (fs::exists(dir / "configuracoes.toml")) settings.load(dir / "configuracoes.toml");
         auto disc = openDisc(dir);
         ib::boot::HybridMachine::Inputs in;
@@ -676,7 +676,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         // A raw flash.bin from earlier installations is migrated.
         // Player settings (configuracoes.toml) and the saves folder chosen at installation.
         const fs::path settingsFile = dir / "configuracoes.toml";
-        ib::native::GameSettings settings;
+        std::string badInstallation;
+        const auto installation = ib::native::Installation::load(dir, &badInstallation);
+        if (!badInstallation.empty()) message("instalacao.toml: valores ignorados:\n" + badInstallation);
+        auto settings = ib::native::GameSettings::defaults(installation.edition);
         if (!fs::exists(settingsFile)) settings.save(settingsFile);
         else if (const auto problems = settings.load(settingsFile); !problems.empty())
             message("configuracoes.toml: valores ignorados:\n" + problems);
@@ -871,6 +874,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             support.vulkanWindow = presenter != nullptr;
 #endif
             support.windowHeight = maxWindowHeight(window);
+            support.edition = installation.edition;
             menu.setSupport(support);
             if (std::exchange(startNotice, false)) recorder.endNotice();
             menu.open();

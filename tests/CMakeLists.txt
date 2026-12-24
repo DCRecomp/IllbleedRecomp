@@ -59,6 +59,12 @@ target_link_libraries(ib_system_contract_tests PRIVATE ib_legacy_boot)
 add_test(NAME system_contract COMMAND ib_system_contract_tests)
 add_executable(ib_recomp_sites_tests unit/recomp_sites.cpp)
 add_test(NAME recomp_sites COMMAND ib_recomp_sites_tests $<TARGET_FILE:ib-recomp> "${CMAKE_CURRENT_BINARY_DIR}/recomp-sites")
+# IB17.0: what an installation over another keeps and changes.
+if(WIN32)
+    add_executable(ib_builder_choices_tests unit/builder_choices.cpp)
+    target_link_libraries(ib_builder_choices_tests PRIVATE ib_builder_core)
+    add_test(NAME builder_choices COMMAND ib_builder_choices_tests "${CMAKE_CURRENT_BINARY_DIR}/builder-choices")
+endif()
 # IB16.3: the static search for device accesses, on an invented program.
 find_package(Python3 3.11 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

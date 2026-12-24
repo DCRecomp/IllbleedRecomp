@@ -10,6 +10,22 @@
 
 namespace ib::native {
 
+// IB17.0: one game, two profiles. The edition only chooses the defaults of the settings the player never
+// touched; it never changes the rules of the game, the saves or a value already in configuracoes.toml.
+enum class Edition { Original, Remastered };
+
+// What the Builder chose for the installation (instalacao.toml). Only the Builder writes it.
+struct Installation {
+    bool documents = false;                // saves in Documents\DC-Recomp\Illbleed\saves, else in the game folder
+    Edition edition = Edition::Original;   // also when the file is older than the editions
+
+    bool operator==(const Installation&) const = default;
+    // Missing file or keys keep the defaults above; `problem` receives a value that could not be read.
+    static Installation load(const std::filesystem::path& gameDir, std::string* problem = nullptr);
+    static Installation parse(const std::string& text, std::string* problem = nullptr);
+    std::string text() const;
+};
+
 struct GameSettings {
     enum class Window { Windowed, Fullscreen, Borderless };
     // [tela]
@@ -26,6 +42,10 @@ struct GameSettings {
     bool mute = false;
     // [controles]
     int deadZone = 24;       // analog stick, % of the travel that is ignored: 5..60
+
+    static GameSettings defaults(Edition edition);
+    // The picture as the edition starts with it; window mode, renderer, sound and controls stay.
+    void usePictureOf(Edition edition);
 
     static constexpr int kWindowHeights[] = {480, 720, 960, 1200, 1440};
     // The largest offered height that is not above `wanted` or `available` (480 at least).

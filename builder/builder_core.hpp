@@ -11,6 +11,8 @@
 //   Illbleed\     installed game (Illbleed.exe, data\ with the disc files and index, save\)
 //   .ib-build\    work: generated C++, staging and builder.log
 // CMake build tree: %LOCALAPPDATA%\IllbleedRecomp\build\<hash of out> (short path for MSVC).
+#include "ib/game_settings.hpp"
+
 #include <atomic>
 #include <filesystem>
 #include <functional>
@@ -30,6 +32,8 @@ struct Request {
     // Where the game keeps its saves (instalacao.toml in the package): Keep leaves
     // the choice of an existing installation (the save\ folder of the game when new).
     enum class Saves { Keep, Install, Documents } saves = Saves::Keep;
+    // The edition (instalacao.toml): Keep leaves the one of an existing installation, Original when new.
+    enum class Edition { Keep, Original, Remastered } edition = Edition::Keep;
     // Portable toolchain (Zig, CMake and Ninja downloaded once to the user cache)
     // instead of Visual Studio.
     bool portableCompiler = false;
@@ -57,5 +61,8 @@ struct Result {
 };
 
 Result build(const Request& request, const Callbacks& callbacks);
+
+// What the installation of this request records: the choices made now, over the ones of `installed`.
+native::Installation installationFor(const Request& request, const std::filesystem::path& installed);
 
 } // namespace ib::builder

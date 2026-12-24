@@ -25,6 +25,7 @@ public:
         bool vulkanRender = true;  // the game is drawn by Vulkan
         bool vulkanWindow = true;  // the window is shown by Vulkan
         int windowHeight = 1 << 30; // largest window picture that fits the monitor
+        native::Edition edition = native::Edition::Original; // whose defaults the Video page restores
     };
     void setSupport(const Support& support) { support_ = support; }
 

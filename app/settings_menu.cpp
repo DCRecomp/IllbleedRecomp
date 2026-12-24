@@ -165,6 +165,12 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
                             self->settings_.vulkan = !self->settings_.vulkan;
                             self->settingsDirty_ = true;
                         }});
+        list.push_back({support_.edition == native::Edition::Remastered ? L(L"Usar os padrões da Remastered", L"Use the Remastered defaults")
+                                                                        : L(L"Usar os padrões da Original", L"Use the Original defaults"),
+                        L"", nullptr, [self] {
+                            self->settings_.usePictureOf(self->support_.edition);
+                            self->settingsDirty_ = true;
+                        }});
         back(Page::Main);
         break;
     }

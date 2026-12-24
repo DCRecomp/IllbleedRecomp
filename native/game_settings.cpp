@@ -55,6 +55,56 @@ std::string windowSizeText(int height) { return std::to_string(height * 4 / 3) +
 
 } // namespace
 
+Installation Installation::parse(const std::string& text, std::string* problem) {
+    Installation out;
+    const auto values = readToml(text);
+    if (auto it = values.find("saves"); it != values.end()) {
+        if (it->second == "documentos") out.documents = true;
+        else if (it->second != "instalacao" && problem) *problem += "saves: " + it->second + "\n";
+    }
+    if (auto it = values.find("edicao"); it != values.end()) {
+        if (it->second == "remastered") out.edition = Edition::Remastered;
+        else if (it->second != "original" && problem) *problem += "edicao: " + it->second + "\n";
+    }
+    return out;
+}
+
+Installation Installation::load(const std::filesystem::path& gameDir, std::string* problem) {
+    std::ifstream in(gameDir / "instalacao.toml", std::ios::binary);
+    if (!in) return {};
+    return parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), problem);
+}
+
+std::string Installation::text() const {
+    std::ostringstream out;
+    out << "# Illbleed: escolhas da instalacao (para mudar, instale de novo por cima)\n"
+        << "# onde ficam os saves: \"instalacao\" = pasta save do jogo;\n"
+        << "# \"documentos\" = Documentos\\DC-Recomp\\Illbleed\\saves\n"
+        << "saves = \"" << (documents ? "documentos" : "instalacao") << "\"\n"
+        << "# original ou remastered: so muda os padroes das configuracoes\n"
+        << "edicao = \"" << (edition == Edition::Remastered ? "remastered" : "original") << "\"\n";
+    return out.str();
+}
+
+GameSettings GameSettings::defaults(Edition edition) {
+    GameSettings s;
+    if (edition == Edition::Remastered) {
+        s.scale = 2;
+        s.windowHeight = 960;
+    }
+    return s;
+}
+
+void GameSettings::usePictureOf(Edition edition) {
+    GameSettings s = defaults(edition);
+    s.window = window;
+    s.vulkan = vulkan;
+    s.mute = mute;
+    s.volume = volume;
+    s.deadZone = deadZone;
+    *this = s;
+}
+
 int GameSettings::fitWindowHeight(int wanted, int available) {
     int best = kWindowHeights[0];
     for (int h : kWindowHeights)
@@ -174,21 +224,15 @@ bool GameSettings::save(const std::filesystem::path& file) const {
 }
 
 std::filesystem::path savesFolder(const std::filesystem::path& gameDir) {
-    std::ifstream in(gameDir / "instalacao.toml", std::ios::binary);
-    if (in) {
-        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        const auto values = readToml(text);
-        auto it = values.find("saves");
-        if (it != values.end() && it->second == "documentos") {
+    if (Installation::load(gameDir).documents) {
 #ifdef _WIN32
-            PWSTR documents = nullptr;
-            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &documents))) {
-                std::filesystem::path p = std::filesystem::path(documents) / "DC-Recomp" / "Illbleed" / "saves";
-                CoTaskMemFree(documents);
-                return p;
-            }
-#endif
+        PWSTR documents = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &documents))) {
+            std::filesystem::path p = std::filesystem::path(documents) / "DC-Recomp" / "Illbleed" / "saves";
+            CoTaskMemFree(documents);
+            return p;
         }
+#endif
     }
     return gameDir / "save";
 }
