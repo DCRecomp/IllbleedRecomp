@@ -60,7 +60,7 @@ target_compile_features(ib_native_diagnostics PUBLIC cxx_std_20)
 target_link_libraries(ib_native_diagnostics PUBLIC ib_port)
 
 # Controls (IB10): bindings, dead zones and the SDL3 gamepad layer.
-add_library(ib_native_controls STATIC input_map.cpp)
+add_library(ib_native_controls STATIC input_map.cpp options_line.cpp)
 target_include_directories(ib_native_controls PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(ib_native_controls PUBLIC cxx_std_20)
 target_link_libraries(ib_native_controls PUBLIC ib_port)

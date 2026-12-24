@@ -21,6 +21,7 @@
 #include "ib/port/providers.hpp"
 #include "ib/input_map.hpp"
 #include "ib/game_settings.hpp"
+#include "ib/options_line.hpp"
 #include "ib/picture_area.hpp"
 #include "ib/save_store.hpp"
 #ifdef IB_HAS_SDL3
@@ -708,14 +709,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         ib::native::render::VulkanBackend vulkan;
         if (settings.vulkan && args.find(L"--software") == std::wstring::npos && vulkan.available()) useVulkan = true;
 #endif
+        ib::native::OptionsLine optionsLine; // before the machine for the same reason
         ib::boot::HybridMachine m(in);
         m.bus.vmu = &card;
 #ifdef IB_HAS_VULKAN
         if (useVulkan) m.bus.renderBackend = &vulkan;
 #endif
         m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4)); // internal resolution
+        m.bus.editRender = [&]() -> ib::pvr::RenderEdit {
+            if (!settings.optionsLine) return {};
+            return [&optionsLine, look = optionsLine.look()](ib::native::render::RenderList& list) {
+                optionsLine.shown(ib::native::OptionsLine::draw(list, look));
+            };
+        };
         uint64_t softwareFrames = 0; // frames Vulkan could not draw
         m.bus.onRender = [&](const ib::pvr::RenderStats& stats) {
+            if (stats.fallbacks) optionsLine.shown(false); // the software picture has no added line
             if (stats.fallbacks && !softwareFrames++) recorder.error("o Vulkan nao desenhou um quadro; usado o desenho por software");
         };
         std::optional<ib::app::FileLock> sessionLock; // the monitor sees that the game is open
@@ -739,6 +748,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         ib::port::FunctionPad pad([&] {
             ++polls;
             lastPoll = route ? route->at(polls) : controls.poll();
+            // PC SETTINGS in the game's OPTIONS screen (IB17.2). A recording keeps what the game received.
+            if (settings.optionsLine) lastPoll = optionsLine.filter(lastPoll, ib::native::OptionsLine::screenIn(m.bus.ram));
             if (session) session->poll(lastPoll);
             return lastPoll;
         });
@@ -896,6 +907,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 for (UINT vk : presses)
                     if (vk == VK_ESCAPE || vk == VK_F1 || vk == VK_F10) openMenu();
                 if (pressed(ib::native::PadInput::Back)) openMenu();
+                if (optionsLine.takeOpen() && !menu.isOpen()) openMenu();
                 lastPad = pad;
                 return;
             }

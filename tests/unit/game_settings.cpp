@@ -31,6 +31,7 @@ void testFile() {
     s.stretch = true;
     s.windowHeight = 1200;
     s.deadZone = 35;
+    s.optionsLine = true;
     GameSettings back;
     check(back.parse(s.text()) && back == s, "text() and parse() round trip");
     check(s.text().find("tamanho = \"1600x1200\"") != std::string::npos, "size is written as width x height");
@@ -71,6 +72,7 @@ void testEditions() {
     check(GameSettings::defaults(Edition::Original) == GameSettings{}, "the Original edition keeps the defaults");
     const auto better = GameSettings::defaults(Edition::Remastered);
     check(better.scale == 2 && better.windowHeight == 960, "the Remastered edition starts with a sharper picture");
+    check(better.optionsLine && !GameSettings{}.optionsLine, "the OPTIONS line starts on only in the Remastered edition");
     // Changing the edition changes nothing that is already in the player's file.
     GameSettings mine;
     mine.volume = 30;
@@ -218,7 +220,7 @@ void testMenu() {
         f.menu.setSupport({false, false, 1000});
         f.enter(L"Video");
         const GameSettings before = f.settings;
-        for (const wchar_t* row : {L"VSync", L"Picture scaling", L"Internal resolution"}) {
+        for (const wchar_t* row : {L"VSync", L"Picture scaling", L"Internal resolution", L"PC SETTINGS in the OPTIONS menu"}) {
             f.go(row);
             f.menu.press(MenuKey::Right);
             check(f.value(row) == L"Vulkan only", "shown as Vulkan only");

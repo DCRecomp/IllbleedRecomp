@@ -56,6 +56,9 @@ public:
     std::function<void(const pvr::RenderStats&)> onRender;
     // Display list of each frame before it is rendered (IB13 comparisons).
     std::function<void(const pvr::DisplayList&)> onDisplayList;
+    // Asked at each STARTRENDER for a change to that frame's command list (IB17); the change itself can run
+    // on the render thread. Unset or empty: the console's frame.
+    std::function<pvr::RenderEdit()> editRender;
     // Renderer of the command list; unset or failing frames use the software model.
     native::render::Backend* renderBackend = nullptr;
     // Render beside the CPU: the frame is drawn on another thread from a copy

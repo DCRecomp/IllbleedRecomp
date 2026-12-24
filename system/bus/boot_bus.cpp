@@ -604,13 +604,14 @@ void BootBus::startRender() {
     auto list = ta_.take();
     ta_.init();
     if (onDisplayList) onDisplayList(list);
+    pvr::RenderEdit edit = editRender ? editRender() : pvr::RenderEdit{};
     schedule(4096 + 450000, evRenderDone);
     if (!asyncRender) {
         const auto started = std::chrono::steady_clock::now();
         const auto read = [this](uint32_t r) { return holly(r); };
         std::vector<uint32_t> pixels, high;
         const unsigned scale = renderScale.load();
-        const auto stats = pvr::renderPixels(list, read, vram, renderBackend, pixels, scale, &high);
+        const auto stats = pvr::renderPixels(list, read, vram, renderBackend, pixels, scale, &high, edit);
         pvr::writeFrame(read, vram, pixels, stats);
         std::fill(vramDirty_.begin(), vramDirty_.end(), uint8_t(1));
         keepHigh(high, stats, scale, read);
@@ -633,9 +634,9 @@ void BootBus::startRender() {
     renderAnywhere_ = !pvr::frameWriteRange(regs, size, renderFirst_, renderLast_);
     renderJobScale_ = renderScale.load();
     renderPending_ = true;
-    renderJob_ = std::async(std::launch::async, [this, regs, list = std::move(list)] {
+    renderJob_ = std::async(std::launch::async, [this, regs, list = std::move(list), edit = std::move(edit)] {
         const auto started = std::chrono::steady_clock::now();
-        renderStats_ = pvr::renderPixels(list, regs, renderVram_, renderBackend, renderPixels_, renderJobScale_, &renderHigh_);
+        renderStats_ = pvr::renderPixels(list, regs, renderVram_, renderBackend, renderPixels_, renderJobScale_, &renderHigh_, edit);
         renderJobSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     });
 }

@@ -108,6 +108,17 @@
       "defaults": { "tela/suave": "true" }
     },
     {
+      "id": "optionsLine",
+      "label": "PC SETTINGS in the OPTIONS menu",
+      "group": "Video",
+      "help": "Adds a line to the game's own OPTIONS screen that opens the PC settings. Vulkan only.",
+      "choices": [
+        { "label": "On", "set": { "tela/linha_opcoes": "true" } },
+        { "label": "Off", "set": { "tela/linha_opcoes": "false" } }
+      ],
+      "defaults": { "tela/linha_opcoes": "false" }
+    },
+    {
       "id": "resolution",
       "label": "Internal resolution",
       "group": "Video",

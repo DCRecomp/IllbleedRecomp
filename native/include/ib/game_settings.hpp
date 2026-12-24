@@ -33,6 +33,7 @@ struct GameSettings {
     bool vsync = false;      // wait for the monitor (FIFO) instead of mailbox
     bool smooth = true;      // linear scaling of the picture
     bool stretch = false;    // fill the window instead of keeping 4:3
+    bool optionsLine = false; // "PC SETTINGS" in the game's OPTIONS screen (IB17.2), Vulkan only
     int windowHeight = 480;  // picture height of the window modes, one of kWindowHeights (width = 4/3)
     // [render]
     bool vulkan = true;      // Vulkan when available, software otherwise
