@@ -137,7 +137,14 @@ if(TARGET ib_game_image)
             add_test(NAME ib15_references_compiled
                      COMMAND ib15_refs check "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}"
                              2400 60 "${IB_US_IB15_REFS}")
-            set_tests_properties(ib15_references_compiled PROPERTIES TIMEOUT 900 ENVIRONMENT "IB_COMPILED=1")
+            set_tests_properties(ib15_references_compiled PROPERTIES TIMEOUT 900 ENVIRONMENT "IB_COMPILED=1"
+                                 PASS_REGULAR_EXPRESSION "native_sdk_calls=[1-9].*outside_services=0.*references ok")
+            # IB15.5: and with the SDK's hardware functions as the disc has them, not the C++ ones.
+            add_test(NAME ib15_references_disc_sdk
+                     COMMAND ib15_refs check "${PROJECT_SOURCE_DIR}/config/ib06_route_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}"
+                             2400 60 "${IB_US_IB15_REFS}")
+            set_tests_properties(ib15_references_disc_sdk PROPERTIES TIMEOUT 900 ENVIRONMENT "IB_COMPILED=1;IB15_SDK_SKIP=all"
+                                 PASS_REGULAR_EXPRESSION "native_sdk_calls=0 .*references ok")
         endif()
     endif()
 endif()
@@ -241,4 +248,14 @@ if(TARGET ib_game_image)
                              ENVIRONMENT "IB_COMPILED=1;IB_RENDER_BACKEND=vulkan;IB_ASYNC_RENDER=1"
                              PASS_REGULAR_EXPRESSION "render_backend=vulkan fallbacks=0.*route ok")
     endif()
+endif()
+# IB15.5 validation tools, built on request: the native sites tables (ib15_probe) and the block
+# counts and traces of the SDK functions replaced by C++.
+if(TARGET ib_game_image_sites)
+    add_executable(ib15_probe EXCLUDE_FROM_ALL ib15_probe.cpp)
+    target_link_libraries(ib15_probe PRIVATE ib_game_image_sites ib_boot_image_sites ib_sound_driver ib_legacy_hybrid)
+    foreach(_tool ib15_fncount ib15_fntrace ib15_g2trace)
+        add_executable(${_tool} EXCLUDE_FROM_ALL ${_tool}.cpp)
+        target_link_libraries(${_tool} PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid)
+    endforeach()
 endif()

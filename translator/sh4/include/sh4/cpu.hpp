@@ -82,6 +82,7 @@ struct Sh4State {
 
     uint32_t pc = 0;
     uint32_t pr = 0;
+    uint32_t site = 0; // IB15 probe build: the instruction of the current memory access (IB_SITE)
     uint32_t sr = kSrMD | kSrRB | kSrBL | (0xFu << 4); // 0x700000F0 (reset)
     uint32_t fpscr = 0x00040001; // DN=1, RM=01 (para zero); PR=SZ=FR=0
 

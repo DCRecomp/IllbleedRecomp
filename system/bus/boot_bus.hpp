@@ -12,6 +12,7 @@
 #include <atomic>
 #include <functional>
 #include <future>
+#include <stdexcept>
 #include <vector>
 
 namespace ib::boot {
@@ -76,6 +77,39 @@ public:
         return highValid_ && high_.address == (address & 0x7fffff) ? &high_ : nullptr;
     }
     void finishRender(unsigned reason = 0);
+    // Native timer service (IB15, the SDK's timer functions): channel 0 counting down from
+    // 0xffffffff at the CPU clock / 256, as the SDK sets it up.
+    void timerStartChannel0();
+    uint32_t timerCount0();
+    uint8_t timerStartBits() { runTimers(); return timerStart_; }
+    // Native G2 service (IB15, the SDK's G2 functions): the FIFO status the SDK polls and the
+    // suspend flag of each G2 DMA channel.
+    uint32_t sbFifoStatus() { return holly(0x005f688c); }
+    uint32_t g2DmaStatus(unsigned channel) { return holly(0x005f7800 + (channel & 3) * 0x20 + 0x18); }
+    void g2Protection(uint32_t value) { holly(0x005f78bc) = value; calmUntil_ = 0; }
+    // Native Maple service (IB15, the SDK's Maple driver): the values its registers held, the
+    // start of a transfer of the frame list at an address, and whether one is running.
+    void mapleSet(uint32_t offset, uint32_t value) { holly(0x005f6c00 + offset) = value; calmUntil_ = 0; }
+    uint32_t mapleStatus() { return holly(0x005f6c18); }
+    void mapleTransfer(uint32_t frames);
+    void g2DmaEnable(unsigned channel, uint32_t value) { holly(0x005f7800 + (channel & 3) * 0x20 + 0x14) = value; calmUntil_ = 0; }
+    // Starts a G2 DMA transfer with the values the SDK writes, in its order (enable off, the
+    // G2 address, the system address, the length, the direction, the trigger select, enable on,
+    // start); the transfer itself is the same as before.
+    void g2DmaStart(unsigned channel, uint32_t g2Address, uint32_t systemAddress, uint32_t length, uint32_t direction,
+                    uint32_t trigger);
+    // Native sound area service (IB15, the SDK's G2 copies): the sound RAM, the sound registers,
+    // the clock and the bus probes of the G2 area, by G2 address (0x00600000-0x01ffffff).
+    uint32_t soundAreaRead(uint32_t address, unsigned width);
+    void soundAreaWrite(uint32_t address, unsigned width, uint32_t value);
+    // Native interrupt status (IB15): SB_ISTNRM as read, and the acknowledge of bits.
+    uint32_t irqNormalStatus();
+    void irqAcknowledge(uint32_t bits);
+    void g2DmaSuspend(unsigned channel, uint32_t value) {
+        if (channel > 3) throw std::runtime_error("G2 DMA channel out of range");
+        holly(0x005f7800 + channel * 0x20 + 0x1c) = value;
+        calmUntil_ = 0;
+    }
     // Why the CPU waited for a render in flight (0 other, 1 next render,
     // 2 field start, 3 CPU access to the target) and the host time waited.
     std::array<uint64_t, 4> renderJoins{};
@@ -88,6 +122,17 @@ public:
     VmuDevice* vmu = nullptr;
     // Diagnostic trace of register accesses (kind 1 read, 2 write).
     std::function<void(unsigned kind, unsigned width, uint32_t address, uint32_t value)> onAccess;
+    // Validation probe (IB15.5): onAccess also sees VRAM, the TA, the sound RAM and the store queues.
+    bool traceAll = false;
+    // Hardware contract (IB15.5): compiled game code (guestAccess, set by the machine while it
+    // runs) reaches the devices only through native service sites (serviceRead/serviceWrite). With
+    // strictContract (the tests) a device access outside them is an explicit error; without it (the
+    // game) it is served and counted, and `outside` holds the last one for the log.
+    struct Outside { uint32_t address = 0; unsigned width = 0; bool writing = false; };
+    Outside outside;
+    bool strictContract = false;
+    bool guestAccess = false;
+    uint64_t outsideContract = 0;
     // Event trace (IB09): CPU cycle and the Holly interrupt bits that rose.
     struct TraceEntry { uint64_t cycle; uint32_t bits; bool operator==(const TraceEntry&) const = default; };
     std::vector<TraceEntry>* trace = nullptr;
@@ -98,6 +143,11 @@ public:
     void write8(uint32_t a, uint8_t v) override;
     void write16(uint32_t a, uint16_t v) override;
     void write32(uint32_t a, uint32_t v) override;
+    // IB15: the game's device accesses compiled as native service operations (services.hpp).
+    // The address must belong to the service; these are the product's only way to the devices.
+    uint32_t serviceRead(uint32_t id, unsigned width, uint32_t addr) override;
+    void serviceWrite(uint32_t id, unsigned width, uint32_t addr, uint32_t value) override;
+    uint64_t serviceCalls = 0;
 
     void prefetch(uint32_t a);
     // Advances time and the devices after each compiled block. Nothing can happen
@@ -166,6 +216,8 @@ private:
     std::array<uint32_t, 8> taUnit_{};
     unsigned taWords_ = 0;
 
+    void contract(uint32_t a, unsigned width, bool writing);
+    void serviceContract(uint32_t id, uint32_t a, unsigned width, bool writing);
     uint32_t traceRead(uint32_t a, unsigned width);
     void traceWrite(uint32_t a, unsigned width, uint32_t v);
     uint32_t read(uint32_t a, unsigned width);

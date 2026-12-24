@@ -52,6 +52,8 @@ HybridMachine::HybridMachine(const Inputs& in)
         legacy::prepareDiscBoot(bus, firmware, state, aica);
         state.on_cache = cacheOperation;
         activeBus = &bus;
+        bus.strictContract = in.strictContract; // after the native boot preparation
+        if (in.sdk) in.sdk(*this);
         return;
     }
     firmware.loadFlash(in.flash);
@@ -82,6 +84,8 @@ HybridMachine::HybridMachine(const Inputs& in)
     state.mach = r[20]; state.macl = r[21]; state.fpul = r[23]; state.ssr = r[41]; state.spc = r[42];
     state.on_cache = cacheOperation;
     activeBus = &bus;
+    bus.strictContract = in.strictContract;
+    if (in.sdk) in.sdk(*this);
 }
 
 HybridMachine::~HybridMachine() {
@@ -92,11 +96,62 @@ void HybridMachine::step() {
     recent_[blocks % recent_.size()] = state.pc;
     ++blocks;
     if (state.pc == 0xac010000u) entered_ = true; // the game entry: the bootstrap is over
+    if (onBlock) onBlock(state.pc);
     const auto base = (state.pc & 0xe0000000u) | 0x0c010000u;
     outsideSteps_ = 1;
-    if (!image::runBlock(state, bus, base) && !firmware.dispatch(state, bus) && !runOutsideImage()) interpretFallback();
+    const uint32_t word = ((state.pc & 0x1fffffffu) - 0x0c010000u) / 2;
+    if (word < native_.size() && !(state.pc & 1) && native_[word]) {
+        state.site = 0; // validation probe: accesses of native functions belong to no instruction
+        outsideSteps_ = native_[word](*this);
+        ++nativeCalls;
+    } else {
+        // IB15.5: device accesses of the compiled game code must be native service sites;
+        // native code (firmware calls, SDK functions, device ticks) uses the bus directly.
+        const uint32_t pc = state.pc;
+        const uint64_t before = bus.outsideContract;
+        bus.guestAccess = true;
+        const bool compiled = image::runBlock(state, bus, base);
+        bus.guestAccess = false;
+        if (!compiled && !firmware.dispatch(state, bus)) {
+            bus.guestAccess = true;
+            const bool outside = runOutsideImage();
+            bus.guestAccess = false;
+            if (!outside) interpretFallback();
+        }
+        if (bus.outsideContract != before) noteOutside(pc);
+    }
     bus.tick(state, kBlockCycles * outsideSteps_);
     firmware.advance(bus, kBlockCycles * outsideSteps_);
+}
+
+void HybridMachine::noteOutside(uint32_t block) {
+    if (outsideAccesses.size() >= 64) return;
+    for (const auto& known : outsideAccesses) if (known.block == block) return;
+    outsideAccesses.push_back({block, bus.outside});
+}
+
+void HybridMachine::boundary(uint32_t next, bool report) {
+    state.pc = next;
+    if (report && onBlock) onBlock(next); // validation: the same block sequence as the compiled code
+    ++blocks;
+    bus.tick(state, kBlockCycles);
+    firmware.advance(bus, kBlockCycles);
+    while (state.pc != next) step(); // the interrupt handler, until its rte comes back here
+}
+
+void HybridMachine::callGuest(uint32_t target, uint32_t back) {
+    const uint32_t sp = state.r[15];
+    state.pr = back;
+    boundary(target, false); // step() reports the callee's first block
+    while (state.pc != back || state.r[15] != sp) step();
+    if (onBlock) onBlock(back); // the caller's next block
+}
+
+void HybridMachine::replace(uint32_t address, NativeFunction function) {
+    const uint32_t word = ((address & 0x1fffffffu) - 0x0c010000u) / 2;
+    if (word >= image::wordCount) throw std::runtime_error("native function outside the compiled image");
+    if (native_.size() < image::wordCount) native_.resize(image::wordCount, nullptr);
+    native_[word] = function;
 }
 
 bool HybridMachine::copyIntact(const CodeCopy& c) {

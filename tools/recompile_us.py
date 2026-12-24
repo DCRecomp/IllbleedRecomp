@@ -21,7 +21,8 @@ def verified(path, expected, name):
 
 
 def generate(image, ip, driver, compiler, destination):
-    manifest = Path(__file__).resolve().parents[1] / "config" / "illbleed_us.toml"
+    config = Path(__file__).resolve().parents[1] / "config"
+    manifest = config / "illbleed_us.toml"
     identity = tomllib.loads(manifest.read_text(encoding="utf-8-sig"))["input"]
     if destination.exists():
         raise ValueError(f"Output already exists: {destination}")
@@ -39,8 +40,10 @@ def generate(image, ip, driver, compiler, destination):
         sound.write_bytes(verified(driver, DRIVER_SHA256, "AMAZON/MANATEE.DRV")[32:])  # without the "SDRV" header
         generated = stage / "cpp"
         tool = compiler.resolve()
-        subprocess.run([tool, source, generated], check=True)
-        subprocess.run([tool, "--namespace", "ib::bootimage", bootstrap, generated / "boot"], check=True)
+        # The device accesses become native service calls (tables without game data).
+        subprocess.run([tool, "--sites", config / "ib15_sites_main_us.tsv", "8c010000", source, generated], check=True)
+        subprocess.run([tool, "--sites", config / "ib15_sites_boot_us.tsv", "8c008000",
+                        "--namespace", "ib::bootimage", bootstrap, generated / "boot"], check=True)
         subprocess.run([tool, "--arm7", sound, generated / "sound"], check=True)
         (generated / "input.sha256").write_text(digest + "\n", encoding="ascii")
         generated.rename(destination)

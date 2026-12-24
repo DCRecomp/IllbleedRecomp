@@ -44,8 +44,8 @@ fim, com o pacote final. Assim uma só gravação vale para as duas edições, p
 
 ## 3. IB15: remoção do legado
 
-**Desde a IB15.3:** tudo o que o jogo executa é C++ gerado e o `Illbleed.exe` não tem interpretador. Falta trocar as
-funções do kit da SEGA e os acessos a aparelhos por serviços com nome (IB15.5).
+**Desde a IB15.5:** tudo o que o jogo executa é C++, o `Illbleed.exe` não tem interpretador e o jogo fala com os aparelhos
+só por serviços com nome ou por funções em C++. Falta o ritmo do parque (IB15.5b) e o fechamento (IB15.6).
 
 | ID | Entrega | Portão |
 |---|---|---|

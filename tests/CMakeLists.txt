@@ -53,6 +53,13 @@ add_executable(ib_audio_synthesis_tests unit/audio_synthesis.cpp)
 target_link_libraries(ib_audio_synthesis_tests PRIVATE ib_legacy_boot)
 add_test(NAME audio_synthesis COMMAND ib_audio_synthesis_tests)
 
+# IB15.5: the native services contract, and the translator's native sites (synthetic image).
+add_executable(ib_system_contract_tests unit/system_contract.cpp)
+target_link_libraries(ib_system_contract_tests PRIVATE ib_legacy_boot)
+add_test(NAME system_contract COMMAND ib_system_contract_tests)
+add_executable(ib_recomp_sites_tests unit/recomp_sites.cpp)
+add_test(NAME recomp_sites COMMAND ib_recomp_sites_tests $<TARGET_FILE:ib-recomp> "${CMAKE_CURRENT_BINARY_DIR}/recomp-sites")
+
 add_executable(ib_port_boundaries_tests unit/port_boundaries.cpp)
 target_link_libraries(ib_port_boundaries_tests PRIVATE ib_legacy_boot ib_port)
 add_test(NAME port_boundaries COMMAND ib_port_boundaries_tests)

@@ -428,7 +428,51 @@ bool emitIntegerOperation(std::ostream& source, const InstrInfo& info, uint16_t 
     }
 }
 
+namespace {
+void emitOperation(std::ostream& source, uint16_t opcode, std::uint32_t pc, bool delaySlot, bool mapped);
+}
+
+// IB15: each instruction of the image that reaches the bus is marked with IB_SITE(address).
+// The macro is empty in the game; a probe build records the exact instruction of each
+// device access with it.
+namespace {
+std::map<std::uint32_t, std::uint32_t> nativeSites;
+
+// The single bus access of a listed instruction becomes the service call with its id.
+std::string toService(const std::string& text, std::uint32_t id, std::uint32_t pc) {
+    static const std::pair<const char*, const char*> calls[] = {
+        {"bus.load8(", "1, "}, {"bus.load16(", "2, "}, {"bus.load32(", "4, "},
+        {"bus.store8(", "1, "}, {"bus.store16(", "2, "}, {"bus.store32(", "4, "}};
+    std::string out = text;
+    unsigned found = 0;
+    for (const auto& [call, width] : calls) {
+        for (size_t at = out.find(call); at != std::string::npos; at = out.find(call, at + 1)) {
+            const bool read = std::string(call).find("load") != std::string::npos;
+            out.replace(at, std::string(call).size(),
+                        std::string(read ? "bus.serviceRead(" : "bus.serviceWrite(") + std::to_string(id) + "u, " + width);
+            ++found;
+        }
+    }
+    if (found != 1) throw std::runtime_error("native site at image offset " + hex(pc) + " has " + std::to_string(found) +
+                                             " bus accesses (expected one)");
+    return out;
+}
+}
+
+void setNativeSites(const std::map<std::uint32_t, std::uint32_t>& sites) { nativeSites = sites; }
+
 void emitRegisterOperation(std::ostream& source, uint16_t opcode, std::uint32_t pc, bool delaySlot, bool mapped) {
+    if (!mapped) { emitOperation(source, opcode, pc, delaySlot, mapped); return; }
+    std::ostringstream body;
+    emitOperation(body, opcode, pc, delaySlot, mapped);
+    std::string text = body.str();
+    if (const auto site = nativeSites.find(pc); site != nativeSites.end()) text = toService(text, site->second, pc);
+    if (text.find("bus.") != std::string::npos) source << "    IB_SITE(alias + " << hex(pc) << ");\n";
+    source << text;
+}
+
+namespace {
+void emitOperation(std::ostream& source, uint16_t opcode, std::uint32_t pc, bool delaySlot, bool mapped) {
     const auto* info = lookup(opcode);
     const auto decoded = decode(opcode);
     const auto group = opcode >> 12;
@@ -499,5 +543,7 @@ void emitRegisterOperation(std::ostream& source, uint16_t opcode, std::uint32_t 
     source << "    r[" << decoded.rn << "] " << operation
            << " r[" << decoded.rm << "];\n";
 }
+
+} // namespace
 
 } // namespace ib::codegen

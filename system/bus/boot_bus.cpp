@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "boot_bus.hpp"
+#include "services.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -105,11 +106,34 @@ uint32_t BootBus::lineCount() {
 }
 
 namespace {
-bool traced(uint32_t a) {
+bool traced(uint32_t a, bool all) {
     const uint32_t p = a & 0x1fffffffu;
     if (a >= 0xe0000000) return a >= 0xff000000;
+    if (all) return p >> 26 != 3; // validation probe: everything but the main RAM
     return p >> 26 == 0 && !(p >= 0x00800000 && p < 0x01000000);
 }
+}
+namespace {
+// A device register: area 0 outside the sound RAM, and the SH-4 control registers (P4).
+bool deviceRegister(uint32_t a) {
+    if (a >= 0xff000000u) return true;
+    if (a >= 0xe0000000u) return false;
+    const uint32_t p = a & 0x1fffffffu;
+    return p < 0x02000000u && !(p >= 0x00800000u && p < 0x01000000u);
+}
+}
+// IB15.5: the game reaches the devices only through native service operations (serviceRead
+// and serviceWrite, compiled at the sites of config/ib15_sites_*_us.tsv). A plain device access
+// is code the sites tables do not cover: an error in the tests, served and counted in the game.
+void BootBus::contract(uint32_t a, unsigned w, bool writing) {
+    if (!guestAccess) return; // native code
+    ++outsideContract;
+    outside = {a, w, writing};
+    if (!strictContract) return;
+    char message[128];
+    std::snprintf(message, sizeof message, "device %s%u at 0x%08x outside a native service site",
+                  writing ? "write" : "read", w * 8, a);
+    throw std::runtime_error(message);
 }
 uint8_t BootBus::read8(uint32_t a) { return uint8_t(traceRead(a, 1)); }
 uint16_t BootBus::read16(uint32_t a) { return uint16_t(traceRead(a, 2)); }
@@ -120,13 +144,41 @@ void BootBus::write32(uint32_t a, uint32_t v) {
     if ((a & 0xfc000003u) == 0xe0000000u && !onAccess) { queues_[(a >> 2) & 15] = v; return; } // store queues
     traceWrite(a, 4, v);
 }
+// A site whose service does not own the address the game passes: the same rule.
+void BootBus::serviceContract(uint32_t id, uint32_t a, unsigned w, bool writing) {
+    if (!deviceRegister(a) || serviceOwns(id, a)) return; // memory passes
+    ++outsideContract;
+    outside = {a, w, writing};
+    if (!strictContract) return;
+    char message[160];
+    std::snprintf(message, sizeof message, "native service %u (%s) cannot %s%u at 0x%08x", id, serviceName(id),
+                  writing ? "write" : "read", w * 8, a);
+    throw std::runtime_error(message);
+}
+uint32_t BootBus::serviceRead(uint32_t id, unsigned w, uint32_t a) {
+    serviceContract(id, a, w, false);
+    ++serviceCalls;
+    uint32_t v = read(a, w);
+    if (w < 4) v &= (1u << (w * 8)) - 1;
+    if (onAccess && traced(a, traceAll)) onAccess(1, w, a, v);
+    return v;
+}
+void BootBus::serviceWrite(uint32_t id, unsigned w, uint32_t a, uint32_t v) {
+    serviceContract(id, a, w, true);
+    ++serviceCalls;
+    if (w < 4) v &= (1u << (w * 8)) - 1;
+    if (onAccess && traced(a, traceAll)) onAccess(2, w, a, v);
+    write(a, w, v);
+}
 uint32_t BootBus::traceRead(uint32_t a, unsigned w) {
+    if (deviceRegister(a)) contract(a, w, false);
     const uint32_t v = read(a, w);
-    if (onAccess && traced(a)) onAccess(1, w, a, v);
+    if (onAccess && traced(a, traceAll)) onAccess(1, w, a, v);
     return v;
 }
 void BootBus::traceWrite(uint32_t a, unsigned w, uint32_t v) {
-    if (onAccess && traced(a)) onAccess(2, w, a, v);
+    if (deviceRegister(a)) contract(a, w, true);
+    if (onAccess && traced(a, traceAll)) onAccess(2, w, a, v);
     write(a, w, v);
 }
 
@@ -601,6 +653,76 @@ void BootBus::prefetch(uint32_t a) {
         return;
     }
     for (unsigned i=0; i<8; ++i) write32(target+4*i, queues_[8*queue+i]);
+}
+
+void BootBus::timerStartChannel0() {
+    // The SDK's setup, in its order: output control off, channel 0 stopped, divider 64 of the
+    // peripheral clock, reload and count 0xffffffff, channel 0 started.
+    runTimers();
+    timerOutput_ = 0;
+    timerStart_ = uint8_t(timerStart_ & ~1u);
+    auto& t = timers_[0];
+    t.control = uint16_t((2 & 0xff) | (t.control & 2 & 0x100));
+    t.remainder = 0;
+    t.reload = 0xffffffffu;
+    t.count = 0xffffffffu;
+    t.remainder = 0;
+    timerStart_ = uint8_t(timerStart_ | 1u);
+    calmUntil_ = 0;
+}
+
+void BootBus::g2DmaStart(unsigned ch, uint32_t g2Address, uint32_t systemAddress, uint32_t length, uint32_t direction,
+                         uint32_t trigger) {
+    if (ch > 3) throw std::runtime_error("G2 DMA channel out of range");
+    const uint32_t base = g2Base + ch * 0x20;
+    holly(base + 0x14) = 0;
+    holly(base) = g2Address;
+    holly(base + 4) = systemAddress;
+    holly(base + 8) = length;
+    holly(base + 0xc) = direction;
+    holly(base + 0x10) = trigger;
+    holly(base + 0x14) = 1;
+    holly(base + 0x18) = 1;
+    calmUntil_ = 0;
+    g2Dma(ch);
+}
+
+uint32_t BootBus::soundAreaRead(uint32_t a, unsigned w) {
+    const uint32_t p = a & 0x1fffffffu;
+    if (p < 0x00600000u || p >= 0x02000000u) throw std::runtime_error("sound area read outside the G2 area");
+    return read(a, w);
+}
+
+void BootBus::soundAreaWrite(uint32_t a, unsigned w, uint32_t v) {
+    const uint32_t p = a & 0x1fffffffu;
+    if (p < 0x00600000u || p >= 0x02000000u) throw std::runtime_error("sound area write outside the G2 area");
+    write(a, w, v);
+}
+
+void BootBus::mapleTransfer(uint32_t frames) {
+    holly(mapleStart) = frames;
+    calmUntil_ = 0;
+    if ((holly(mapleEnable) & 1) && !(holly(mapleTrigger) & 1)) {
+        holly(mapleTrigger) = 1;
+        mapleDma();
+    }
+}
+
+uint32_t BootBus::irqNormalStatus() {
+    uint32_t v = holly(irqStatus) & 0x3fffffff;
+    if (holly(irqStatus + 4)) v |= 1u << 30;
+    if (holly(irqStatus + 8)) v |= 1u << 31;
+    return v;
+}
+
+void BootBus::irqAcknowledge(uint32_t bits) {
+    holly(irqStatus) &= ~bits;
+    calmUntil_ = 0;
+}
+
+uint32_t BootBus::timerCount0() {
+    runTimers();
+    return timers_[0].count;
 }
 
 void BootBus::runTimers() {

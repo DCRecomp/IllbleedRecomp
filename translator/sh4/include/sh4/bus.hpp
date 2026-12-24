@@ -25,6 +25,19 @@ public:
     virtual void write16(uint32_t addr, uint16_t value) = 0;
     virtual void write32(uint32_t addr, uint32_t value) = 0;
 
+    // IB15: a device access of the game compiled as a named native service operation (`id`
+    // from the native sites table). The address is passed for the service to check.
+    virtual uint32_t serviceRead(uint32_t id, unsigned width, uint32_t addr) {
+        (void)id;
+        return width == 1 ? read8(addr) : width == 2 ? read16(addr) : read32(addr);
+    }
+    virtual void serviceWrite(uint32_t id, unsigned width, uint32_t addr, uint32_t value) {
+        (void)id;
+        if (width == 1) write8(addr, uint8_t(value));
+        else if (width == 2) write16(addr, uint16_t(value));
+        else write32(addr, value);
+    }
+
     // Same accesses as above for the generated code: aligned main RAM (area 3 of
     // every segment below P4) goes straight to the window set by the bus, and
     // everything else, including misaligned addresses, takes the virtual call.

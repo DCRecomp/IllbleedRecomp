@@ -9,11 +9,13 @@
 | IB15.2 Trechos interpretados viram C++ gerado na instalação | feita (24/12/2026) |
 | IB15.3 Produto e validação separados | feita (24/12/2026) |
 | IB15.4 Tempo por eventos | feita (24/12/2026) |
-| IB15.5 Serviços nativos com nome | próxima |
-| IB15.5b e IB15.6 | a fazer |
+| IB15.5 Serviços nativos com nome | feita (24/12/2026) |
+| IB15.5b Ritmo do parque | próxima |
+| IB15.6 Fechamento | a fazer |
 
-**O que ainda falta no jogo:** desde a IB15.3, o `Illbleed.exe` não tem interpretador de processador. O código do jogo
-ainda fala com registradores do console atendidos por `system/`. A IB15.5 troca esses acessos por serviços com nome.
+**Como o jogo está:** o `Illbleed.exe` não tem interpretador de processador (IB15.3) e fala com os aparelhos por serviços
+com nome ou funções em C++ (IB15.5). Continuam quatro formatos de dados do console, por decisão do mantenedor de
+01/12/2026: listas de desenho, memória de vídeo, registradores das vozes e quadros do controle. Eles ficam para a IB19.
 
 ## IB15.1: referências com relógio fixo
 
@@ -284,3 +286,74 @@ Os mesmos da IB15.2, em `tmp/`.
 
 IB15.5: as funções do kit da SEGA que falam com os aparelhos passam a ser C++, e os outros acessos passam por serviços
 com nome.
+
+## IB15.5: serviços nativos com nome
+
+### 1. Objetivo e escopo
+
+O jogo não deve mais ler nem escrever registradores do console diretamente. Cada acesso vira uma operação de um serviço
+com nome, ou uma função em C++ no lugar da função do kit da SEGA.
+
+### 2. Arquivos alterados
+
+- `system/sdk/`: 19 funções do kit em C++ (temporizador, barramento de som, cópias e controles).
+- `system/bus/services.*`: os 20 serviços e os endereços de cada um. `boot_bus.*`: as operações e a detecção de acesso
+  fora dos serviços.
+- `config/ib15_sites_main_us.tsv` e `config/ib15_sites_boot_us.tsv`: as 516 instruções do jogo que usam um serviço. São
+  endereços e nomes, sem dado do jogo.
+- `translator/sh4/src/{recomp,aot_emit}.*` e `include/sh4/bus.hpp`: opção `--sites`, que gera a chamada do serviço.
+- `builder/builder_core.cpp` e `tools/recompile_us.py`: usam as tabelas. Mudar uma tabela gera o código de novo.
+- `system/machine/hybrid_machine.*`: troca de funções e lista dos acessos fora dos serviços.
+- `system/firmware/boot_firmware.*` e `app/illbleed_main.cpp`: a saída pedida pelo próprio jogo fecha a janela.
+- Testes `system_contract`, `recomp_sites` e `ib15_references_disc_sdk`; ferramentas `ib15_probe`, `ib15_fncount`,
+  `ib15_fntrace` e `ib15_g2trace`, construídas só quando pedidas.
+
+### 3. Evidências e decisões
+
+- **Como as tabelas foram feitas:** a `ib15_probe` joga o roteiro e anota qual instrução acessa qual aparelho.
+- **Mesmo tempo, mesma memória:** cada função em C++ deixa a RAM, a pilha e os registradores como a original e conta os
+  mesmos blocos. Uma interrupção no meio dela é atendida no mesmo ponto.
+- **Acesso fora dos serviços:** nos testes é erro. No jogo ele é atendido, para não encerrar a partida de quem joga, e a
+  primeira vez de cada trecho entra no `illbleed.log` e na gravação do F5, com até 64 trechos. A IB16.7 cobra a lista.
+- **Sair pelo jogo:** pedir a volta ao menu do console terminava com erro. Agora fecha a janela e salva como sempre.
+
+### 4. Comandos e resultados
+
+```
+ib15_refs check, 2400 campos, com um grupo de funções do kit desligado por vez:
+  temporizador, barramento de som, cópias, controles  -> 40 de 40 linhas iguais em cada um
+ctest -E "<GPU>|builder_install"  -> 67 de 67
+ctest -R builder_install          -> 1 de 1
+ctest -R "<GPU>"                  -> 7 de 7
+```
+
+### 5. Comparação com a referência
+
+- `ib15_references_compiled` (como o jogador usa): 40 linhas iguais, 5.443.628 chamadas a funções C++, 1.370.618 operações
+  de serviço e nenhum acesso fora deles.
+- `ib15_references_disc_sdk` (funções do kit como no disco): 40 linhas iguais e nenhum acesso fora dos serviços.
+- `system_contract`: acesso direto, serviço errado e leitura da BIOS são recusados; sem o modo de teste, são atendidos e
+  contados. `recomp_sites`: tabela inválida ou endereço que não acessa a memória é recusado.
+
+### 6. Riscos e limitações
+
+- **As tabelas cobrem o roteiro, não a campanha inteira.** Um acesso novo aparece no registro. Não é uma queda.
+- Os modos de 8 e 16 bits da cópia para o som não passam no roteiro; foram escritos a partir do código original.
+- O pedido de saída foi testado na função que o recebe, não dentro do jogo aberto.
+- O desempenho não foi medido aqui. A medida é da IB15.6.
+- Linux não foi testado (IB18). Revisão própria; o Codex não está disponível nesta conta.
+
+### 7. Dados privados não versionados
+
+Os mesmos da IB15.2, em `tmp/` ou na pasta de trabalho do Builder.
+
+### 8. Critérios de saída
+
+- [x] Referências iguais com e sem cada grupo de troca.
+- [x] Acesso fora dos serviços é detectado.
+- [x] Suíte completa sem falha.
+- [ ] Lista de acessos fora dos serviços vazia na campanha inteira (IB16.7).
+
+### 9. Próximos passos
+
+IB15.5b: o ritmo do parque, que hoje cai abaixo de 60 imagens por segundo nos trechos pesados.
