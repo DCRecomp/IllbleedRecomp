@@ -6,7 +6,9 @@
 // F5 = start and end a diagnostic recording (bugs\bug-<time>).
 // Illbleed.exe --gravar FOLDER plays and records the session there, with its own
 // saves; Illbleed.exe --reproduzir FOLDER plays it again without a window and
-// says whether it was the same game (IB16.0).
+// says whether it was the same game (IB16.0). Illbleed.exe --campanha opens the
+// monitor of the recorded campaign (--teste: a test one; --pasta FOLDER: where the
+// campaigns are), and --verificar-campanha FOLDER checks one without a window (IB16.1).
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -34,6 +36,7 @@
 #endif
 #include "system/pvr/pvr_render.hpp"
 #include "bug_recorder.hpp"
+#include "campaign_window.hpp"
 #include "settings_menu.hpp"
 
 #include <array>
@@ -336,17 +339,17 @@ int verify(const fs::path& dir, uint64_t budget) {
 }
 
 // Saves (IB11): the console flash and the memory card of slot A1.
-ib::native::SaveStore flashIn(const fs::path& folder) { return {folder, "flash", 0x48534c46 /* FLSH */, 128 * 1024}; }
-ib::native::SaveStore cardIn(const fs::path& folder) { return {folder, "vmu_a1", 0x31554d56 /* VMU1 */, ib::boot::VmuDevice::kSize}; }
+using ib::app::cardStoreIn;
+using ib::app::flashStoreIn;
 
 // A recorded session (IB16.0) is a folder: gravacao.txt, the saves it started from (inicio)
 // and the ones it left (fim). The player's own saves are never read or written.
-const char* const kSessionFile = "gravacao.txt";
+const char* const kSessionFile = ib::app::Campaign::kRecording;
 
 int replay(const fs::path& dir, const fs::path& folder) {
     try {
         const auto session = ib::port::readSession(folder / kSessionFile);
-        const auto flash = flashIn(folder / "inicio").load(), card = cardIn(folder / "inicio").load();
+        const auto flash = flashStoreIn(folder / "inicio").load(), card = cardStoreIn(folder / "inicio").load();
         auto disc = openDisc(dir);
         ib::boot::HybridMachine::Inputs in;
         in.disc = disc.get();
@@ -357,6 +360,7 @@ int replay(const fs::path& dir, const fs::path& folder) {
         std::fflush(stdout);
         ib::boot::ReplayOptions options;
         options.progress = [](uint64_t field, uint64_t of) {
+            if (field % 3600) return;
             std::printf("campo %llu de %llu\n", static_cast<unsigned long long>(field), static_cast<unsigned long long>(of));
             std::fflush(stdout);
         };
@@ -374,6 +378,29 @@ int replay(const fs::path& dir, const fs::path& folder) {
         std::printf("nao reproduzida: %s\n", error.what());
         return 2;
     }
+}
+
+// The same replay for the sessions of a campaign: several at a time, behind the other programs.
+ib::app::Campaign::Replay campaignReplay(const fs::path& dir) {
+    return [dir](const ib::port::Session& session, const std::vector<uint8_t>& flash, const std::vector<uint8_t>& card,
+                 const std::function<void(uint64_t)>& progress) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        auto disc = openDisc(dir);
+        ib::boot::HybridMachine::Inputs in;
+        in.disc = disc.get();
+        compiledCode(in);
+        ib::boot::ReplayOptions options;
+        options.progress = [&](uint64_t field, uint64_t) { progress(field); };
+        return ib::boot::replaySession(in, session, flash, card, options);
+    };
+}
+
+// What was written to the file is on the disk before this returns, also if the power fails next.
+void toDisk(const fs::path& file) {
+    const HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    FlushFileBuffers(h);
+    CloseHandle(h);
 }
 
 // The value after `name` in the command line, or nothing. Throws when the value is missing.
@@ -418,9 +445,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             std::printf("Illbleed Recompiled %s (hybrid boot)\n", IB_VERSION_TEXT);
             return 0;
         }
-        std::optional<fs::path> replayFolder;
+        std::optional<fs::path> replayFolder, campaignFolder;
         try {
             replayFolder = folderArgument(L"--reproduzir");
+            campaignFolder = folderArgument(L"--verificar-campanha");
         } catch (const std::exception& error) { // no message box: a script may be waiting
             console();
             std::printf("nao reproduzida: %s\n", error.what());
@@ -432,6 +460,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             const int result = replay(dir, *replayFolder);
             std::fflush(stdout);
             return result;
+        }
+        if (campaignFolder) {
+            console();
+            SetConsoleOutputCP(CP_UTF8);
+            const int result = ib::app::checkCampaign(*campaignFolder, campaignReplay(dir));
+            std::fflush(stdout);
+            return result;
+        }
+        if (args.find(L"--campanha") != std::wstring::npos) {
+            ib::app::MonitorOptions options;
+            options.version = IB_VERSION_TEXT;
+            options.root = folderArgument(L"--pasta").value_or(fs::path{});
+            options.test = args.find(L"--teste") != std::wstring::npos;
+            options.replay = campaignReplay(dir);
+            return ib::app::campaignWindow(instance, options);
         }
         const auto recordFolder = folderArgument(L"--gravar");
         if (recordFolder && fs::exists(*recordFolder / kSessionFile))
@@ -452,9 +495,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         // A recorded session starts from its own folder and leaves its saves there.
         const fs::path saves = recordFolder ? *recordFolder / "fim" : ib::native::savesFolder(dir);
         const fs::path startSaves = recordFolder ? *recordFolder / "inicio" : saves;
-        ib::native::SaveStore flashStore = flashIn(saves), cardStore = cardIn(saves);
-        const auto flashSave = flashIn(startSaves).load();
-        const auto cardSave = cardIn(startSaves).load();
+        ib::native::SaveStore flashStore = flashStoreIn(saves), cardStore = cardStoreIn(saves);
+        const auto flashSave = flashStoreIn(startSaves).load();
+        const auto cardSave = cardStoreIn(startSaves).load();
         ib::boot::VmuDevice card;
         if (!cardSave.data.empty()) card.flash = cardSave.data;
         if (!flashSave.note.empty() || !cardSave.note.empty())
@@ -484,13 +527,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         m.bus.onRender = [&](const ib::pvr::RenderStats& stats) {
             if (stats.fallbacks && !softwareFrames++) recorder.error("o Vulkan nao desenhou um quadro; usado o desenho por software");
         };
+        std::optional<ib::app::FileLock> sessionLock; // the monitor sees that the game is open
         std::unique_ptr<ib::boot::SessionRecorder> session;
         if (recordFolder) {
             fs::create_directories(startSaves);
             fs::create_directories(saves);
             for (const auto& folder : {startSaves, saves})
-                if (flashIn(folder).save(m.firmware.flash()) || cardIn(folder).save(card.flash))
+                if (flashStoreIn(folder).save(m.firmware.flash()) || cardStoreIn(folder).save(card.flash))
                     throw std::runtime_error("Nao foi possivel escrever em " + folder.string());
+            sessionLock.emplace(*recordFolder / ib::app::kGameLock);
+            if (!sessionLock->held()) throw std::runtime_error("Outro jogo esta gravando em " + recordFolder->string() + ".");
             session = std::make_unique<ib::boot::SessionRecorder>(*recordFolder / kSessionFile, IB_VERSION_TEXT,
                                                                   powerOn.secondsSince1950(), in, m, card);
         }
@@ -647,7 +693,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             };
             auto presses = std::exchange(keyPresses, {});
             // F5 belongs to the recording everywhere, also while a key is being chosen.
-            for (size_t n = std::erase(presses, UINT(VK_F5)); n; --n) { startNotice = false; recorder.toggle(picture()); }
+            for (size_t n = std::erase(presses, UINT(VK_F5)); n; --n) {
+                startNotice = false;
+                recorder.toggle(picture());
+                if (session) session->mark("F5");
+            }
             if (!menu.isOpen()) {
                 for (UINT vk : presses)
                     if (vk == VK_ESCAPE || vk == VK_F1 || vk == VK_F10) openMenu();
@@ -725,6 +775,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         };
         size_t outsideLogged = 0;
         auto ended = ib::port::SessionEnd::Closed;
+        // The recording ends before the saves are written: they never have what it does not know.
+        auto endSession = [&](ib::port::SessionEnd reason, const std::string& text) {
+            if (!session) return;
+            session->end(reason, card, m, text);
+            toDisk(*recordFolder / kSessionFile);
+        };
+        auto saveAll = [&] {
+            if (card.dirty) cardStore.save(card.flash);
+            flashStore.save(m.firmware.flash());
+        };
         try {
         while (running) {
             recorder.begin(counters());
@@ -779,7 +839,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             const auto produced = std::chrono::nanoseconds(int64_t((m.aica.samples - samplesBefore) * 1000000000ull / 44100));
             // Write the card once the game has stopped writing for a second.
             if (cardSaver.field(card)) {
-                if (session) session->save(card);
+                if (session) {
+                    session->save(card);
+                    toDisk(*recordFolder / kSessionFile); // a card on the disk is always one the recording knows
+                }
                 if (!cardStore.save(card.flash)) card.dirty = false;
             }
 #ifdef IB_HAS_VULKAN
@@ -825,19 +888,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             recorder.finish(picture());
             // What was played is kept: the recording says how it ended, and the saves go to the files.
             if (session) {
-                if (card.dirty) cardStore.save(card.flash);
-                flashStore.save(m.firmware.flash());
-                try { session->end(ib::port::SessionEnd::Error, card, m, m.describe(error)); } catch (const std::exception&) {}
+                try { endSession(ib::port::SessionEnd::Error, m.describe(error)); } catch (const std::exception&) {}
+                saveAll();
             }
             throw;
         }
         recorder.finish(picture()); // closed while recording
-        if (card.dirty) cardStore.save(card.flash);
+        std::exception_ptr notRecorded; // the saves are kept first
+        try { endSession(ended, {}); } catch (const std::exception&) { notRecorded = std::current_exception(); }
+        saveAll();
 #ifdef IB_HAS_VULKAN
         presenter = nullptr;
 #endif
-        flashStore.save(m.firmware.flash());
-        if (session) session->end(ended, card, m);
+        if (notRecorded) std::rethrow_exception(notRecorded);
         return 0;
     } catch (const std::exception& error) {
         message(error.what());

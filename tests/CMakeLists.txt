@@ -101,6 +101,11 @@ add_executable(ib_session_tests unit/session.cpp)
 target_link_libraries(ib_session_tests PRIVATE ib_port)
 add_test(NAME session_file COMMAND ib_session_tests)
 
+# IB16.1: the campaign (chain of sessions, seals, crashes, changed files), with sessions made by hand.
+add_executable(ib_campaign_tests unit/campaign.cpp)
+target_link_libraries(ib_campaign_tests PRIVATE ib_campaign)
+add_test(NAME campaign_record COMMAND ib_campaign_tests)
+
 add_executable(ib_native_movie_tests unit/native_movie.cpp)
 target_link_libraries(ib_native_movie_tests PRIVATE ib_native_movie)
 add_test(NAME native_movie COMMAND ib_native_movie_tests)

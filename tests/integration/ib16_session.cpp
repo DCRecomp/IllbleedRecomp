@@ -4,7 +4,9 @@
 // clock, save or state must be reported at the field where it enters the game;
 // a cut recording must replay up to its last complete field; and the renderer
 // must not change the game. `write` leaves the session in a folder, so an
-// installed Illbleed.exe can replay it.
+// installed Illbleed.exe can replay it. `campaign` (IB16.1) plays three linked
+// sessions, the second cut and the third from its save, and checks them.
+#include "campaign.hpp"
 #include "compiled_inputs.hpp"
 #include "ib/port/providers.hpp"
 #include "ib/save_store.hpp"
@@ -56,15 +58,20 @@ void writeCard(ib::boot::VmuDevice& card, uint8_t value) {
 struct Saves { std::vector<uint8_t> flash, card; };
 
 // Plays the route with the software renderer and records it. `polls`: reads made until the end of each field.
-Saves record(const fs::path& file, const Route& route, const char* gdi, uint64_t fields, bool writes, std::vector<uint64_t>& polls) {
+// `from`: the saves it starts from, when they are not a new console's; `cut`: the program stops without ending the session.
+struct Start { uint32_t clock = 2'400'000'000u; Saves from; bool cut = false; uint8_t write = 0x5a; Saves* end = nullptr; };
+Saves record(const fs::path& file, const Route& route, const char* gdi, uint64_t fields, bool writes, std::vector<uint64_t>& polls,
+             const Start& how = {}) {
     ib::legacy::GdiDisc disc(gdi);
     ib::boot::HybridMachine::Inputs in;
     in.disc = &disc;
-    const ib::port::FixedClock clock(2'400'000'000u);
+    const ib::port::FixedClock clock(how.clock);
     in.clock = &clock;
+    in.flashImage = how.from.flash;
     in = withCompiledCode(in);
     ib::boot::HybridMachine m(in);
     ib::boot::VmuDevice card;
+    if (!how.from.card.empty()) card.flash = how.from.card;
     m.bus.vmu = &card;
     m.bus.asyncRender = true; // as the game does
     const Saves start{m.firmware.flash(), card.flash};
@@ -86,15 +93,21 @@ Saves record(const fs::path& file, const Route& route, const char* gdi, uint64_t
     m.bus.pad = &pad;
     ib::boot::CardSaver saver;
     for (uint64_t f = 1; f <= fields; ++f) {
-        if (writes && f == kCardWrite) writeCard(card, 0x5a);
+        if (writes && f == kCardWrite) writeCard(card, how.write);
         try { ib::boot::runField(m); } catch (const std::exception& e) { throw std::runtime_error(m.describe(e)); }
         const auto before = std::chrono::steady_clock::now();
         session.field(m);
         cost += std::chrono::steady_clock::now() - before;
         polls.push_back(made);
-        if (saver.field(card)) { session.save(card); card.dirty = false; }
+        if (saver.field(card)) {
+            session.save(card);
+            card.dirty = false;
+            if (how.end) how.end->card = card.flash;
+        }
     }
+    if (how.cut) return start;
     session.end(ib::port::SessionEnd::Closed, card, m);
+    if (how.end) *how.end = {m.firmware.flash(), card.flash};
     std::printf("cost of recording: %.1f us per field\n", cost.count() / double(fields));
     return start;
 }
@@ -104,10 +117,64 @@ std::string slurp(const fs::path& p) {
 }
 }
 
+// Three sessions of the real game in one campaign: closed after a save, cut after another save, and one that goes on from it.
+int campaign(const Route& route, const char* gdi, uint64_t fields, const fs::path& folder) {
+    using ib::app::Campaign;
+    const std::string program(64, '0');
+    fs::remove_all(folder); // of the last run of this test
+    auto c = Campaign::create(folder, true);
+    for (int n = 0; n < 3; ++n) {
+        const auto next = c.begin("teste", program);
+        Start how;
+        how.clock += uint32_t(n) * 5000;
+        how.from = {ib::app::flashStoreIn(next.folder / "inicio").load().data, ib::app::cardStoreIn(next.folder / "inicio").load().data};
+        how.cut = n == 1;
+        how.write = uint8_t(0x5a + n);
+        Saves end;
+        how.end = &end;
+        std::vector<uint64_t> polls;
+        const Saves start = record(next.folder / Campaign::kRecording, route, gdi, n == 1 ? fields - 30 : fields, n < 2, polls, how);
+        if (end.flash.empty()) end.flash = start.flash;
+        if (end.card.empty()) end.card = start.card;
+        if (ib::app::flashStoreIn(next.folder / "inicio").save(start.flash) || ib::app::cardStoreIn(next.folder / "inicio").save(start.card) ||
+            ib::app::flashStoreIn(next.folder / "fim").save(end.flash) || ib::app::cardStoreIn(next.folder / "fim").save(end.card))
+            throw std::runtime_error("cannot write the saves");
+        c.finish();
+    }
+    // The write to the card comes from outside, so its value has to be told: each session writes its own.
+    std::atomic<bool> other{false};
+    auto replay = [&](const Session& s, const std::vector<uint8_t>& flash, const std::vector<uint8_t>& card, const std::function<void(uint64_t)>& progress) {
+        ib::legacy::GdiDisc disc(gdi);
+        ib::boot::HybridMachine::Inputs in;
+        in.disc = &disc;
+        const unsigned n = (s.header.clock - Start{}.clock) / 5000;
+        ib::boot::ReplayOptions options;
+        options.progress = [&](uint64_t field, uint64_t) { progress(field); };
+        options.beforeField = [&, n](uint64_t field, ib::boot::VmuDevice& to) {
+            if (field == kCardWrite && n < 2) writeCard(to, uint8_t(0x5a + n + (other && n == 1 ? 9 : 0)));
+        };
+        return ib::boot::replaySession(withCompiledCode(in), s, flash, card, options);
+    };
+    Campaign::Check check;
+    check.program = program;
+    const auto good = c.verify(replay, check);
+    std::fputs(c.report(good).c_str(), stdout);
+    other = true;
+    const auto bad = c.verify(replay, check);
+    std::fputs(c.report(bad).c_str(), stdout);
+    // The recording goes to disk once a second: the session cut 30 fields early is good up to the second before.
+    const bool ok = good.ok() && good.sessions.size() == 3 && good.fields == 3 * fields - 60 && good.notes.size() == 1 && !bad.ok() &&
+                    bad.problems.size() == 1 && bad.problems[0].find("sessão 2") == 0 &&
+                    bad.problems[0].find("o cartão de memória não é o gravado") != std::string::npos;
+    std::printf("fields %llu, notes %zu, problems %zu then %zu\n", (unsigned long long)good.fields, good.notes.size(), good.problems.size(), bad.problems.size());
+    std::printf(ok ? "campaign ok\n" : "campaign FAILED\n");
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
-    if ((mode != "check" && mode != "write") || argc != 6) {
-        std::cerr << "usage: ib16_session check|write ROUTE GDI FIELDS FOLDER\n";
+    if ((mode != "check" && mode != "write" && mode != "campaign") || argc != 6) {
+        std::cerr << "usage: ib16_session check|write|campaign ROUTE GDI FIELDS FOLDER\n";
         return 2;
     }
     try {
@@ -115,6 +182,7 @@ int main(int argc, char** argv) {
         const char* gdi = argv[3];
         const uint64_t fields = std::stoull(argv[4]);
         const fs::path folder = argv[5], file = folder / "gravacao.txt";
+        if (mode == "campaign") return campaign(route, gdi, fields, folder);
         if (mode == "write" && fs::exists(file)) throw std::runtime_error("the folder already has a recording");
         fs::create_directories(folder);
         fs::remove(file); // of the last run of this test

@@ -82,13 +82,13 @@ compilado encerra o jogo, com mensagem e com a gravação preservada.
 
 Referências: `docs/CAMPANHA.md` e `tools/dev/campanha.py` do Blue Stinger (MIT).
 
-**Feito:** IB16.0, em [IB16-RELATORIO.md](../relatorios/IB16-RELATORIO.md).
+**Feito:** IB16.0 e IB16.1, em [IB16-RELATORIO.md](../relatorios/IB16-RELATORIO.md).
 
 | ID | Entrega | Portão |
 |---|---|---|
 | IB16.0 | `--gravar` e `--reproduzir`: a entrada efetiva do controle, a hora fixa da sessão, o resumo do estado do jogo e os saves | gravar e reproduzir igual em três repetições; entrada trocada de propósito é acusada no ponto certo |
 | IB16.1 | Monitor de campanha: janela em português, sessões, cartão próprio, soma de verificação, recuperação de queda e vereditos | casos de queda, arquivo alterado, sessão sem save, cadeia quebrada e fim cortado, com o jogo de verdade |
-| IB16.2 | Cobertura: arquivos, filmes, funções e serviços vistos por sessão, e lista do que nunca foi visto; detecção do fim do jogo e dos créditos | dois sinais independentes do fim, medidos no disco |
+| IB16.2 | Cobertura: arquivos, filmes, funções e serviços vistos por sessão, e lista do que nunca foi visto; detecção do fim do jogo e dos créditos; rever uma gravação com imagem e som | dois sinais independentes do fim, medidos no disco |
 | IB16.3 | Sessão piloto feita pelo agente: jogo novo, salvar, fechar, continuar noutro dia, salvar, derrubar o jogo e retomar | verificação aprovada de ponta a ponta; saves normais do jogador intactos |
 | IB16.4 | Guia curto em português | seguido passo a passo no pacote instalado |
 | IB16.5 | Pacote final da partida, instalado e testado a partir do zip | seção 8 |

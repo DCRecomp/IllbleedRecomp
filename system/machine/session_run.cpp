@@ -162,7 +162,7 @@ ReplayResult replaySession(HybridMachine::Inputs in, const port::Session& sessio
         saves += recorded;
         ++r.fields;
         r.polls = polls;
-        if (options.progress && r.fields % 3600 == 0) options.progress(r.fields, session.digests.size());
+        if (options.progress && r.fields % 60 == 0) options.progress(r.fields, session.digests.size());
     }
     if (session.end) {
         const auto& end = *session.end;

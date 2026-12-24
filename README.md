@@ -29,6 +29,7 @@ O código do jogo executa nativamente, sem um interpretador SH-4.
 | Recompiler com tela, compilador portátil e Recomp Store | concluído (IB14) |
 | Jogo sem interpretador, com serviços nativos no lugar dos registradores do console | concluído; falta confirmar na campanha inteira (IB15) |
 | Gravar e reproduzir uma sessão | concluído (IB16.0) |
+| Monitor da campanha gravada | concluído (IB16.1); falta detectar o fim do jogo (IB16.2) |
 | Campanha completa, remasterização, Linux | planejado (IB16–IB20) |
 
 Detalhes: `STATUS.md` (estado oficial) e `ROADMAP.md` (plano completo).
@@ -56,6 +57,9 @@ segundos anteriores ao F5 também entram. Nada é enviado pela internet.
 `Illbleed.exe --gravar PASTA` joga e guarda tudo o que você fez no controle. A sessão usa saves próprios, dentro da
 pasta; os seus saves normais não mudam. `Illbleed.exe --reproduzir PASTA` joga a sessão de novo sozinho, sem janela, e
 diz se o jogo fez a mesma coisa. Nada é enviado pela internet.
+
+`Illbleed.exe --campanha` abre o monitor da campanha gravada: uma janela para jogar em várias sessões, cada uma a partir do
+save da anterior, com a conferência feita sozinha.
 
 ---
 

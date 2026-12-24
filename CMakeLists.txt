@@ -40,6 +40,10 @@ add_subdirectory(runtime)
 add_subdirectory(system)
 add_subdirectory(legacy)
 add_subdirectory(builder)
+# The recorded campaign (IB16.1): sessions in a row, their seals and the check. No window.
+add_library(ib_campaign STATIC app/campaign.cpp tools/extractor/util/hash.cpp)
+target_include_directories(ib_campaign PUBLIC app PRIVATE tools/extractor)
+target_link_libraries(ib_campaign PUBLIC ib_system_machine ib_port ib_native_files)
 if(IB_GENERATED_DIR)
   if(NOT EXISTS "${IB_GENERATED_DIR}/coverage.txt")
     message(FATAL_ERROR "IB_GENERATED_DIR requires a completed ib-recomp output")
@@ -95,8 +99,8 @@ if(IB_GENERATED_DIR)
   endif()
   # The installed game (IB06): recompiled image on the hybrid boot.
   if(WIN32)
-    add_executable(Illbleed WIN32 app/illbleed_main.cpp app/settings_menu.cpp app/bug_recorder.cpp)
-    target_link_libraries(Illbleed PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_product_runtime ib_native_controls ib_native_files ib_native_diagnostics user32 gdi32 advapi32 shell32)
+    add_executable(Illbleed WIN32 app/illbleed_main.cpp app/settings_menu.cpp app/bug_recorder.cpp app/campaign_window.cpp)
+    target_link_libraries(Illbleed PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_product_runtime ib_native_controls ib_native_files ib_native_diagnostics ib_campaign user32 gdi32 advapi32 shell32 comctl32)
     target_compile_definitions(Illbleed PRIVATE IB_VERSION_TEXT="${IB_VERSION}") # VERSION.txt: 0.<etapa>.<correcao>
     if(WIN32 AND NOT MSVC)
       # MinGW (portable compiler): wWinMain is the entry point; the runtime is linked statically.
