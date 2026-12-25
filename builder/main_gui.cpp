@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Illbleed-Recompiler.exe: the screen of the Builder (same pipeline as
-// ib-builder). Fields: language, disc image, install folder, portable mode
+// ib-builder). Fields: language, disc image, install folder, edition, portable mode
 // (saves next to the game) and the portable compiler; buttons Recompile,
 // Cancel, Open folder, Play and Help. Progress by translated step names;
 // failures as plain messages, with the technical detail in builder.log.
 // Keys: Enter recompiles, Esc cancels or closes, F1 opens the help.
-// Command line (tests): --idioma pt-BR|en-US, --disc FILE, --out FOLDER, --portatil, --auto.
+// Command line (tests): --idioma pt-BR|en-US, --disc FILE, --out FOLDER, --edicao original|remastered, --portatil, --auto.
 #include "builder_core.hpp"
 
 #include <windows.h>
@@ -37,6 +37,11 @@ const std::map<std::string, Entry> kText = {
     {"language", {L"Idioma", L"Language"}},
     {"disc", {L"Imagem do disco", L"Disc image"}},
     {"folder", {L"Pasta de instalação", L"Install folder"}},
+    {"edition", {L"Edição", L"Edition"}},
+    {"edition.original", {L"Original: como no Dreamcast", L"Original: as on the Dreamcast"}},
+    {"edition.remastered", {L"Remastered: imagem melhor já ligada", L"Remastered: better picture already on"}},
+    {"edition.note", {L"O jogo e os saves são os mesmos nas duas. Tudo pode ser mudado no menu do jogo.",
+                      L"The game and the saves are the same in both. Everything can be changed in the game's menu."}},
     {"browse", {L"Procurar...", L"Browse..."}},
     {"portable", {L"Modo portátil: saves na pasta do jogo", L"Portable mode: saves in the game folder"}},
     {"saves.portable", {L"Os saves ficam em: ", L"Saves go to: "}},
@@ -146,10 +151,10 @@ bool visualStudioPresent() {
 constexpr UINT kLogMessage = WM_APP + 1, kProgressMessage = WM_APP + 2, kDoneMessage = WM_APP + 3;
 enum Id {
     IdLanguage = 100, IdDisc, IdDiscBrowse, IdFolder, IdFolderBrowse, IdPortable, IdCompiler, IdRecompile, IdCancel,
-    IdOpen, IdPlay, IdHelp
+    IdOpen, IdPlay, IdHelp, IdEdition
 };
-HWND window, intro, languageLabel, language, discLabel, disc, discBrowse, folderLabel, folder, folderBrowse, portable,
-    savesNote, compiler, compilerNote, stepLabel, progress, recompile, cancelButton, openButton, playButton, helpButton,
+HWND window, intro, languageLabel, language, discLabel, disc, discBrowse, folderLabel, folder, folderBrowse, editionLabel, edition,
+    editionNote, portable, savesNote, compiler, compilerNote, stepLabel, progress, recompile, cancelButton, openButton, playButton, helpButton,
     detailsLabel, logBox;
 HFONT font;
 std::mutex pendingMutex;
@@ -188,7 +193,21 @@ void updateNotes() {
     EnableWindow(openButton, !out.empty() && fs::exists(out));
     EnableWindow(recompile, !running);
     EnableWindow(cancelButton, running);
-    for (HWND h : {language, disc, discBrowse, folder, folderBrowse, portable, compiler}) EnableWindow(h, !running);
+    for (HWND h : {language, disc, discBrowse, folder, folderBrowse, edition, portable, compiler}) EnableWindow(h, !running);
+}
+
+void fillEditions() {
+    const LRESULT chosen = SendMessageW(edition, CB_GETCURSEL, 0, 0);
+    SendMessageW(edition, CB_RESETCONTENT, 0, 0);
+    for (const char* key : {"edition.original", "edition.remastered"}) SendMessageW(edition, CB_ADDSTRING, 0, LPARAM(T(key).c_str()));
+    SendMessageW(edition, CB_SETCURSEL, chosen == CB_ERR ? 0 : WPARAM(chosen), 0);
+}
+
+// Over an installation, the list starts with its edition.
+void showInstalledEdition() {
+    if (installedExe().empty() || !fs::exists(installedExe())) return;
+    const bool remastered = ib::native::Installation::load(installedExe().parent_path()).edition == ib::native::Edition::Remastered;
+    SendMessageW(edition, CB_SETCURSEL, remastered ? 1 : 0, 0);
 }
 
 void retranslate() {
@@ -197,6 +216,9 @@ void retranslate() {
     SetWindowTextW(languageLabel, T("language").c_str());
     SetWindowTextW(discLabel, T("disc").c_str());
     SetWindowTextW(folderLabel, T("folder").c_str());
+    SetWindowTextW(editionLabel, T("edition").c_str());
+    SetWindowTextW(editionNote, T("edition.note").c_str());
+    fillEditions();
     SetWindowTextW(discBrowse, T("browse").c_str());
     SetWindowTextW(folderBrowse, T("browse").c_str());
     SetWindowTextW(portable, T("portable").c_str());
@@ -269,6 +291,8 @@ void startBuild() {
         return;
     request.saves = SendMessageW(portable, BM_GETCHECK, 0, 0) == BST_CHECKED ? ib::builder::Request::Saves::Install
                                                                             : ib::builder::Request::Saves::Documents;
+    request.edition = SendMessageW(edition, CB_GETCURSEL, 0, 0) == 1 ? ib::builder::Request::Edition::Remastered
+                                                                     : ib::builder::Request::Edition::Original;
     request.portableCompiler = SendMessageW(compiler, BM_GETCHECK, 0, 0) == BST_CHECKED;
     request.cancel = &cancelFlag;
     auto prefs = loadPreferences();
@@ -308,7 +332,10 @@ void layout(int w, int h) {
     MoveWindow(discBrowse, w - m - browseW, y, browseW, 24, TRUE); y += row + 6;
     MoveWindow(folderLabel, m, y + 4, labelW, 20, TRUE);
     MoveWindow(folder, m + labelW, y, w - 3 * m - labelW - browseW, 24, TRUE);
-    MoveWindow(folderBrowse, w - m - browseW, y, browseW, 24, TRUE); y += row + 10;
+    MoveWindow(folderBrowse, w - m - browseW, y, browseW, 24, TRUE); y += row + 6;
+    MoveWindow(editionLabel, m, y + 4, labelW, 20, TRUE);
+    MoveWindow(edition, m + labelW, y, w - 3 * m - labelW - browseW, 200, TRUE); y += row + 2;
+    MoveWindow(editionNote, m + labelW, y, w - 2 * m - labelW, 20, TRUE); y += 28;
     MoveWindow(portable, m, y, w - 2 * m, 22, TRUE); y += 22;
     MoveWindow(savesNote, m + 18, y, w - 2 * m - 18, 20, TRUE); y += 26;
     MoveWindow(compiler, m, y, w - 2 * m, 22, TRUE); y += 22;
@@ -343,7 +370,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (auto p = pick(true, T("folder")); !p.empty()) { SetWindowTextW(folder, p.c_str()); updateNotes(); }
             return 0;
         case IdFolder:
-            if (HIWORD(wParam) == EN_CHANGE) updateNotes();
+            if (HIWORD(wParam) == EN_CHANGE) { updateNotes(); showInstalledEdition(); }
             return 0;
         case IdPortable:
             updateNotes();
@@ -403,7 +430,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         layout(LOWORD(lParam), HIWORD(lParam));
         return 0;
     case WM_GETMINMAXINFO:
-        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {700, 560};
+        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {700, 620};
         return 0;
     case WM_CLOSE:
         if (running) { cancelFlag = true; return 0; } // closes after the cancel completes
@@ -432,7 +459,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     // Language: saved choice, else the Windows UI language (Portuguese -> pt-BR), else English.
     std::wstring code = prefs.count(L"language") ? prefs[L"language"] : L"";
     if (code.empty()) code = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE ? L"pt-BR" : L"en-US";
-    std::wstring argDisc, argFolder;
+    std::wstring argDisc, argFolder, argEdition;
     bool argPortable = false;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -441,6 +468,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (a == L"--idioma" && i + 1 < argc) code = argv[++i];
         else if (a == L"--disc" && i + 1 < argc) argDisc = argv[++i];
         else if (a == L"--out" && i + 1 < argc) argFolder = argv[++i];
+        else if (a == L"--edicao" && i + 1 < argc) argEdition = argv[++i];
         else if (a == L"--portatil") argPortable = true;
         else if (a == L"--auto") autoStart = true;
     }
@@ -459,7 +487,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     cls.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
     RegisterClassW(&cls);
     window = CreateWindowW(cls.lpszClassName, L"Illbleed Recompiler", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                           760, 640, nullptr, nullptr, instance, nullptr);
+                           760, 700, nullptr, nullptr, instance, nullptr);
     intro = control(L"STATIC", 0);
     languageLabel = control(L"STATIC", 0);
     language = control(L"COMBOBOX", CBS_DROPDOWNLIST | WS_TABSTOP, IdLanguage);
@@ -472,6 +500,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     folderLabel = control(L"STATIC", 0);
     folder = control(L"EDIT", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IdFolder);
     folderBrowse = control(L"BUTTON", BS_PUSHBUTTON | WS_TABSTOP, IdFolderBrowse);
+    editionLabel = control(L"STATIC", 0);
+    edition = control(L"COMBOBOX", CBS_DROPDOWNLIST | WS_TABSTOP, IdEdition);
+    editionNote = control(L"STATIC", 0);
     portable = control(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, IdPortable);
     savesNote = control(L"STATIC", 0);
     compiler = control(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, IdCompiler);
@@ -503,6 +534,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const bool compilerDefault = prefs.count(L"compiler") ? prefs[L"compiler"] == L"1" : !visualStudioPresent();
     SendMessageW(compiler, BM_SETCHECK, compilerDefault ? BST_CHECKED : BST_UNCHECKED, 0);
     retranslate();
+    showInstalledEdition();
+    if (!argEdition.empty()) SendMessageW(edition, CB_SETCURSEL, argEdition == L"remastered" ? 1 : 0, 0);
     ShowWindow(window, show);
     RECT area;
     GetClientRect(window, &area);
