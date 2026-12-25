@@ -18,11 +18,17 @@ public:
     // Creates the device on first use; false when no suitable GPU exists.
     bool available();
     bool render(const RenderList& list, std::vector<uint32_t>& rgba) override;
-    bool renderHigh(const RenderList& list, unsigned scale, std::vector<uint32_t>& rgba,
+    bool renderHigh(const RenderList& list, const Quality& quality, std::vector<uint32_t>& rgba,
                     std::vector<uint32_t>& high) override;
     std::string device() const;
+    // What this card has of the enhancements (IB17.4); 1 when it has not. Valid after available().
+    unsigned maxSamples() const;
+    unsigned maxAnisotropy() const;
+    // Pictures that the card could only draw without the enhancements asked for (its memory ended, for example).
+    uint64_t simplified() const;
 
 private:
+    bool draw(const RenderList& list, const Quality& quality, std::vector<uint32_t>& rgba, std::vector<uint32_t>& high);
     struct State;
     std::unique_ptr<State> s_;
 };

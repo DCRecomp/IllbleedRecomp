@@ -37,11 +37,12 @@ using RenderEdit = std::function<void(native::render::RenderList&)>;
 
 // The same render in two halves, for a render that runs beside the CPU:
 // the pixels (reads VRAM, writes nothing), then their write into VRAM.
-// `high` gets the picture for the window when it is not the console's: `scale` times larger, or with `side` more
-// columns on each side (wide_picture.hpp), or both. `pixels` is always the console's picture.
+// `high` gets the picture for the window when it is not the console's: with another `quality`, with `side` more
+// columns on each side (wide_picture.hpp), or both. `pixels` is always the size of the console's picture.
 RenderStats renderPixels(const DisplayList& list, const RegisterRead& reg, const std::vector<uint8_t>& vram,
                          native::render::Backend* backend, std::vector<uint32_t>& pixels,
-                         unsigned scale = 1, std::vector<uint32_t>* high = nullptr, const RenderEdit& edit = {},
+                         const native::render::Quality& quality = {},
+                         std::vector<uint32_t>* high = nullptr, const RenderEdit& edit = {},
                          uint32_t side = 0);
 void writeFrame(const RegisterRead& reg, std::vector<uint8_t>& vram, const std::vector<uint32_t>& pixels,
                 const RenderStats& stats);

@@ -25,9 +25,9 @@ struct Numbering final : render::Backend {
         p.assign(size_t(l.frame.width) * l.frame.height, colour(pictures));
         return true;
     }
-    bool renderHigh(const render::RenderList& l, unsigned scale, std::vector<uint32_t>& p, std::vector<uint32_t>& h) override {
+    bool renderHigh(const render::RenderList& l, const render::Quality& q, std::vector<uint32_t>& p, std::vector<uint32_t>& h) override {
         render(l, p);
-        h.assign(size_t(l.frame.width) * l.frame.height * scale * scale, colour(pictures));
+        h.assign(size_t(l.frame.width) * l.frame.height * q.scale * q.scale, colour(pictures));
         return true;
     }
     // Green has 6 bits in the video memory of the game: the number modulo 32 survives the conversion.

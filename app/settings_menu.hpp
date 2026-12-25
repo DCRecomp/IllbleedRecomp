@@ -26,6 +26,7 @@ public:
         bool vulkanWindow = true;  // the window is shown by Vulkan
         int windowHeight = 1 << 30; // largest window picture that fits the monitor
         native::Edition edition = native::Edition::Original; // whose defaults the Video page restores
+        int samples = 8, anisotropy = 16; // the most that the card has; 1: it has none
     };
     void setSupport(const Support& support) { support_ = support; }
 
@@ -56,11 +57,12 @@ public:
     std::wstring hint() const;
 
 private:
-    enum class Page { Main, Video, Sound, Controls, Quit };
+    enum class Page { Main, Video, Quality, Sound, Controls, Quit };
     struct Item;
     std::vector<Item> items() const;
     std::wstring L(const wchar_t* pt, const wchar_t* en) const { return portuguese_ ? pt : en; }
     std::wstring bindingText(native::Action a) const;
+    std::wstring qualityName() const;
 
     native::GameSettings& settings_;
     native::InputMap& controls_;
@@ -69,7 +71,8 @@ private:
     bool startVulkan_;
     bool quit_ = false;
     Page page_ = Page::Main;
-    int selected_ = 0, mainRow_ = 0; // mainRow_: where the main page goes back to
+    int selected_ = 0, mainRow_ = 0, videoRow_ = 0; // the last two: where those pages go back to
+    void show(Page page);
     native::Action captureAction_ = native::Action::Start;
     Support support_;
 };

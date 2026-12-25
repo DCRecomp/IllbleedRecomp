@@ -83,6 +83,7 @@
       "group": "Video",
       "choices": [
         { "label": "4:3 (original)", "set": { "tela/proporcao": "\"4:3\"" } },
+        { "label": "16:9 (shows more at the sides)", "set": { "tela/proporcao": "\"16:9\"" } },
         { "label": "Fill (stretched)", "set": { "tela/proporcao": "\"preencher\"" } }
       ],
       "defaults": { "tela/proporcao": "\"4:3\"" }
@@ -130,6 +131,44 @@
         { "label": "4x (2560x1920)", "set": { "render/escala": "4" } }
       ],
       "defaults": { "render/escala": "1" }
+    },
+    {
+      "id": "smoothing",
+      "label": "Edge smoothing",
+      "group": "Video",
+      "help": "Smoother outlines. A graphics card without the chosen level uses the highest it has. Vulkan only.",
+      "choices": [
+        { "label": "Off", "set": { "render/suavizacao": "1" } },
+        { "label": "2x", "set": { "render/suavizacao": "2" } },
+        { "label": "4x", "set": { "render/suavizacao": "4" } },
+        { "label": "8x", "set": { "render/suavizacao": "8" } }
+      ],
+      "defaults": { "render/suavizacao": "1" }
+    },
+    {
+      "id": "texture_filter",
+      "label": "Texture sharpness at an angle",
+      "group": "Video",
+      "help": "Clearer floors and walls far from the camera. Vulkan only.",
+      "choices": [
+        { "label": "Original", "set": { "render/filtro_texturas": "1" } },
+        { "label": "2x", "set": { "render/filtro_texturas": "2" } },
+        { "label": "4x", "set": { "render/filtro_texturas": "4" } },
+        { "label": "8x", "set": { "render/filtro_texturas": "8" } },
+        { "label": "16x", "set": { "render/filtro_texturas": "16" } }
+      ],
+      "defaults": { "render/filtro_texturas": "1" }
+    },
+    {
+      "id": "contact_shadow",
+      "label": "Contact shadow",
+      "group": "Video",
+      "help": "A soft shadow where things touch the floor and the walls. Vulkan only.",
+      "choices": [
+        { "label": "On", "set": { "render/sombra_contato": "true" } },
+        { "label": "Off", "set": { "render/sombra_contato": "false" } }
+      ],
+      "defaults": { "render/sombra_contato": "false" }
     },
     {
       "id": "renderer",

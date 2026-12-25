@@ -1,6 +1,12 @@
 #version 450
 // IB13: texture/shading instruction, offset colour, table and vertex fog and
-// the punch-through alpha test; blending is fixed function.
+// the punch-through alpha test; blending is fixed function. With IB_SAMPLES (IB17.4) the shader runs once per
+// sample, so the depth, the textures and the cut-out shapes are smoothed as well as the triangle edges.
+#ifdef IB_SAMPLES
+#define AT sample
+#else
+#define AT
+#endif
 layout(set = 0, binding = 0) uniform sampler2D tex;
 layout(set = 0, binding = 1) uniform Frame {
     vec4 fogColorTable;
@@ -10,10 +16,10 @@ layout(set = 0, binding = 1) uniform Frame {
     uvec4 fogTable[32]; // 128 entries, two bytes each
 } frame;
 layout(push_constant) uniform Draw { vec2 size; uint flags; float alphaRef; } draw;
-layout(location = 0) in vec2 uv;
-layout(location = 1) in vec4 base;
-layout(location = 2) in vec4 offsetColor;
-layout(location = 3) noperspective in float z;
+layout(location = 0) AT in vec2 uv;
+layout(location = 1) AT in vec4 base;
+layout(location = 2) AT in vec4 offsetColor;
+layout(location = 3) noperspective AT in float z;
 layout(location = 0) out vec4 color;
 
 // flags: 0 textured, 1 offset, 2 use alpha, 3 ignore texture alpha, 4-5 shading,

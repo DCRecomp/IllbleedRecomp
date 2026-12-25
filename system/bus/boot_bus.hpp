@@ -71,6 +71,12 @@ public:
     // with the VRAM range it was written to; a CPU write or another render there discards it.
     // The game shows one buffer while it draws the other, so more than one is kept.
     std::atomic<unsigned> renderScale{1};
+    // Smoothing, texture filter and contact shadow of the same pictures (IB17.4, native::render::Quality).
+    std::atomic<unsigned> renderSamples{1}, renderAnisotropy{1};
+    std::atomic<bool> renderContact{false};
+    native::render::Quality renderQuality() const {
+        return {renderScale.load(), renderSamples.load(), renderAnisotropy.load(), renderContact.load()};
+    }
     // Columns added on each side of the picture (IB17.3, pvr::kWideSide for 16:9; 0: the console's 4:3). Only the
     // picture for the window changes; VRAM gets the 4:3 one.
     std::atomic<uint32_t> renderSide{0};
@@ -261,7 +267,7 @@ private:
     std::vector<uint8_t> renderVram_;
     std::array<uint32_t, 0x800> renderRegs_{};
     std::vector<uint32_t> renderPixels_, renderHigh_;
-    unsigned renderJobScale_ = 1;
+    native::render::Quality renderJobQuality_;
     uint32_t renderJobSide_ = 0;
     struct KeptHigh {
         HighFrame frame;

@@ -15,6 +15,7 @@
 // IB_OPTIONS_LINE=1 draws with Vulkan and adds the PC SETTINGS line to the OPTIONS screen (IB17.2).
 // usage: ib_dev_shots ENTRY_DIR ROUTE GDI FLASH OUTPUT_DIR POLL[,POLL...]
 #include "compiled_inputs.hpp"
+#include "render_list_file.hpp"
 #include "system/pvr/wide_picture.hpp"
 #include "legacy/disc/gdi_disc.hpp"
 #include "ib/port/providers.hpp"
@@ -59,6 +60,7 @@ public:
         char name[32];
         std::snprintf(name, sizeof name, "p%06u", unsigned(pendingList));
         pendingList = 0;
+        if (std::getenv("IB_LIST_FILES")) ib::test::saveList(out_ / (std::string(name) + ".list"), l);
         std::ofstream o(out_ / (std::string(name) + ".txt"), std::ios::trunc);
         for (size_t i = 0; i < l.textures.size(); ++i) {
             const auto& t = *l.textures[i];
@@ -84,7 +86,7 @@ public:
 
     void wide(const ib::pvr::DisplayList& l, const ib::pvr::RegisterRead& reg, const std::vector<uint8_t>& vram, uint64_t poll) {
         std::vector<uint32_t> native, px;
-        ib::pvr::renderPixels(l, reg, vram, nullptr, native, 1, &px, {}, ib::pvr::kWideSide);
+        ib::pvr::renderPixels(l, reg, vram, nullptr, native, {}, &px, {}, ib::pvr::kWideSide);
         char name[32];
         std::snprintf(name, sizeof name, "p%06u.wide", unsigned(poll));
         write(out_ / name, px.data(), px.size() * 4);
@@ -169,8 +171,10 @@ int main(int argc, char** argv) {
         m.bus.onDisplayList = [&](const ib::pvr::DisplayList& l) {
             if (shots.pendingList && std::getenv("IB_WIDE_SHOTS"))
                 shots.wide(l, [&](uint32_t r) { return m.bus.reg(r); }, m.bus.vram, shots.pendingList);
-            if (shots.pendingList)
-                shots.list(ib::pvr::buildRenderList(l, [&](uint32_t r) { return m.bus.reg(r); }, m.bus.vram));
+            if (shots.pendingList) {
+                const auto draw = std::getenv("IB_WIDE_SHOTS") ? ib::pvr::widened(l, ib::pvr::kWideSide) : l;
+                shots.list(ib::pvr::buildRenderList(draw, [&](uint32_t r) { return m.bus.reg(r); }, m.bus.vram));
+            }
         };
         const bool files = std::getenv("IB_FILES") != nullptr;
         constexpr uint32_t kRoom = 0x8c1a3968, kPark = 0x10000;

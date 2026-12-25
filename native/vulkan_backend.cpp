@@ -1,23 +1,36 @@
 // SPDX-License-Identifier: MIT
 #include "ib/vulkan_backend.hpp"
 
+#include "contact_blend_frag_spv.h"
+#include "contact_frag_spv.h"
+#include "contact_samples_frag_spv.h"
 #include "pvr_frag_spv.h"
+#include "pvr_samples_frag_spv.h"
 #include "pvr_vert_spv.h"
+#include "screen_vert_spv.h"
 
 #include "ib/vk_loader.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <unordered_map>
 
 namespace ib::native::render {
 namespace {
-constexpr VkFormat kColor = VK_FORMAT_R8G8B8A8_UNORM, kDepth = VK_FORMAT_D32_SFLOAT, kTexel = VK_FORMAT_B8G8R8A8_UNORM;
+constexpr VkFormat kColor = VK_FORMAT_R8G8B8A8_UNORM, kDepth = VK_FORMAT_D32_SFLOAT, kTexel = VK_FORMAT_B8G8R8A8_UNORM,
+                   kShade = VK_FORMAT_R16G16_SFLOAT;
 
 struct PackedVertex { float x, y, z, u, v; uint32_t base, offset; };
 struct PushConstants { float width, height; uint32_t flags; float alphaRef; };
+// The contact shadow (contact.frag, contact_blend.frag). Focal: distance from the eye to the picture in pixels of
+// the console's picture, estimated from the game's drawings. Radius: how far the shadow reaches, in game units.
+struct ContactConstants { float width, height, focal, radius, strength, fog; };
+constexpr float kFocal = 405, kContactRadius = 1.2f, kContactStrength = 1;
+constexpr uint32_t kPushBytes = std::max(sizeof(PushConstants), sizeof(ContactConstants));
 struct FrameUniforms {
     float fogColorTable[4], fogColorVertex[4];
     float fogDensity, pad[3];
@@ -57,10 +70,18 @@ struct VulkanBackend::State {
     VkFence fence = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
-    VkShaderModule vertex = VK_NULL_HANDLE, fragment = VK_NULL_HANDLE;
+    VkShaderModule vertex = VK_NULL_HANDLE, fragment = VK_NULL_HANDLE, fragmentSamples = VK_NULL_HANDLE;
+    VkShaderModule screen = VK_NULL_HANDLE, contact = VK_NULL_HANDLE, contactSamples = VK_NULL_HANDLE, contactBlend = VK_NULL_HANDLE;
+    unsigned maxSamples = 1, maxAnisotropy = 1;
     std::map<int, VkPipeline> pipelines;
     std::array<VkSampler, 18> samplers{};
-    Image color, depth;
+    std::array<VkSampler, 9> clearSamplers{}; // anisotropic, for the quality below
+    unsigned clearAnisotropy = 1, clearSamples = 1;
+    Image color, depth;    // one sample per pixel; depth has the samples of the drawing
+    Image colorSamples;    // with smoothing: the drawing, averaged into color at the end
+    Image shade;           // contact shadow before it is averaged
+    unsigned targetSamples = 1;
+    bool targetContact = false;
     uint32_t width = 0, height = 0;
     Buffer readback, readbackHigh;
     Image reduced;
@@ -69,7 +90,7 @@ struct VulkanBackend::State {
     // Kept across frames (IB14 performance): textures by content key, the
     // white texture of untextured draws, buffers that only grow and one
     // descriptor pool reset per frame.
-    struct CachedImage { Image image; uint64_t lastUse = 0; };
+    struct CachedImage { Image image; uint64_t lastUse = 0, queued = 0; bool uploaded = false; };
     std::unordered_map<uint64_t, CachedImage> textures;
     Image white;
     bool whiteUploaded = false;
@@ -77,6 +98,7 @@ struct VulkanBackend::State {
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     uint32_t poolSets = 0;
     uint64_t frame = 0, uploads = 0;
+    std::atomic<uint64_t> simplified{0};
 
     bool ensureBuffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage) {
         if (b.buffer && b.size >= size) return true;
@@ -97,8 +119,9 @@ struct VulkanBackend::State {
         if (descriptorPool) vkDestroyDescriptorPool(device, descriptorPool, nullptr);
         for (auto& [k, p] : pipelines) vkDestroyPipeline(device, p, nullptr);
         for (auto smp : samplers) if (smp) vkDestroySampler(device, smp, nullptr);
-        if (vertex) vkDestroyShaderModule(device, vertex, nullptr);
-        if (fragment) vkDestroyShaderModule(device, fragment, nullptr);
+        for (auto smp : clearSamplers) if (smp) vkDestroySampler(device, smp, nullptr);
+        for (auto m : {vertex, fragment, fragmentSamples, screen, contact, contactSamples, contactBlend})
+            if (m) vkDestroyShaderModule(device, m, nullptr);
         if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
         if (setLayout) vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
         if (fence) vkDestroyFence(device, fence, nullptr);
@@ -143,14 +166,15 @@ struct VulkanBackend::State {
         if (b.memory) vkFreeMemory(device, b.memory, nullptr);
         b = {};
     }
-    bool makeImage(Image& img, uint32_t w, uint32_t h, uint32_t levels, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+    bool makeImage(Image& img, uint32_t w, uint32_t h, uint32_t levels, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
+                   unsigned samples = 1) {
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         info.imageType = VK_IMAGE_TYPE_2D;
         info.format = format;
         info.extent = {w, h, 1};
         info.mipLevels = levels;
         info.arrayLayers = 1;
-        info.samples = VK_SAMPLE_COUNT_1_BIT;
+        info.samples = VkSampleCountFlagBits(samples);
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
         info.usage = usage;
         info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -176,7 +200,7 @@ struct VulkanBackend::State {
         if (img.memory) vkFreeMemory(device, img.memory, nullptr);
         img = {};
     }
-    void freeTarget() { destroy(color); destroy(depth); }
+    void freeTarget() { destroy(color); destroy(depth); destroy(colorSamples); destroy(shade); }
 
     bool init() {
         tried = true;
@@ -214,8 +238,22 @@ struct VulkanBackend::State {
         qi.pQueuePriorities = &priority;
         VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         v13.dynamicRendering = VK_TRUE;
+        // Enhancements (IB17.4): only what the card has.
+        VkPhysicalDeviceFeatures has{}, use{};
+        vkGetPhysicalDeviceFeatures(physical, &has);
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(physical, &props);
+        if (has.sampleRateShading) {
+            const VkSampleCountFlags counts = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts &
+                                              props.limits.sampledImageDepthSampleCounts;
+            for (unsigned n = 2; n <= 8; n *= 2) if (counts & n) maxSamples = n;
+        }
+        if (has.samplerAnisotropy) maxAnisotropy = unsigned(std::clamp(props.limits.maxSamplerAnisotropy, 1.f, 16.f));
+        use.sampleRateShading = maxSamples > 1;
+        use.samplerAnisotropy = maxAnisotropy > 1;
         VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         di.pNext = &v13;
+        di.pEnabledFeatures = &use;
         di.queueCreateInfoCount = 1;
         di.pQueueCreateInfos = &qi;
         if (vkCreateDevice(physical, &di, nullptr, &device) != VK_SUCCESS) return false;
@@ -238,7 +276,7 @@ struct VulkanBackend::State {
         dl.bindingCount = 2;
         dl.pBindings = bindings;
         if (vkCreateDescriptorSetLayout(device, &dl, nullptr, &setLayout) != VK_SUCCESS) return false;
-        VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
+        VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes};
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pl.setLayoutCount = 1;
         pl.pSetLayouts = &setLayout;
@@ -251,39 +289,73 @@ struct VulkanBackend::State {
             si.pCode = code;
             return vkCreateShaderModule(device, &si, nullptr, &out) == VK_SUCCESS;
         };
-        if (!module(kPvrVert, sizeof(kPvrVert), vertex) || !module(kPvrFrag, sizeof(kPvrFrag), fragment)) return false;
+        if (!module(kPvrVert, sizeof(kPvrVert), vertex) || !module(kPvrFrag, sizeof(kPvrFrag), fragment) ||
+            !module(kScreenVert, sizeof(kScreenVert), screen) || !module(kContactFrag, sizeof(kContactFrag), contact) ||
+            !module(kContactBlendFrag, sizeof(kContactBlendFrag), contactBlend))
+            return false;
+        if (maxSamples > 1 && (!module(kPvrSamplesFrag, sizeof(kPvrSamplesFrag), fragmentSamples) ||
+                               !module(kContactSamplesFrag, sizeof(kContactSamplesFrag), contactSamples)))
+            maxSamples = 1;
         for (int filter = 0; filter < 2; ++filter)
-            for (int u = 0; u < 3; ++u)
-                for (int v = 0; v < 3; ++v) {
-                    VkSamplerCreateInfo s{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-                    s.magFilter = s.minFilter = filter ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-                    s.mipmapMode = filter ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
-                    const VkSamplerAddressMode modes[3] = {VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT,
-                                                           VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
-                    s.addressModeU = modes[u];
-                    s.addressModeV = modes[v];
-                    s.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-                    s.mipLodBias = -1.5f; // same bias as the software model and the reference sampler
-                    s.maxLod = VK_LOD_CLAMP_NONE;
-                    if (vkCreateSampler(device, &s, nullptr, &samplers[size_t(filter * 9 + u * 3 + v)]) != VK_SUCCESS) return false;
-                }
+            for (int wrap = 0; wrap < 9; ++wrap)
+                // same bias as the software model and the reference sampler
+                if (!makeSampler(samplers[size_t(filter * 9 + wrap)], filter, wrap, -1.5f, 1)) return false;
         return true;
     }
 
-    VkPipeline pipeline(bool blend, uint8_t src, uint8_t dst) {
-        const int key = blend ? 1 + src * 8 + dst : 0;
+    bool makeSampler(VkSampler& out, bool linear, int wrap, float bias, unsigned anisotropy) {
+        VkSamplerCreateInfo s{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        s.magFilter = s.minFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+        s.mipmapMode = linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        const VkSamplerAddressMode modes[3] = {VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT,
+                                               VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
+        s.addressModeU = modes[wrap / 3];
+        s.addressModeV = modes[wrap % 3];
+        s.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        s.mipLodBias = bias;
+        s.anisotropyEnable = anisotropy > 1;
+        s.maxAnisotropy = float(anisotropy);
+        s.maxLod = VK_LOD_CLAMP_NONE;
+        return vkCreateSampler(device, &s, nullptr, &out) == VK_SUCCESS;
+    }
+    // The console's sampler takes textures sharper than the picture can show, which flickers in motion. The
+    // anisotropic one takes the size that the picture shows, or the size that the samples of a pixel show.
+    bool clearTextures(unsigned anisotropy, unsigned samples) {
+        if (clearSamplers[0] && anisotropy == clearAnisotropy && samples == clearSamples) return true;
+        for (auto& smp : clearSamplers) { if (smp) vkDestroySampler(device, smp, nullptr); smp = VK_NULL_HANDLE; }
+        clearAnisotropy = anisotropy;
+        clearSamples = samples;
+        for (int wrap = 0; wrap < 9; ++wrap)
+            if (!makeSampler(clearSamplers[size_t(wrap)], true, wrap, -0.5f * std::log2(float(samples)), anisotropy)) {
+                for (auto& smp : clearSamplers) { if (smp) vkDestroySampler(device, smp, nullptr); smp = VK_NULL_HANDLE; }
+                return false;
+            }
+        return true;
+    }
+
+    // The drawings of the game, and the two steps of the contact shadow over the whole picture.
+    enum class Step { Draw, Contact, ContactBlend };
+    VkPipeline pipeline(bool blend, uint8_t src, uint8_t dst, unsigned samples) {
+        return pipeline(Step::Draw, blend, src, dst, samples);
+    }
+    VkPipeline pipeline(Step step, bool blend, uint8_t src, uint8_t dst, unsigned samples) {
+        const int key = (int(step) * 16 + int(samples)) * 128 + (blend ? 1 + src * 8 + dst : 0);
         if (auto it = pipelines.find(key); it != pipelines.end()) return it->second;
+        const bool draws = step == Step::Draw, shades = step == Step::Contact;
         VkPipelineShaderStageCreateInfo stages[2]{};
-        stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vertex, "main", nullptr};
-        stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fragment, "main", nullptr};
+        stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
+                     draws ? vertex : screen, "main", nullptr};
+        stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
+                     draws ? (samples > 1 ? fragmentSamples : fragment) : shades ? (samples > 1 ? contactSamples : contact) : contactBlend,
+                     "main", nullptr};
         VkVertexInputBindingDescription binding{0, sizeof(PackedVertex), VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription attrs[5] = {
             {0, 0, VK_FORMAT_R32G32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32_SFLOAT, 8}, {2, 0, VK_FORMAT_R32G32_SFLOAT, 12},
             {3, 0, VK_FORMAT_B8G8R8A8_UNORM, 20}, {4, 0, VK_FORMAT_B8G8R8A8_UNORM, 24}};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        vi.vertexBindingDescriptionCount = 1;
+        vi.vertexBindingDescriptionCount = draws ? 1 : 0;
         vi.pVertexBindingDescriptions = &binding;
-        vi.vertexAttributeDescriptionCount = 5;
+        vi.vertexAttributeDescriptionCount = draws ? 5 : 0;
         vi.pVertexAttributeDescriptions = attrs;
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -294,7 +366,8 @@ struct VulkanBackend::State {
         rs.cullMode = VK_CULL_MODE_NONE; // culling is resolved in the command list
         rs.lineWidth = 1;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        // The step that reads the depth writes one value per pixel, whatever the samples it reads.
+        ms.rasterizationSamples = shades ? VK_SAMPLE_COUNT_1_BIT : VkSampleCountFlagBits(samples);
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         ds.depthTestEnable = VK_TRUE;
         VkPipelineColorBlendAttachmentState att{};
@@ -315,8 +388,8 @@ struct VulkanBackend::State {
         dy.pDynamicStates = dyn;
         VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
         ri.colorAttachmentCount = 1;
-        ri.pColorAttachmentFormats = &kColor;
-        ri.depthAttachmentFormat = kDepth;
+        ri.pColorAttachmentFormats = shades ? &kShade : &kColor;
+        ri.depthAttachmentFormat = shades ? VK_FORMAT_UNDEFINED : kDepth;
         VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gp.pNext = &ri;
         gp.stageCount = 2;
@@ -338,8 +411,10 @@ struct VulkanBackend::State {
 
     // Render targets at `scale` times the native size; with scale > 1, a native-size
     // image receives the reduced frame and a second buffer reads the large picture back.
-    bool target(uint32_t w, uint32_t h, unsigned scale) {
-        if (w == width && h == height && scale == targetScale && color.image) return true;
+    // With `samples` the drawing has that many samples per pixel; `contact` adds what the shadow needs.
+    bool target(uint32_t w, uint32_t h, unsigned scale, unsigned samples, bool contactShadow) {
+        if (w == width && h == height && scale == targetScale && samples == targetSamples && contactShadow == targetContact && color.image)
+            return true;
         freeTarget();
         destroy(readback);
         destroy(readbackHigh);
@@ -347,14 +422,25 @@ struct VulkanBackend::State {
         width = w;
         height = h;
         targetScale = scale;
+        targetSamples = samples;
+        targetContact = contactShadow;
         const uint32_t W = w * scale, H = h * scale;
+        const VkImageUsageFlags read = contactShadow ? VK_IMAGE_USAGE_SAMPLED_BIT : 0;
         if (!makeImage(color, W, H, 1, kColor, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT) ||
-            !makeImage(depth, W, H, 1, kDepth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT) ||
-            !makeBuffer(readback, VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true))
+            !makeImage(depth, W, H, 1, kDepth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | read, VK_IMAGE_ASPECT_DEPTH_BIT, samples) ||
+            (samples > 1 && !makeImage(colorSamples, W, H, 1, kColor, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT, samples)) ||
+            (contactShadow && !makeImage(shade, W, H, 1, kShade, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                         VK_IMAGE_ASPECT_COLOR_BIT)) ||
+            !makeBuffer(readback, VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
+            freeTarget(); // half made: the next picture starts again
             return false;
+        }
         if (scale == 1) return true;
-        return makeImage(reduced, w, h, 1, kColor, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT) &&
-               makeBuffer(readbackHigh, VkDeviceSize(W) * H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+        if (makeImage(reduced, w, h, 1, kColor, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT) &&
+               makeBuffer(readbackHigh, VkDeviceSize(W) * H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true))
+            return true;
+        freeTarget();
+        return false;
     }
 };
 
@@ -383,17 +469,40 @@ std::string VulkanBackend::device() const { return s_->name; }
 
 bool VulkanBackend::render(const RenderList& list, std::vector<uint32_t>& rgba) {
     std::vector<uint32_t> high;
-    return renderHigh(list, 1, rgba, high);
+    return renderHigh(list, {}, rgba, high);
 }
 
-bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vector<uint32_t>& rgba,
+unsigned VulkanBackend::maxSamples() const { return s_->maxSamples; }
+unsigned VulkanBackend::maxAnisotropy() const { return s_->maxAnisotropy; }
+uint64_t VulkanBackend::simplified() const { return s_->simplified; }
+
+bool VulkanBackend::renderHigh(const RenderList& list, const Quality& quality, std::vector<uint32_t>& rgba,
                                std::vector<uint32_t>& high) {
     high.clear();
     if (!available()) return false;
+    Quality q;
+    q.scale = std::clamp(quality.scale, 1u, 4u);
+    for (unsigned n = 2; n <= std::min(quality.samples, s_->maxSamples); n *= 2) q.samples = n;
+    q.anisotropy = std::clamp(quality.anisotropy, 1u, s_->maxAnisotropy);
+    q.contact = quality.contact;
+    if (draw(list, q, rgba, high)) return true;
+    // No memory for the enhancements, for example: the picture without them, still by the card.
+    const Quality less{.scale = q.scale};
+    if (q == less || !draw(list, less, rgba, high)) return false;
+    ++s_->simplified;
+    return true;
+}
+
+bool VulkanBackend::draw(const RenderList& list, const Quality& quality, std::vector<uint32_t>& rgba, std::vector<uint32_t>& high) {
     State& s = *s_;
-    scale = std::clamp(scale, 1u, 4u);
+    const unsigned scale = quality.scale, samples = quality.samples;
     const uint32_t w = list.frame.width, h = list.frame.height;
-    if (!w || !h || !s.target(w, h, scale)) return false;
+    // Everything solid is drawn before the translucent draws: the shadow goes between them.
+    size_t solid = 0;
+    while (solid < list.draws.size() && list.draws[solid].state.list != 2) ++solid;
+    const bool contact = quality.contact && solid > 0;
+    if (!w || !h || !s.target(w, h, scale, samples, quality.contact)) return false;
+    if (quality.anisotropy > 1 && !s.clearTextures(quality.anisotropy, samples)) return false;
     const uint32_t W = w * scale, H = h * scale; // drawn size; vertices stay in native units
 
     ++s.frame;
@@ -442,13 +551,14 @@ bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vect
         const Texture& t = *list.textures[i];
         auto [it, added] = s.textures.try_emplace(t.key);
         it->second.lastUse = s.frame;
-        if (added) {
-            if (!s.makeImage(it->second.image, t.width, t.height, uint32_t(t.levels.size()), kTexel,
-                             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
+        if (!it->second.uploaded && it->second.queued != s.frame) { // new, or from a picture that failed before it was sent
+            if (added && !s.makeImage(it->second.image, t.width, t.height, uint32_t(t.levels.size()), kTexel,
+                                      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
                 s.destroy(it->second.image);
                 s.textures.erase(it);
                 return false;
             }
+            it->second.queued = s.frame;
             uploads.push_back({&t, &it->second.image, {}});
         }
         images[i + 1] = &it->second.image;
@@ -475,7 +585,7 @@ bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vect
     }
     s.uploads += uploads.size();
 
-    const uint32_t sets = uint32_t(list.draws.size()) + 1;
+    const uint32_t sets = uint32_t(list.draws.size()) + 2; // two for the contact shadow
     if (s.poolSets < sets) {
         if (s.descriptorPool) vkDestroyDescriptorPool(s.device, s.descriptorPool, nullptr);
         s.descriptorPool = VK_NULL_HANDLE;
@@ -490,9 +600,9 @@ bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vect
     } else {
         vkResetDescriptorPool(s.device, s.descriptorPool, 0);
     }
-    std::vector<VkDescriptorSetLayout> layouts(list.draws.size(), s.setLayout);
-    std::vector<VkDescriptorSet> descriptorSets(list.draws.size());
-    if (!list.draws.empty()) {
+    std::vector<VkDescriptorSetLayout> layouts(sets, s.setLayout);
+    std::vector<VkDescriptorSet> descriptorSets(sets);
+    {
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool = s.descriptorPool;
         ai.descriptorSetCount = uint32_t(layouts.size());
@@ -500,22 +610,35 @@ bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vect
         if (vkAllocateDescriptorSets(s.device, &ai, descriptorSets.data()) != VK_SUCCESS) return false;
     }
     std::vector<VkPipeline> pipes(list.draws.size());
+    const auto describe = [&](VkDescriptorSet set, VkSampler sampler, VkImageView view) {
+        VkDescriptorImageInfo ii{sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorBufferInfo bi{s.uniforms.buffer, 0, sizeof u};
+        VkWriteDescriptorSet writes[2]{};
+        writes[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 0, 0, 1,
+                     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii, nullptr, nullptr};
+        writes[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 1, 0, 1,
+                     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &bi, nullptr};
+        vkUpdateDescriptorSets(s.device, 2, writes, 0, nullptr);
+    };
     for (size_t i = 0; i < list.draws.size(); ++i) {
         const auto& st = list.draws[i].state;
-        pipes[i] = s.pipeline(st.blend, st.srcFactor, st.dstFactor);
+        pipes[i] = s.pipeline(st.blend, st.srcFactor, st.dstFactor, samples);
         if (!pipes[i]) return false;
         const size_t tex = st.textured && st.texture >= 0 ? size_t(st.texture) + 1 : 0;
         const int filter = st.linear ? 1 : 0;
         const int au = st.clampU ? 2 : st.flipU ? 1 : 0, av = st.clampV ? 2 : st.flipV ? 1 : 0;
-        VkDescriptorImageInfo ii{s.samplers[size_t(filter * 9 + au * 3 + av)], images[tex]->view,
-                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkDescriptorBufferInfo bi{s.uniforms.buffer, 0, sizeof u};
-        VkWriteDescriptorSet writes[2]{};
-        writes[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptorSets[i], 0, 0, 1,
-                     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii, nullptr, nullptr};
-        writes[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptorSets[i], 1, 0, 1,
-                     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &bi, nullptr};
-        vkUpdateDescriptorSets(s.device, 2, writes, 0, nullptr);
+        const size_t wrap = size_t(au * 3 + av);
+        describe(descriptorSets[i], st.linear && quality.anisotropy > 1 ? s.clearSamplers[wrap] : s.samplers[size_t(filter) * 9 + wrap],
+                 images[tex]->view);
+    }
+    VkPipeline shadePipe = VK_NULL_HANDLE, shadeBlendPipe = VK_NULL_HANDLE;
+    const VkDescriptorSet depthSet = descriptorSets[list.draws.size()], shadeSet = descriptorSets[list.draws.size() + 1];
+    if (contact) {
+        shadePipe = s.pipeline(State::Step::Contact, false, 0, 0, samples);
+        shadeBlendPipe = s.pipeline(State::Step::ContactBlend, true, 0, 2, samples); // the picture times the light
+        if (!shadePipe || !shadeBlendPipe) return false;
+        describe(depthSet, s.samplers[0], s.depth.view);
+        describe(shadeSet, s.samplers[0], s.shade.view);
     }
 
     VkCommandBuffer cmd = s.commands;
@@ -538,8 +661,11 @@ bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vect
     barrier(cmd, s.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    if (samples > 1)
+        barrier(cmd, s.colorSamples.image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    ca.imageView = s.color.view;
+    ca.imageView = samples > 1 ? s.colorSamples.view : s.color.view;
     ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -556,6 +682,15 @@ bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vect
     rinfo.colorAttachmentCount = 1;
     rinfo.pColorAttachments = &ca;
     rinfo.pDepthAttachment = &da;
+    const auto average = [&] { // the last drawing step leaves one sample per pixel
+        if (samples == 1) return;
+        ca.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+        ca.resolveImageView = s.color.view;
+        ca.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        ca.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    };
+    if (contact) da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    else average();
     vkCmdBeginRendering(cmd, &rinfo);
     VkViewport viewport{0, 0, float(W), float(H), 0, 1};
     VkRect2D scissor{{0, 0}, {W, H}};
@@ -566,7 +701,56 @@ bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vect
     static const VkCompareOp ops[8] = {VK_COMPARE_OP_NEVER, VK_COMPARE_OP_LESS, VK_COMPARE_OP_EQUAL, VK_COMPARE_OP_LESS_OR_EQUAL,
                                        VK_COMPARE_OP_GREATER, VK_COMPARE_OP_NOT_EQUAL, VK_COMPARE_OP_GREATER_OR_EQUAL, VK_COMPARE_OP_ALWAYS};
     VkPipeline bound = VK_NULL_HANDLE;
+    // Between the solid drawings and the translucent ones: the light that reaches each point, from the depth, and
+    // then the picture times that light.
+    const auto castContact = [&] {
+        constexpr VkPipelineStageFlags depthStages = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        ContactConstants cc{float(W), float(H), kFocal * float(scale), kContactRadius, kContactStrength, 0};
+        for (size_t i = 0; i < solid; ++i) if (list.draws[i].state.fog == 0) cc.fog = 1;
+        const auto whole = [&](VkPipeline pipe, VkDescriptorSet set) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_ALWAYS);
+            vkCmdSetDepthWriteEnable(cmd, VK_FALSE);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 1, &set, 0, nullptr);
+            vkCmdPushConstants(cmd, s.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof cc, &cc);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+        };
+        vkCmdEndRendering(cmd);
+        barrier(cmd, s.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depthStages, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        barrier(cmd, s.shade.image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        VkRenderingAttachmentInfo la{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        la.imageView = s.shade.view;
+        la.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        la.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        la.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo linfo = rinfo;
+        linfo.pColorAttachments = &la;
+        linfo.pDepthAttachment = nullptr;
+        vkCmdBeginRendering(cmd, &linfo);
+        whole(shadePipe, depthSet);
+        vkCmdEndRendering(cmd);
+        barrier(cmd, s.shade.image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        barrier(cmd, s.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, depthStages,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        const VkImage drawn = samples > 1 ? s.colorSamples.image : s.color.image;
+        barrier(cmd, drawn, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        ca.loadOp = da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        da.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        average();
+        vkCmdBeginRendering(cmd, &rinfo);
+        whole(shadeBlendPipe, shadeSet);
+        bound = VK_NULL_HANDLE;
+    };
     for (size_t i = 0; i < list.draws.size(); ++i) {
+        if (contact && i == solid) castContact();
         const auto& d = list.draws[i];
         const auto& st = d.state;
         if (pipes[i] != bound) { vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipes[i]); bound = pipes[i]; }
@@ -581,6 +765,7 @@ bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vect
         vkCmdPushConstants(cmd, s.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
         vkCmdDraw(cmd, d.count, 1, d.first, 0);
     }
+    if (contact && solid == list.draws.size()) castContact();
     vkCmdEndRendering(cmd);
     barrier(cmd, s.color.image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -616,6 +801,7 @@ bool VulkanBackend::renderHigh(const RenderList& list, unsigned scale, std::vect
     if (vkQueueSubmit(s.queue, 1, &si, s.fence) != VK_SUCCESS) return false;
     if (vkWaitForFences(s.device, 1, &s.fence, VK_TRUE, 5'000'000'000ull) != VK_SUCCESS) return false;
     if (!uploads.empty() && uploads.front().image == &s.white) s.whiteUploaded = true;
+    for (size_t i = 0; i < list.textures.size(); ++i) s.textures[list.textures[i]->key].uploaded = true;
     // The GPU is idle here: textures unused for 600 frames are released.
     if (s.frame % 64 == 0)
         for (auto it = s.textures.begin(); it != s.textures.end();) {

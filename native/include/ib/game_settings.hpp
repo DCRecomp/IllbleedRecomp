@@ -40,6 +40,9 @@ struct GameSettings {
     // [render]
     bool vulkan = true;      // Vulkan when available, software otherwise
     int scale = 1;           // internal resolution: 1 (640x480) to 4 (2560x1920), Vulkan only
+    int smoothing = 1;       // samples per pixel for smooth edges: 1 (off), 2, 4 or 8, Vulkan only (IB17.4)
+    int textureFilter = 1;   // clear textures seen at an angle: 1 (the console's), 2, 4, 8 or 16, Vulkan only
+    bool contactShadow = false; // soft shadow where things touch the floor and the walls, Vulkan only
     // [audio]
     int volume = 100;        // 0..100
     bool mute = false;
@@ -49,6 +52,11 @@ struct GameSettings {
     static GameSettings defaults(Edition edition);
     // The picture as the edition starts with it; window mode, renderer, sound and controls stay.
     void usePictureOf(Edition edition);
+
+    // The four values above chosen together (IB17.4). Custom: any other combination.
+    enum class Quality { Original, Light, Medium, High, Custom };
+    Quality quality() const;
+    void useQuality(Quality quality); // Custom changes nothing
 
     static constexpr int kWindowHeights[] = {480, 720, 960, 1200, 1440};
     // The largest offered height that is not above `wanted` or `available` (480 at least).

@@ -59,6 +59,43 @@ void testFile() {
     check(GameSettings::fitWindowHeight(1440, 100) == 480, "480 at least");
 }
 
+void testQuality() {
+    using Q = GameSettings::Quality;
+    GameSettings s, back;
+    check(s.quality() == Q::Original && s.smoothing == 1 && s.textureFilter == 1 && !s.contactShadow, "the start is the console's picture");
+    for (const Q q : {Q::Light, Q::Medium, Q::High, Q::Original}) {
+        s.useQuality(q);
+        check(s.quality() == q, "each level is recognised");
+        check(back.parse(s.text()) && back == s, "each level round trips");
+    }
+    s.volume = 35;
+    s.deadZone = 40;
+    s.window = GameSettings::Window::Borderless;
+    const GameSettings before = s;
+    s.useQuality(Q::High);
+    check(s.contactShadow && s.scale == 3 && s.smoothing == 4 && s.textureFilter == 16, "the highest level");
+    s.useQuality(Q::Original);
+    check(s == before, "a level changes the picture only");
+    s.useQuality(Q::Medium);
+    s.textureFilter = 2;
+    check(s.quality() == Q::Custom, "another combination is a custom one");
+    const GameSettings mine = s;
+    s.useQuality(Q::Custom);
+    check(s == mine, "custom changes nothing");
+    check(back.parse(s.text()) && back == s, "a custom one round trips");
+    check(GameSettings::defaults(Edition::Remastered).quality() == Q::Medium, "the Remastered edition starts at medium");
+    check(GameSettings::defaults(Edition::Original).quality() == Q::Original, "the Original edition starts at original");
+
+    GameSettings bad;
+    std::string problems;
+    check(!bad.parse("[render]\nsuavizacao = 3\nfiltro_texturas = 32\nsombra_contato = talvez\n", &problems) && bad == GameSettings{},
+          "bad values change nothing");
+    for (const char* key : {"render/suavizacao: 3", "render/filtro_texturas: 32", "render/sombra_contato: talvez"})
+        check(problems.find(key) != std::string::npos, std::string("reported: ") + key);
+    // A file from before these keys, with the resolution the player chose.
+    check(bad.parse("[render]\nescala = 4\n") && bad.scale == 4 && bad.smoothing == 1 && !bad.contactShadow, "an older file keeps its picture");
+}
+
 void testEditions() {
     // An installation from before the editions is the Original one, with the values it had.
     check(Installation::parse("saves = \"documentos\"\n") == Installation{true, Edition::Original}, "older installation");
@@ -240,12 +277,62 @@ void testMenu() {
         f.menu.setSupport({false, false, 1000});
         f.enter(L"Video");
         const GameSettings before = f.settings;
-        for (const wchar_t* row : {L"VSync", L"Picture scaling", L"Internal resolution", L"PC SETTINGS in the OPTIONS menu"}) {
+        const auto none = [&](const wchar_t* row) {
             f.go(row);
             f.menu.press(MenuKey::Right);
             check(f.value(row) == L"Vulkan only", "shown as Vulkan only");
-        }
+        };
+        for (const wchar_t* row : {L"VSync", L"Picture scaling", L"PC SETTINGS in the OPTIONS menu"}) none(row);
+        check(f.value(L"Picture quality") == L"Vulkan only  >", "and the quality page too");
+        f.enter(L"Picture quality");
+        for (const wchar_t* row : {L"Quality", L"Internal resolution", L"Edge smoothing", L"Texture sharpness at an angle", L"Contact shadow"}) none(row);
         check(f.settings == before && !f.menu.takeSettingsChange(), "nothing changed without Vulkan");
+    }
+    {   // Picture quality: the levels, and each part on its own.
+        Fixture f;
+        f.enter(L"Video");
+        check(f.value(L"Picture quality") == L"original  >", "the Video page shows the level");
+        f.enter(L"Picture quality");
+        f.go(L"Quality");
+        for (const wchar_t* level : {L"light", L"medium", L"high", L"original"}) {
+            f.menu.press(MenuKey::Right);
+            check(f.value(L"Quality") == level && f.menu.takeSettingsChange(), "the levels in order");
+        }
+        f.menu.press(MenuKey::Left);
+        check(f.settings.quality() == GameSettings::Quality::High && f.value(L"Contact shadow") == L"on" && f.value(L"Edge smoothing") == L"4x" &&
+                  f.value(L"Texture sharpness at an angle") == L"16x" && f.value(L"Internal resolution") == L"3x (1920x1440)", "high sets every part");
+        f.go(L"Edge smoothing");
+        f.menu.press(MenuKey::Right);
+        f.menu.press(MenuKey::Right);
+        check(f.settings.smoothing == 8 && f.value(L"Quality") == L"custom", "stops at 8 and becomes custom");
+        for (int i = 0; i < 6; ++i) f.menu.press(MenuKey::Left);
+        check(f.settings.smoothing == 1 && f.value(L"Edge smoothing") == L"off", "down to off");
+        f.go(L"Contact shadow");
+        f.menu.press(MenuKey::Confirm);
+        check(!f.settings.contactShadow, "the shadow is turned off");
+        f.go(L"Quality");
+        f.menu.press(MenuKey::Left);
+        check(f.settings.quality() == GameSettings::Quality::High, "from custom, down goes to high");
+        f.menu.press(MenuKey::Back);
+        check(f.selected() == L"Picture quality" && f.value(L"Picture quality") == L"high  >", "back to its row in the Video page");
+        f.menu.press(MenuKey::Back);
+        check(f.selected() == L"Video" && f.menu.isOpen(), "and then to the first page");
+        // A card with less: what it has is shown, and the rest says so.
+        SettingsMenu::Support support;
+        support.samples = 4;
+        support.anisotropy = 1;
+        f.menu.setSupport(support);
+        f.settings.smoothing = 8;
+        f.enter(L"Video");
+        f.enter(L"Picture quality");
+        f.menu.takeSettingsChange();
+        check(f.value(L"Edge smoothing") == L"4x" && f.value(L"Texture sharpness at an angle") == L"not on this card", "the limits of the card");
+        f.go(L"Texture sharpness at an angle");
+        f.menu.press(MenuKey::Left);
+        check(f.settings.textureFilter == 16 && !f.menu.takeSettingsChange(), "what the card does not have is not changed");
+        f.go(L"Edge smoothing");
+        f.menu.press(MenuKey::Left);
+        check(f.settings.smoothing == 2, "it goes down from what is shown");
     }
     {   // Controls: layout, dead zone, and rebinding the chosen action.
         Fixture f;
@@ -281,6 +368,7 @@ void testMenu() {
 
 int main() {
     testFile();
+    testQuality();
     testEditions();
     testArea();
     testLayouts();

@@ -348,5 +348,8 @@ if(TARGET ib_game_image_sites)
     if(TARGET ib_native_vulkan)
         target_link_libraries(ib_dev_shots PRIVATE ib_native_vulkan ib_native_controls)
         target_compile_definitions(ib_dev_shots PRIVATE IB_HAS_VULKAN)
+        # IB17.4: draws a list saved by ib_dev_shots again, with each quality given.
+        add_executable(ib_dev_quality EXCLUDE_FROM_ALL ib_dev_quality.cpp)
+        target_link_libraries(ib_dev_quality PRIVATE ib_native_vulkan)
     endif()
 endif()
