@@ -38,6 +38,12 @@ get_property(_ib_prototype_vulkan GLOBAL PROPERTY IB_PROTOTYPE_VULKAN)
 if(_ib_prototype_vulkan)
     add_test(NAME native_render_vulkan COMMAND ib_native_render_tests vulkan)
 endif()
+# IB17.4: smoothing, texture filter and contact shadow, each on made-up scenes.
+if(TARGET ib_native_vulkan)
+    add_executable(ib_picture_quality_tests unit/picture_quality.cpp)
+    target_link_libraries(ib_picture_quality_tests PRIVATE ib_native_vulkan)
+    add_test(NAME picture_quality_vulkan COMMAND ib_picture_quality_tests)
+endif()
 # IB14: the SPIR-V kept in native/shaders/spirv matches the GLSL sources (needs glslc).
 find_program(IB_GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin")
 if(IB_ENABLE_VULKAN AND IB_GLSLC)

@@ -842,7 +842,7 @@ std::vector<uint32_t> renderSoftware(const DisplayList& list, const RegisterRead
 }
 
 RenderStats renderPixels(const DisplayList& list, const RegisterRead& read, const std::vector<uint8_t>& vram,
-                         native::render::Backend* backend, std::vector<uint32_t>& pixels, unsigned scale,
+                         native::render::Backend* backend, std::vector<uint32_t>& pixels, const native::render::Quality& wanted,
                          std::vector<uint32_t>* high, const RenderEdit& edit, uint32_t side) {
     if (high) high->clear();
     const RegFile reg = snapshot(read);
@@ -851,7 +851,12 @@ RenderStats renderPixels(const DisplayList& list, const RegisterRead& read, cons
     frameSize(reg, stats);
     Strip bg = background(reg, vram);
     // Only the picture of the screen gets wider, not one that the game draws to use as a texture.
-    if (!high || stats.width != 640 || stats.height != 480 || (read(FB_W_SOF1) & 0x01000000u)) side = 0;
+    // The same for the smoothing, the filter and the contact shadow; the scale is for every picture (IB14).
+    native::render::Quality quality = high ? wanted : native::render::Quality{};
+    if (!high || stats.width != 640 || stats.height != 480 || (read(FB_W_SOF1) & 0x01000000u)) {
+        side = 0;
+        quality = {.scale = quality.scale};
+    }
     DisplayList wide;
     if (side) wide = widened(list, side);
     const auto order = drawOrder(side ? wide : list, reg, bg, stats, side);
@@ -873,12 +878,13 @@ RenderStats renderPixels(const DisplayList& list, const RegisterRead& read, cons
             commands.frame.width = drawnSize.width;
             for (auto& v : commands.vertices) v.x += float(side);
         }
-        const bool drawn = high && scale > 1 ? backend->renderHigh(commands, scale, pixels, *high)
-                                             : backend->render(commands, pixels);
+        const bool drawn = quality.plain() ? backend->render(commands, pixels)
+                                           : backend->renderHigh(commands, quality, pixels, *high);
         if (!drawn && high) high->clear();
         if (drawn && pixels.size() == size_t(drawnSize.width) * stats.height) {
             stats.backend = backend->name();
-            if (high && !high->empty()) stats.highScale = scale;
+            if (high && !high->empty()) stats.highScale = quality.scale;
+            else if (!quality.plain()) *high = pixels; // enhanced at the console's size
             middle();
             return stats;
         }

@@ -230,6 +230,12 @@ void useShape(const ib::native::GameSettings& settings) {
     if (presenter) presenter->setStretch(stretchPicture);
 #endif
 }
+void useQuality(ib::boot::BootBus& bus, const ib::native::GameSettings& settings) { // what the card has not is left out by the renderer
+    bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4));
+    bus.renderSamples = unsigned(settings.smoothing);
+    bus.renderAnisotropy = unsigned(settings.textureFilter);
+    bus.renderContact = settings.contactShadow;
+}
 uint32_t sideOf(const ib::native::GameSettings& settings) {
     return settings.shape == ib::native::GameSettings::Shape::Wide ? ib::pvr::kWideSide : 0;
 }
@@ -499,7 +505,7 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
 #endif
         ib::boot::SessionReplay replay(in, session, flash.data, card.data);
         auto& m = replay.machine();
-        m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4));
+        useQuality(m.bus, settings);
         m.bus.renderSide = sideOf(settings);
         WindowFrames frames;
 #ifdef IB_HAS_SDL3
@@ -732,7 +738,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
 #ifdef IB_HAS_VULKAN
         if (useVulkan) m.bus.renderBackend = &vulkan;
 #endif
-        m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4)); // internal resolution
+        useQuality(m.bus, settings);
         m.bus.renderSide = sideOf(settings);
         m.bus.editRender = [&]() -> ib::pvr::RenderEdit {
             if (!settings.optionsLine) return {};
@@ -741,9 +747,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             };
         };
         uint64_t softwareFrames = 0; // frames Vulkan could not draw
+        bool simplifiedNoted = false;
         m.bus.onRender = [&](const ib::pvr::RenderStats& stats) {
             if (stats.fallbacks) optionsLine.shown(false); // the software picture has no added line
             if (stats.fallbacks && !softwareFrames++) recorder.error("o Vulkan nao desenhou um quadro; usado o desenho por software");
+#ifdef IB_HAS_VULKAN
+            if (!simplifiedNoted && vulkan.simplified()) {
+                simplifiedNoted = true;
+                recorder.error("a placa de video nao aguentou a qualidade escolhida; quadro desenhado sem as melhorias");
+            }
+#endif
         };
         std::optional<ib::app::FileLock> sessionLock; // the monitor sees that the game is open
         std::unique_ptr<ib::boot::SessionRecorder> session;
@@ -829,7 +842,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         ib::native::InputSnapshot lastPad;
         auto applySettings = [&] {
             settings.save(settingsFile);
-            m.bus.renderScale = unsigned(std::clamp(settings.scale, 1, 4));
+            useQuality(m.bus, settings);
             m.bus.renderSide = sideOf(settings);
             const bool wasWide = wideWindow;
             useShape(settings);
@@ -901,6 +914,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             support.vulkanWindow = false;
 #ifdef IB_HAS_VULKAN
             support.vulkanWindow = presenter != nullptr;
+            support.samples = int(vulkan.maxSamples());
+            support.anisotropy = int(vulkan.maxAnisotropy());
 #endif
             support.windowHeight = maxWindowHeight(window);
             support.edition = installation.edition;

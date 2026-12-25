@@ -58,6 +58,16 @@ struct RenderList {
     std::vector<std::shared_ptr<const Texture>> textures;
 };
 
+// How a picture for the window is drawn (IB14, IB17.4). With everything at its first value it is the console's.
+struct Quality {
+    unsigned scale = 1;      // internal resolution: this many pixels per column and row, 1 to 4
+    unsigned samples = 1;    // smoothing of the edges and of the cut-out textures: samples per pixel, 1, 2, 4 or 8
+    unsigned anisotropy = 1; // clear textures on surfaces seen at an angle: 1 (the console's filter) to 16
+    bool contact = false;    // soft shadow where things touch the floor and the walls
+    bool plain() const { return scale <= 1 && samples <= 1 && anisotropy <= 1 && !contact; }
+    bool operator==(const Quality&) const = default;
+};
+
 // A renderer that executes a list into RGBA8 pixels (byte order R, G, B, A),
 // width x height. Returns false when it cannot run (the caller falls back).
 class Backend {
@@ -65,13 +75,13 @@ public:
     virtual ~Backend() = default;
     virtual const char* name() const = 0;
     virtual bool render(const RenderList& list, std::vector<uint32_t>& rgba) = 0;
-    // Internal resolution (IB14): draws the frame at `scale` times its size. `rgba` gets
-    // the native-size pixels (reduced from the large picture) and `high` the large
-    // picture for display (width * scale x height * scale). Backends without it
-    // render at the native size and leave `high` empty.
-    virtual bool renderHigh(const RenderList& list, unsigned scale, std::vector<uint32_t>& rgba,
+    // Draws the frame with more quality than the console's. `rgba` gets the native-size
+    // pixels (reduced from the large picture) and, with a scale above 1, `high` gets the large
+    // picture for display (width * scale x height * scale). A backend leaves out what it does not
+    // have; one without any of it renders as the console and leaves `high` empty.
+    virtual bool renderHigh(const RenderList& list, const Quality& quality, std::vector<uint32_t>& rgba,
                             std::vector<uint32_t>& high) {
-        (void)scale;
+        (void)quality;
         high.clear();
         return render(list, rgba);
     }

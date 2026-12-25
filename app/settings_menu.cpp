@@ -16,6 +16,7 @@ using native::Action;
 using native::Binding;
 using W = native::GameSettings::Window;
 using S = native::GameSettings::Shape;
+using Q = native::GameSettings::Quality;
 
 struct ActionRow { Action action; const wchar_t* pt; const wchar_t* en; };
 constexpr ActionRow kActions[] = {
@@ -42,8 +43,15 @@ SettingsMenu::SettingsMenu(native::GameSettings& settings, native::InputMap& con
 void SettingsMenu::open() {
     open_ = true;
     page_ = Page::Main;
-    selected_ = mainRow_ = 0;
+    selected_ = mainRow_ = videoRow_ = 0;
     capturing_ = false;
+}
+
+void SettingsMenu::show(Page page) {
+    if (page_ == Page::Main) { mainRow_ = selected_; videoRow_ = 0; }
+    if (page_ == Page::Video) videoRow_ = selected_;
+    page_ = page;
+    selected_ = page == Page::Main ? mainRow_ : page == Page::Video ? videoRow_ : 0;
 }
 
 void SettingsMenu::close() {
@@ -89,15 +97,21 @@ std::wstring SettingsMenu::bindingText(Action a) const {
     return out.empty() ? L"—" : out;
 }
 
+std::wstring SettingsMenu::qualityName() const {
+    switch (settings_.quality()) {
+    case Q::Original: return L(L"original", L"original");
+    case Q::Light: return L(L"leve", L"light");
+    case Q::Medium: return L(L"média", L"medium");
+    case Q::High: return L(L"alta", L"high");
+    default: return L(L"personalizada", L"custom");
+    }
+}
+
 std::vector<SettingsMenu::Item> SettingsMenu::items() const {
     auto* self = const_cast<SettingsMenu*>(this);
     std::vector<Item> list;
     auto go = [self](Page p) {
-        return [self, p] {
-            if (self->page_ == Page::Main) self->mainRow_ = self->selected_;
-            self->page_ = p;
-            self->selected_ = p == Page::Main ? self->mainRow_ : 0;
-        };
+        return [self, p] { self->show(p); };
     };
     auto back = [&](Page p) { list.push_back({L(L"Voltar", L"Back"), L"", nullptr, go(p)}); };
     auto onOff = [&](bool v) { return v ? L(L"ligado", L"on") : L(L"desligado", L"off"); };
@@ -152,17 +166,8 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
                             self->settings_.smooth = !self->settings_.smooth;
                             self->settingsDirty_ = true;
                         }});
-        {
-            static const wchar_t* const sizes[] = {L"640x480", L"1280x960", L"1920x1440", L"2560x1920"};
-            const int sc = std::clamp(settings_.scale, 1, 4);
-            std::wstring value = (sc == 1 ? L(L"original", L"original") : std::to_wstring(sc) + L"x") + L" (" + sizes[sc - 1] + L")";
-            if (!support_.vulkanRender) value = L(L"só com Vulkan", L"Vulkan only");
-            list.push_back({L(L"Resolução interna", L"Internal resolution"), value, [self](int d) {
-                                if (!self->support_.vulkanRender) return;
-                                self->settings_.scale = std::clamp(self->settings_.scale + d, 1, 4);
-                                self->settingsDirty_ = true;
-                            }});
-        }
+        list.push_back({L(L"Qualidade da imagem", L"Picture quality"), (support_.vulkanRender ? qualityName() : L(L"só com Vulkan", L"Vulkan only")) + L"  >",
+                        nullptr, go(Page::Quality)});
         list.push_back({L(L"PC SETTINGS no menu OPTIONS", L"PC SETTINGS in the OPTIONS menu"),
                         support_.vulkanRender ? onOff(settings_.optionsLine) : L(L"só com Vulkan", L"Vulkan only"), [self](int) {
                             if (!self->support_.vulkanRender) return;
@@ -182,6 +187,47 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
                             self->settingsDirty_ = true;
                         }});
         back(Page::Main);
+        break;
+    }
+    case Page::Quality: {
+        const std::wstring only = L(L"só com Vulkan", L"Vulkan only"), none = L(L"a placa não tem", L"not on this card");
+        list.push_back({L(L"Qualidade", L"Quality"), support_.vulkanRender ? qualityName() : only, [self](int d) {
+                            if (!self->support_.vulkanRender) return;
+                            const Q now = self->settings_.quality(); // from a custom one: down to High, up to Original
+                            const int next = now == Q::Custom ? (d > 0 ? 0 : int(Q::High)) : (int(now) + d + int(Q::Custom)) % int(Q::Custom);
+                            self->settings_.useQuality(Q(next));
+                            self->settingsDirty_ = true;
+                        }});
+        {
+            static const wchar_t* const sizes[] = {L"640x480", L"1280x960", L"1920x1440", L"2560x1920"};
+            const int sc = std::clamp(settings_.scale, 1, 4);
+            std::wstring value = (sc == 1 ? L(L"original", L"original") : std::to_wstring(sc) + L"x") + L" (" + sizes[sc - 1] + L")";
+            if (!support_.vulkanRender) value = L(L"só com Vulkan", L"Vulkan only");
+            list.push_back({L(L"Resolução interna", L"Internal resolution"), value, [self](int d) {
+                                if (!self->support_.vulkanRender) return;
+                                self->settings_.scale = std::clamp(self->settings_.scale + d, 1, 4);
+                                self->settingsDirty_ = true;
+                            }});
+        }
+        // 1, 2, 4... up to what the card has.
+        const auto power = [&](const wchar_t* pt, const wchar_t* en, int native::GameSettings::* field, int most, const std::wstring& first) {
+            const int now = std::min(settings_.*field, most);
+            list.push_back({L(pt, en), !support_.vulkanRender ? only : most < 2 ? none : now < 2 ? first : std::to_wstring(now) + L"x",
+                            [self, field, most, now](int d) {
+                                if (!self->support_.vulkanRender || most < 2) return;
+                                self->settings_.*field = std::clamp(d > 0 ? now * 2 : now / 2, 1, most);
+                                self->settingsDirty_ = true;
+                            }});
+        };
+        power(L"Suavização dos contornos", L"Edge smoothing", &native::GameSettings::smoothing, support_.samples, onOff(false));
+        power(L"Nitidez das texturas de lado", L"Texture sharpness at an angle", &native::GameSettings::textureFilter, support_.anisotropy,
+              L(L"original", L"original"));
+        list.push_back({L(L"Sombra de contato", L"Contact shadow"), support_.vulkanRender ? onOff(settings_.contactShadow) : only, [self](int) {
+                            if (!self->support_.vulkanRender) return;
+                            self->settings_.contactShadow = !self->settings_.contactShadow;
+                            self->settingsDirty_ = true;
+                        }});
+        back(Page::Video);
         break;
     }
     case Page::Sound:
@@ -250,7 +296,7 @@ void SettingsMenu::press(MenuKey key) {
         break;
     case MenuKey::Back:
         if (page_ == Page::Main) close();
-        else { page_ = Page::Main; selected_ = mainRow_; }
+        else show(page_ == Page::Quality ? Page::Video : Page::Main);
         break;
     }
 }
@@ -275,6 +321,7 @@ bool SettingsMenu::takeControlsChange() { return std::exchange(controlsDirty_, f
 std::wstring SettingsMenu::title() const {
     switch (page_) {
     case Page::Video: return L(L"Vídeo", L"Video");
+    case Page::Quality: return L(L"Qualidade da imagem", L"Picture quality");
     case Page::Sound: return L(L"Som", L"Sound");
     case Page::Controls: return L(L"Controles", L"Controls");
     case Page::Quit: return L(L"Sair do jogo?", L"Quit the game?");
@@ -292,6 +339,7 @@ std::vector<SettingsMenu::Row> SettingsMenu::rows() const {
 std::wstring SettingsMenu::hint() const {
     if (capturing_) return L(L"Pressione a tecla ou o botão novo (Esc cancela)", L"Press the new key or button (Esc cancels)");
     if (page_ == Page::Quit) return L(L"O que não foi salvo no jogo será perdido.", L"Anything not saved in the game will be lost.");
+    if (page_ == Page::Quality) return L(L"Mais qualidade pede mais da placa de vídeo.", L"More quality asks more of the graphics card.");
     if (page_ == Page::Controls) return L(L"Setas: escolher e mudar   Enter: trocar   Esc: voltar", L"Arrows: choose and change   Enter: rebind   Esc: back");
     return L(L"Setas: escolher e mudar   Enter: confirmar   Esc: voltar", L"Arrows: choose and change   Enter: confirm   Esc: back");
 }

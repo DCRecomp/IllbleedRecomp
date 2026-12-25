@@ -89,7 +89,7 @@ std::string Installation::text() const {
 GameSettings GameSettings::defaults(Edition edition) {
     GameSettings s;
     if (edition == Edition::Remastered) {
-        s.scale = 2;
+        s.useQuality(Quality::Medium);
         s.windowHeight = 960;
         s.optionsLine = true;
         s.shape = Shape::Wide;
@@ -105,6 +105,25 @@ void GameSettings::usePictureOf(Edition edition) {
     s.volume = volume;
     s.deadZone = deadZone;
     *this = s;
+}
+
+namespace {
+struct QualityValues { int scale, smoothing, textureFilter; bool contactShadow; bool operator==(const QualityValues&) const = default; };
+constexpr QualityValues kQualities[] = {{1, 1, 1, false}, {2, 1, 4, false}, {2, 4, 16, false}, {3, 4, 16, true}};
+}
+
+GameSettings::Quality GameSettings::quality() const {
+    const auto at = std::find(std::begin(kQualities), std::end(kQualities), QualityValues{scale, smoothing, textureFilter, contactShadow});
+    return Quality(at - std::begin(kQualities)); // Custom is the one after the last
+}
+
+void GameSettings::useQuality(Quality quality) {
+    if (quality == Quality::Custom) return;
+    const auto& q = kQualities[size_t(quality)];
+    scale = q.scale;
+    smoothing = q.smoothing;
+    textureFilter = q.textureFilter;
+    contactShadow = q.contactShadow;
 }
 
 int GameSettings::fitWindowHeight(int wanted, int available) {
@@ -157,6 +176,16 @@ bool GameSettings::parse(const std::string& text, std::string* problems) {
             bad += "render/escala: " + *v + "\n";
         }
     }
+    const auto power = [&](const char* key, int most, int& field) { // 1, 2, 4... up to `most`
+        const auto v = get(key);
+        if (!v) return;
+        for (int n = 1; n <= most; n *= 2)
+            if (*v == std::to_string(n)) { field = n; return; }
+        bad += std::string(key) + ": " + *v + "\n";
+    };
+    power("render/suavizacao", 8, smoothing);
+    power("render/filtro_texturas", 16, textureFilter);
+    flag("render/sombra_contato", contactShadow);
     if (auto v = get("audio/volume")) {
         try {
             volume = std::clamp(std::stoi(*v), 0, 100);
@@ -196,7 +225,13 @@ std::string GameSettings::text() const {
         << "# vulkan (placa de video) ou software\n"
         << "backend = \"" << (vulkan ? "vulkan" : "software") << "\"\n"
         << "# resolucao interna (so com Vulkan): 1 = 640x480, 2 = 1280x960, 3 = 1920x1440, 4 = 2560x1920\n"
-        << "escala = " << scale << "\n\n"
+        << "escala = " << scale << "\n"
+        << "# suavizacao dos contornos (so com Vulkan): 1 = desligada, 2, 4 ou 8 amostras por pixel\n"
+        << "suavizacao = " << smoothing << "\n"
+        << "# nitidez das texturas vistas de lado (so com Vulkan): 1 = original, 2, 4, 8 ou 16\n"
+        << "filtro_texturas = " << textureFilter << "\n"
+        << "# sombra suave onde os objetos encostam no chao e nas paredes (so com Vulkan)\n"
+        << "sombra_contato = " << (contactShadow ? "true" : "false") << "\n\n"
         << "[audio]\n"
         << "# 0 a 100\n"
         << "volume = " << volume << "\n"

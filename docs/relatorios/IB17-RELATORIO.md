@@ -9,7 +9,7 @@
 | IB17.1 Escolha no instalador | feita (24/12/2026) |
 | IB17.2 Linha PC SETTINGS na tela OPTIONS | feita (24/12/2026) |
 | IB17.3 Imagem larga | feita (24/12/2026) |
-| IB17.4 Suavização, filtro, sombra e níveis | pendente |
+| IB17.4 Suavização, filtro, sombra e níveis | feita (24/12/2026) |
 | IB17.5 Texturas em alta definição | pendente |
 | IB17.6 60 imagens por segundo nas duas edições | pendente |
 | IB17.7 Câmera e controles modernos | pendente |
@@ -258,3 +258,79 @@ As imagens de conferência ficam em `tmp/`.
 ### 9. Próximos passos
 
 IB17.4: suavização, filtro, sombra e níveis.
+
+## IB17.4: suavização, filtro, sombra de contato e níveis
+
+### 1. Objetivo e escopo
+
+Dar à edição Remastered e ao menu das duas edições melhorias de imagem independentes, além de níveis prontos:
+
+- **Níveis (`[render]`):** Original (`1x`, sem suavização, filtro `1x`, sem sombra), Leve (`2x`, sem suavização, filtro
+  `4x`, sem sombra), Média (`2x`, `4x`, `16x`, sem sombra — padrão da Remastered), Alta (`3x`, `4x`, `16x`, com sombra)
+  e Personalizada.
+- **Limites da placa:** valores acima do que a placa de vídeo suporta são reduzidos no desenho e avisados no menu.
+- **Recomp Store:** `tools/dist/recomplauncher.json` ganhou as opções `16:9`, `smoothing`, `texture_filter` e
+  `contact_shadow`.
+
+### 2. Arquivos alterados
+
+- `native/vulkan_backend.*`, `native/shaders/pvr.frag`, `screen.vert`, `contact.frag`, `contact_blend.frag` e os
+  respectivos cabeçalhos SPIR-V gerados (`cmake/spirv_list.cmake`, `cmake/check_spirv.cmake`).
+- `native/game_settings.*`, `app/settings_menu.*`, `app/illbleed_main.cpp`, `tools/dist/recomplauncher.json`.
+- `system/bus/boot_bus.*`, `system/pvr/pvr_render.*`, `native/include/ib/render_list.hpp`, `native/include/ib/vk_loader.hpp`.
+- `tests/unit/picture_quality.cpp` (`ib_picture_quality_tests`), `tests/unit/game_settings.cpp`,
+  `tests/unit/wide_picture.cpp`, `tests/integration/ib_dev_quality.cpp`, `tests/integration/render_list_file.hpp`.
+
+### 3. Evidências e decisões
+
+- **Sem melhorias, a imagem é a mesma do console.** O teste `ib_picture_quality_tests` compara o caminho novo com
+  `VulkanBackend::render` e também depois de desenhar um quadro com todas as melhorias ligadas.
+- **Sombra de contato em telas 2D (defeito pego pelo teste).** O primeiro teste falhou em `"a 2D screen gets no shadow"`
+  porque a borda de 1 pixel entre dois painéis planos deixava um vizinho em profundidade diferente. O shader
+  `contact.frag` passou a pular qualquer pixel cujas inclinações escolhidas em X e Y sejam planas em profundidade
+  (`abs(dx.z) <= here.z * 1e-5 && abs(dy.z) <= here.z * 1e-5`). Depois disso, os 26 pontos do teste passaram e o teste
+  na tela 2D real do jogo (`p002450.list`, Visitor Status) não alterou nenhum pixel (`max_diff = 0`).
+- **Sombra respeita neblina e transparências.** A barra de status sobre a sombra mantém a cor original, e neblina espessa
+  cobre a sombra.
+
+### 4. Comandos e resultados
+
+Na RTX 5080 (até 8 amostras, anisotropia 16):
+
+```text
+check_spirv.cmake            -> SPIR-V up to date
+ib_picture_quality_tests     -> 26/26 ok (picture quality ok)
+```
+
+Custo medido em listas reais do jogo com `ib_dev_quality` (melhor de 20 quadros):
+
+| Cena | Original (1x) | Leve (2x, 4x) | Média (2x, 4x AA, 16x) | 2x, 4x AA, 16x, sombra | Alta (3x, 4x AA, 16x, sombra) |
+|---|---|---|---|---|---|
+| Parque 3D (`p001900.list`) | 0,20 ms | 0,56 ms | 0,76 ms | 0,87 ms | 1,75 ms |
+| Visitor Status 2D (`p002450.list`) | 0,11 ms | 0,47 ms | 0,62 ms | 0,64 ms | 1,29 ms |
+
+No parque 3D, a sombra de contato alterou 2,75% dos pixels (diferença máxima 12, média 0,054), sem mexer nas barras de
+status. Na tela Visitor Status 2D, 0% dos pixels mudaram.
+
+### 5. Comparação com a referência
+
+O Blue Stinger tem melhorias parecidas no Vulkan. Os shaders, os níveis e os testes daqui são novos.
+
+### 6. Riscos e limitações
+
+- Só foi medido numa RTX 5080. Placa integrada e PC fraco ficam para a IB17.9.
+- A sombra de contato não foi inspecionada em fases avançadas, salas escuras ou chefes (IB16.6).
+- O arquivo `recomplauncher.json` não foi aberto na interface da própria Recomp Store.
+
+### 7. Dados privados não versionados
+
+As listas e imagens de comparação ficam em `tmp/rel170/`.
+
+### 8. Critérios de saída
+
+- [x] Opções independentes, testadas isoladas e em conjunto (`ib_picture_quality_tests`, `game_settings`).
+- [ ] Nível seguro validado em placa integrada: IB17.9.
+
+### 9. Próximos passos
+
+IB17.5: pacotes de texturas em alta definição.
