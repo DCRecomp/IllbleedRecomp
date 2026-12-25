@@ -1,0 +1,35 @@
+# IB17.2: Start until the title, OPTIONS, down four times to the added line PC SETTINGS, A on it, down to EXIT, up twice to
+# PICTURE TUNING, A to open it, B to leave it. Buttons: 4 = A, 2 = B, 8 = Start, 10 = up, 20 = down.
+press 120 8
+press 124 0
+press 270 8
+press 274 0
+press 420 8
+press 424 0
+press 632 8
+press 636 0
+press 756 20
+press 760 0
+press 800 20
+press 804 0
+press 860 4
+press 864 0
+press 1100 20
+press 1104 0
+press 1160 20
+press 1164 0
+press 1220 20
+press 1224 0
+press 1280 20
+press 1284 0
+press 1340 4
+press 1344 0
+press 1400 20
+press 1404 0
+press 1460 10
+press 1464 0
+press 1520 10
+press 1524 0
+press 1580 4
+press 1584 0
+end 1640

@@ -29,11 +29,15 @@ using RegisterRead = std::function<uint32_t(uint32_t physical)>;
 RenderStats render(const DisplayList& list, const RegisterRead& reg, std::vector<uint8_t>& vram,
                    native::render::Backend* backend = nullptr);
 
+// Changes the command list before a backend executes it (IB17). The software model has no command list: it
+// always draws the console's frame.
+using RenderEdit = std::function<void(native::render::RenderList&)>;
+
 // The same render in two halves, for a render that runs beside the CPU:
 // the pixels (reads VRAM, writes nothing), then their write into VRAM.
 RenderStats renderPixels(const DisplayList& list, const RegisterRead& reg, const std::vector<uint8_t>& vram,
                          native::render::Backend* backend, std::vector<uint32_t>& pixels,
-                         unsigned scale = 1, std::vector<uint32_t>* high = nullptr);
+                         unsigned scale = 1, std::vector<uint32_t>* high = nullptr, const RenderEdit& edit = {});
 void writeFrame(const RegisterRead& reg, std::vector<uint8_t>& vram, const std::vector<uint32_t>& pixels,
                 const RenderStats& stats);
 // VRAM bytes [first, last) that writeFrame can touch; false when the target

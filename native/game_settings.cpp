@@ -91,6 +91,7 @@ GameSettings GameSettings::defaults(Edition edition) {
     if (edition == Edition::Remastered) {
         s.scale = 2;
         s.windowHeight = 960;
+        s.optionsLine = true;
     }
     return s;
 }
@@ -130,6 +131,7 @@ bool GameSettings::parse(const std::string& text, std::string* problems) {
     };
     flag("tela/vsync", vsync);
     flag("tela/suave", smooth);
+    flag("tela/linha_opcoes", optionsLine);
     if (auto v = get("tela/proporcao")) {
         if (*v == "4:3") stretch = false;
         else if (*v == "preencher") stretch = true;
@@ -184,6 +186,8 @@ std::string GameSettings::text() const {
         << "suave = " << (smooth ? "true" : "false") << "\n"
         << "# 4:3 (original) ou preencher (estica a imagem ate as bordas)\n"
         << "proporcao = \"" << (stretch ? "preencher" : "4:3") << "\"\n"
+        << "# linha PC SETTINGS na tela OPTIONS do jogo (so com Vulkan)\n"
+        << "linha_opcoes = " << (optionsLine ? "true" : "false") << "\n"
         << "# tamanho da janela: 640x480, 960x720, 1280x960, 1600x1200 ou 1920x1440\n"
         << "tamanho = \"" << windowSizeText(windowHeight) << "\"\n\n"
         << "[render]\n"

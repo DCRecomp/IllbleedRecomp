@@ -54,6 +54,8 @@ Aperte **Esc**, **F1**, **F10** ou o botão **Back** do controle. O jogo pausa e
 - **Controles:** teclas e botões, A/B e X/Y trocados, zona morta do analógico.
 - **Sair para a área de trabalho.**
 
+Na Remastered, a tela OPTIONS do próprio jogo também tem a linha **PC SETTINGS**, que abre este menu.
+
 As mudanças valem na hora e ficam salvas; só a troca do renderizador espera o próximo início. **Alt+Enter** alterna a
 tela cheia. As opções de vídeo, o som e a zona morta também aparecem no RecompLauncher.
 

@@ -7,7 +7,7 @@
 |---|---|
 | IB17.0 Perfil da edição | feita (24/12/2026) |
 | IB17.1 Escolha no instalador | feita (24/12/2026) |
-| IB17.2 Linha PC SETTINGS na tela OPTIONS | pendente |
+| IB17.2 Linha PC SETTINGS na tela OPTIONS | feita (24/12/2026) |
 | IB17.3 Imagem larga | pendente |
 | IB17.4 Suavização, filtro, sombra e níveis | pendente |
 | IB17.5 Texturas em alta definição | pendente |
@@ -128,3 +128,59 @@ As instalações de teste ficam em `tmp/`.
 ### 9. Próximos passos
 
 IB17.2: linha PC SETTINGS na tela OPTIONS.
+
+## IB17.2: linha PC SETTINGS na tela OPTIONS
+
+### 1. Objetivo e escopo
+
+Abrir as configurações do PC pela tela OPTIONS do próprio jogo, com o direcional e o botão A, além da tecla Esc.
+
+- Vem ligada na Remastered e desligada na Original. O menu e a Recomp Store ligam e desligam nas duas.
+- A linha fica entre PICTURE TUNING e EXIT.
+
+### 2. Arquivos alterados
+
+- `native/options_line.*` (`OptionsLine`): o que o jogo recebe do controle e o desenho da linha.
+- `system/pvr/pvr_render.*` e `system/bus/boot_bus.*`: `RenderEdit`, um ponto para mudar a lista de desenho de um quadro.
+- `native/game_settings.*`, `app/settings_menu.*`, `app/illbleed_main.cpp`, `tools/dist/recomplauncher.json`: a opção.
+- `config/ib17_route_options_us.txt`, `tests/unit/options_line.cpp`, `tests/integration/ib17_options_line.cpp` e
+  `ib_dev_shots.cpp` (só para desenvolvimento).
+
+### 3. Evidências e decisões
+
+- **O jogo não sabe da linha.** Nenhuma memória dele é escrita. A linha entra só na lista de desenho, com as letras que a
+  textura do jogo já tem na memória de vídeo. Nenhuma imagem nova vai no pacote.
+- **O controle na linha não chega ao jogo.** Subir, descer e A sobre a linha ficam com ela até o botão ser solto. A gravação
+  de uma sessão guarda o que o jogo recebeu, então ela é reproduzida igual com a linha ligada ou desligada.
+- **Sem a linha na tela, tudo passa para o jogo.** Vale com a opção desligada e quando um quadro cai para o desenho por
+  software, que não tem lista de desenho.
+
+### 4. Comandos e resultados
+
+```text
+options_line       -> cursor, botões presos na linha, opção desligada, quadro por software: ok
+ib17_options_line  -> com a linha, a tela muda e o jogo não; sem a opção, tudo igual: ok
+game_settings      -> a opção vai e volta do arquivo, com o padrão de cada edição: ok
+```
+
+### 5. Comparação com a referência
+
+O Blue Stinger tem a mesma ideia ("PC SETTINGS" no menu do jogo). O código é novo.
+
+### 6. Riscos e limitações
+
+- Só aparece com o Vulkan.
+- As letras vêm da textura em inglês. Com a tela traduzida, a linha precisa de texto próprio (IB17-L).
+
+### 7. Dados privados não versionados
+
+As imagens de conferência ficam em `tmp/`.
+
+### 8. Critérios de saída
+
+- [x] Navegação por teclado e controle.
+- [x] Original igual com a linha desligada.
+
+### 9. Próximos passos
+
+IB17.3: imagem larga.

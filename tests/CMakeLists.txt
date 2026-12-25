@@ -106,6 +106,11 @@ if(WIN32)
 endif()
 add_test(NAME game_settings COMMAND ib_game_settings_tests)
 
+# IB17.2: the PC SETTINGS line of the game's OPTIONS screen.
+add_executable(ib_options_line_tests unit/options_line.cpp)
+target_link_libraries(ib_options_line_tests PRIVATE ib_native_controls)
+add_test(NAME options_line COMMAND ib_options_line_tests)
+
 # Diagnostic recording (F5): history, limits, report, files and privacy.
 add_executable(ib_diagnostic_recording_tests unit/diagnostic_recording.cpp)
 target_link_libraries(ib_diagnostic_recording_tests PRIVATE ib_native_diagnostics)

@@ -159,6 +159,12 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
                                 self->settingsDirty_ = true;
                             }});
         }
+        list.push_back({L(L"PC SETTINGS no menu OPTIONS", L"PC SETTINGS in the OPTIONS menu"),
+                        support_.vulkanRender ? onOff(settings_.optionsLine) : L(L"só com Vulkan", L"Vulkan only"), [self](int) {
+                            if (!self->support_.vulkanRender) return;
+                            self->settings_.optionsLine = !self->settings_.optionsLine;
+                            self->settingsDirty_ = true;
+                        }});
         std::wstring renderer = settings_.vulkan ? L"Vulkan" : L"Software";
         if (rendererChanged()) renderer += L(L"  (vale ao reiniciar)", L"  (applies on restart)");
         list.push_back({L(L"Renderizador", L"Renderer"), renderer, [self](int) {
