@@ -208,7 +208,7 @@ std::filesystem::path DiagnosticRecording::save(const std::filesystem::path& roo
 bool writeBmp(const std::filesystem::path& file, const Picture& picture) {
     if (picture.width <= 0 || picture.height <= 0 || picture.rgba.size() < size_t(picture.width) * size_t(picture.height))
         return false;
-    const int step = std::max(1, (picture.height + 479) / 480);
+    const int step = std::max(1, std::max((picture.width + 853) / 854, (picture.height + 479) / 480));
     const int w = picture.width / step, h = picture.height / step;
     if (!w || !h) return false;
     const uint32_t row = (uint32_t(w) * 3 + 3) & ~3u, size = row * uint32_t(h);
