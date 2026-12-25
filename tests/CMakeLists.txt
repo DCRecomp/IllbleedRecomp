@@ -64,6 +64,9 @@ find_package(Python3 3.11 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME device_sites COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/unit/device_sites.py"
              "${PROJECT_SOURCE_DIR}/tools/dev/find_device_sites.py")
+    # IB16.4: the player's guide names buttons and answers that exist in the program.
+    add_test(NAME campaign_guide COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/unit/campaign_guide.py"
+             "${PROJECT_SOURCE_DIR}")
 endif()
 
 add_executable(ib_port_boundaries_tests unit/port_boundaries.cpp)

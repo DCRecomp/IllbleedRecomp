@@ -1,0 +1,55 @@
+GUIA DA PARTIDA GRAVADA
+
+Uma partida só, do começo aos créditos, em quantos dias você quiser.
+O programa grava tudo e confere sozinho.
+
+
+COMEÇAR
+
+1. Abra "Jogar-e-Gravar-Campanha.cmd", nesta pasta. Aparece a janela da campanha.
+2. Clique em "Jogar e gravar". O jogo abre normalmente.
+3. Escolha NEW GAME e jogue como sempre, no teclado ou no controle.
+
+
+SALVAR
+
+O jogo não salva sozinho. A próxima sessão começa do último save.
+
+1. Vá até uma câmera de fotos. A primeira fica no estúdio do parque, perto do começo, e pergunta
+   "Want to take a souvenir photo?". O jogo também usa a pergunta "Would you like to take a photo?".
+2. O "No" já vem marcado. Vá para "Yes" e aperte A.
+3. Escolha o cartão de memória e um arquivo. Se o arquivo já tem um save, o jogo pergunta de novo,
+   também com "No" marcado.
+4. Espere a gravação terminar antes de sair da tela.
+
+
+PARAR E CONTINUAR
+
+- Para parar: salve e feche a janela do jogo. A janela da campanha confere a sessão sozinha. Você não
+  precisa esperar.
+- Para continuar: abra a janela da campanha e clique em "Jogar e gravar". No título, aperte Start e
+  escolha LOAD GAME. A pergunta de carregar também começa em "No".
+
+
+SE ALGO DER ERRADO
+
+- O jogo fechou sozinho ou faltou luz: abra a janela da campanha e clique em "Jogar e gravar".
+  Você continua do último save. Se ele travou, feche a janela do jogo antes.
+- Imagem, som ou jogo estranho: aperte F5 na hora e continue jogando. O ponto fica marcado na gravação.
+- A conferência acusou um problema: não apague nada e avise. Você pode continuar jogando.
+
+
+TERMINAR
+
+Deixe os créditos passarem inteiros, cerca de 4 minutos, sem fechar o jogo. É por eles que o programa
+sabe que você chegou ao fim. Depois feche o jogo e espere a conferência. O resultado esperado é
+"APROVADA".
+
+
+BOM SABER
+
+- Seus saves normais não são usados nem mudam.
+- A gravação fica em %LOCALAPPDATA%\IllbleedRecomp\campanhas. "Abrir a pasta" leva até lá. Não mude
+  nada dentro dela.
+- "Assistir" mostra de novo uma sessão, com imagem e som.
+- Nada é enviado pela internet.

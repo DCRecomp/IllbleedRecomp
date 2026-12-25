@@ -41,15 +41,17 @@ enum Id { IdPlay = 100, IdCheck, IdStop, IdWatch, IdFolder, IdNew, IdHelp, IdLis
 
 const wchar_t* const kHelp =
     L"1. Clique em \"Jogar e gravar\". O jogo abre e grava tudo o que você faz.\n"
-    L"2. Antes de parar, salve em um ponto de save do jogo. Depois feche a janela do jogo.\n"
-    L"3. Volte quando quiser e clique em \"Jogar e gravar\" de novo: a próxima sessão continua do último save.\n\n"
+    L"2. Antes de parar, salve numa câmera de fotos do jogo (a resposta \"No\" já vem marcada: escolha \"Yes\"). "
+    L"Depois feche a janela do jogo.\n"
+    L"3. Volte quando quiser, clique em \"Jogar e gravar\" de novo e escolha LOAD GAME: a sessão continua do último save.\n\n"
     L"Se o jogo ou o computador cair, nada se perde além do que veio depois do último save.\n"
     L"Quando o jogo fecha, esta janela joga a sessão de novo sozinha, sem imagem, e confere se ficou igual. "
     L"Você pode voltar a jogar antes de ela acabar.\n"
     L"F5 durante o jogo marca um problema na gravação.\n"
     L"No fim do jogo, deixe os créditos passarem inteiros: é por eles que a campanha sabe que você terminou.\n"
     L"\"Assistir\" mostra de novo a sessão marcada na lista, com imagem e som, sem gravar nada.\n\n"
-    L"Seus saves de fora da campanha não são usados nem alterados. Não mude nada na pasta da campanha.";
+    L"Seus saves de fora da campanha não são usados nem alterados. Não mude nada na pasta da campanha.\n"
+    L"O guia completo está em GUIA-DA-PARTIDA.txt, na pasta do jogo.";
 
 class Monitor {
 public:

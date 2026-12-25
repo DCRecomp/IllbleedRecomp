@@ -9,7 +9,7 @@
 | IB16.1 Monitor de campanha | feita (24/12/2026) |
 | IB16.2 Cobertura e fim do jogo | feita (24/12/2026) |
 | IB16.3 Sessão piloto | feita (24/12/2026) |
-| IB16.4 Guia curto | pendente |
+| IB16.4 Guia curto | feita (24/12/2026) |
 | IB16.5 Pacote da partida | pendente |
 | IB16.6 A partida, pelo mantenedor | pendente |
 | IB16.7 Correções | pendente |
@@ -374,3 +374,68 @@ A instalação, os saves e as gravações de teste (`tmp/rel163/`). As rotas ver
 ### 9. Próximos passos
 
 IB16.4: guia curto em português, com onde salvar e como terminar.
+
+## IB16.4: guia curto da partida
+
+### 1. Objetivo e escopo
+
+Um guia de uma página, em português, para o mantenedor jogar a campanha gravada sem precisar perguntar nada: começar,
+salvar, parar, continuar, o que fazer se algo der errado e como terminar.
+
+- O guia e um atalho vão para a pasta do jogo instalado.
+- O texto de ajuda da janela da campanha diz o mesmo e aponta para o guia.
+
+### 2. Arquivos alterados
+
+- `tools/dist/GUIA-DA-PARTIDA.txt`: o guia. `tools/dist/Jogar-e-Gravar-Campanha.cmd`: abre a janela da campanha.
+- `builder/builder_core.cpp`: copia os dois para a instalação. O `LEIA-ME.txt` os cita.
+- `app/campaign_window.cpp`: a ajuda fala da câmera de fotos, do "No" já marcado e do LOAD GAME.
+- `tests/unit/campaign_guide.py` (`campaign_guide`): cada nome entre aspas no guia tem de existir no programa.
+
+### 3. Evidências e decisões
+
+- **Onde salvar.** O jogo só salva em câmeras de fotos. A primeira, no estúdio do parque, foi usada na sessão piloto da
+  IB16.3. As respostas "No" já marcadas também foram vistas nela.
+- **Terminar são os créditos.** Eles duram cerca de 4 minutos e são o sinal do fim medido na IB16.2. Fechar antes deixa a
+  campanha sem aprovação, por isso o guia dá a isso uma seção.
+- **O caso negativo do teste.** Com um botão da janela renomeado, o teste acusa que o guia cita um nome que não existe.
+
+### 4. Comandos e resultados
+
+```text
+guia.py: jogo instalado pelo Builder, passos do guia na ordem                         -> 0 (354 s)
+  LEIA-ME cita o guia; o atalho "Gravar a partida" abre a janela com os 7 botões
+  gravação de verdade fechada sem save -> aviso "a última sessão não teve save", conferência "REPRODUZIDA, MAS INCOMPLETA"
+  sessão de teste 1 até o save do jogo -> 1 min 30 s, "TESTE REPRODUZIDO: todas as sessões são iguais"
+  sessão 2: save, jogo e janela derrubados -> 2 min 41 s em 2 sessões, igual
+  sessão 3: continua do save            -> 3 min 35 s em 3 sessões, igual
+  saves normais do jogador              -> não foram tocados
+ctest -R "campaign_guide|builder_install"                                             -> 2/2 (50 s)
+```
+
+Na primeira tentativa o PC estava a 100% com outros programas: uma sessão de 91 s levou 4 min e meio e passou do limite do
+roteiro. Só o limite de espera do roteiro mudou.
+
+### 5. Comparação com a referência
+
+O Blue Stinger tem um guia da partida. Aqui o texto é novo e segue as telas e os saves do Illbleed.
+
+### 6. Riscos e limitações
+
+- A pergunta "Would you like to take a photo?" está nos textos do jogo, mas não foi vista em jogo. O guia a cita como
+  possível.
+- O guia não lista as câmeras das fases, porque nenhuma rota passou por elas.
+- Os passos foram seguidos com a rota do piloto no lugar das mãos. Nenhuma pessoa de fora leu o guia ainda.
+- O guia muda junto com o menu quando houver escolha de idioma (IB17-L) e será conferido de novo no pacote da IB16.5.
+
+### 7. Dados privados não versionados
+
+A instalação e as gravações de teste (`tmp/rel163/`).
+
+### 8. Critérios de saída
+
+- [x] Guia seguido passo a passo no jogo instalado pelo Builder.
+
+### 9. Próximos passos
+
+IB17: edições Original e Remastered. O pacote da partida (IB16.5) fecha depois de IB17 a IB19.

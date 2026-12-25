@@ -507,8 +507,12 @@ Result build(const Request& input, const Callbacks& cb) {
                      "Alt+Enter: tela cheia.\n"
                      "F5 grava um relatorio de problema (F5 de novo termina e salva em bugs\\); nada e enviado pela internet.\n"
                      "Som pelo dispositivo padrao do Windows; Illbleed.exe --mute desliga o som.\n"
+                     "Campanha gravada: Jogar-e-Gravar-Campanha.cmd (leia GUIA-DA-PARTIDA.txt).\n"
                      "Os arquivos em data\\ vem do seu disco; nao distribua esta pasta.\n";
         }
+        // IB16.4: the recorded campaign, one click away, and its guide.
+        for (const wchar_t* name : {L"Jogar-e-Gravar-Campanha.cmd", L"GUIA-DA-PARTIDA.txt"})
+            fs::copy_file(kit / L"tools" / L"dist" / name, stage / name, fs::copy_options::overwrite_existing);
         // Saves location chosen for this installation (read by Illbleed.exe at start).
         if (req.saves != Request::Saves::Keep) {
             std::ofstream place(stage / L"instalacao.toml", std::ios::trunc);
