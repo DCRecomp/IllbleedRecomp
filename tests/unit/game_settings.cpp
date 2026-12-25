@@ -23,17 +23,21 @@ void testFile() {
     // A file from 0.14.5 has none of the new keys: everything stays as it was.
     GameSettings old;
     check(old.parse("[tela]\nmodo = \"tela_cheia\"\nvsync = true\n[audio]\nvolume = 40\n"), "0.14.5 file is accepted");
-    check(!old.stretch && old.windowHeight == 480 && old.deadZone == 24, "missing keys keep the old behaviour");
+    check(old.shape == GameSettings::Shape::Original && old.windowHeight == 480 && old.deadZone == 24, "missing keys keep the old behaviour");
     check(old.window == GameSettings::Window::Fullscreen && old.vsync && old.volume == 40, "known keys are read");
 
     GameSettings s;
     s.window = GameSettings::Window::Borderless;
-    s.stretch = true;
+    s.shape = GameSettings::Shape::Wide;
     s.windowHeight = 1200;
     s.deadZone = 35;
     s.optionsLine = true;
     GameSettings back;
     check(back.parse(s.text()) && back == s, "text() and parse() round trip");
+    for (auto shape : {GameSettings::Shape::Fill, GameSettings::Shape::Original, GameSettings::Shape::Wide}) {
+        s.shape = shape;
+        check(back.parse(s.text()) && back.shape == shape, "every shape round trips");
+    }
     check(s.text().find("tamanho = \"1600x1200\"") != std::string::npos, "size is written as width x height");
     for (int h : GameSettings::kWindowHeights) {
         s.windowHeight = h;
@@ -42,9 +46,9 @@ void testFile() {
 
     GameSettings bad;
     std::string problems;
-    check(!bad.parse("[tela]\nproporcao = \"16:9\"\ntamanho = \"800x600\"\n[controles]\nzona_morta = x\n", &problems), "bad values are reported");
+    check(!bad.parse("[tela]\nproporcao = \"21:9\"\ntamanho = \"800x600\"\n[controles]\nzona_morta = x\n", &problems), "bad values are reported");
     check(bad == GameSettings{}, "bad values change nothing");
-    for (const char* key : {"tela/proporcao: 16:9", "tela/tamanho: 800x600", "controles/zona_morta: x"})
+    for (const char* key : {"tela/proporcao: 21:9", "tela/tamanho: 800x600", "controles/zona_morta: x"})
         check(problems.find(key) != std::string::npos, std::string("reported: ") + key);
     check(bad.parse("[controles]\nzona_morta = 0\n") && bad.deadZone == 5, "dead zone lower limit");
     check(bad.parse("[controles]\nzona_morta = 100\n") && bad.deadZone == 60, "dead zone upper limit");
@@ -85,6 +89,15 @@ void testArea() {
     check(pictureArea(600, 800, false) == PictureArea{0, 175, 600, 450}, "tall window: bars above and below");
     check(pictureArea(1280, 960, false) == PictureArea{0, 0, 1280, 960}, "4:3 window: no bars");
     check(pictureArea(1920, 1080, true) == PictureArea{0, 0, 1920, 1080}, "fill uses the whole window");
+    check(pictureArea(1920, 1080, false, true) == PictureArea{0, 0, 1920, 1080}, "16:9 picture in a 16:9 window: no bars");
+    check(pictureArea(1280, 960, false, true) == PictureArea{0, 120, 1280, 720}, "16:9 picture in a 4:3 window: bars above and below");
+    check(pictureArea(1280, 960, true, true) == PictureArea{0, 0, 1280, 960}, "fill ignores the shape");
+    const int heights[] = {480, 720, 1440}, wides[] = {854, 1280, 2560}, normals[] = {640, 960, 1920};
+    for (int i = 0; i < 3; ++i) {
+        check(pictureWidth(heights[i], true) == wides[i] && pictureWidth(heights[i], false) == normals[i], "window width for a height");
+        const auto a = pictureArea(wides[i], heights[i], false, true);
+        check(a.height == heights[i] && wides[i] - a.width <= 1, "a window made for 16:9 has no bars");
+    }
     check(pictureArea(0, 0, false) == PictureArea{} && pictureArea(-3, -5, true) == PictureArea{}, "minimised window");
 }
 
@@ -192,7 +205,14 @@ void testMenu() {
         check(f.settings.windowHeight == 480 && f.value(L"Window size") == L"window only" && !f.menu.takeSettingsChange(), "no effect in fullscreen");
         f.go(L"Aspect ratio");
         f.menu.press(MenuKey::Right);
-        check(f.settings.stretch && f.menu.takeSettingsChange(), "aspect ratio changes");
+        check(f.settings.shape == GameSettings::Shape::Wide && f.menu.takeSettingsChange(), "aspect ratio changes");
+        f.settings.window = GameSettings::Window::Windowed;
+        f.settings.windowHeight = 720;
+        check(f.value(L"Window size") == L"1280x720", "the size shown follows the shape");
+        f.menu.press(MenuKey::Right);
+        check(f.settings.shape == GameSettings::Shape::Fill && f.value(L"Window size") == L"960x720", "then the stretched picture");
+        f.menu.press(MenuKey::Right);
+        check(f.settings.shape == GameSettings::Shape::Original, "and the original again");
     }
     {   // The installed edition's picture, on request, without touching the rest.
         Fixture f;
@@ -201,7 +221,7 @@ void testMenu() {
         f.menu.setSupport(support);
         f.settings.volume = 30;
         f.settings.deadZone = 40;
-        f.settings.stretch = true;
+        f.settings.shape = GameSettings::Shape::Fill;
         f.settings.window = GameSettings::Window::Borderless;
         f.enter(L"Video");
         f.enter(L"Use the Remastered defaults");

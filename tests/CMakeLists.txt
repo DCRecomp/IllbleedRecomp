@@ -48,6 +48,10 @@ endif()
 add_executable(ib_legacy_devices_tests unit/legacy_devices.cpp)
 target_link_libraries(ib_legacy_devices_tests PRIVATE ib_legacy_boot)
 add_test(NAME legacy_devices COMMAND ib_legacy_devices_tests)
+# IB17.3: the 16:9 picture.
+add_executable(ib_wide_picture_tests unit/wide_picture.cpp)
+target_link_libraries(ib_wide_picture_tests PRIVATE ib_legacy_boot)
+add_test(NAME wide_picture COMMAND ib_wide_picture_tests)
 # IB14: AICA voices and mix (start/end events, levels, mixing, loops, pitch, ADPCM, clock).
 add_executable(ib_audio_synthesis_tests unit/audio_synthesis.cpp)
 target_link_libraries(ib_audio_synthesis_tests PRIVATE ib_legacy_boot)

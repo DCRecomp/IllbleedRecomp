@@ -537,7 +537,7 @@ void BootBus::completeRender(const pvr::RenderStats& stats, double seconds) {
     if (onRender) onRender(stats);
 }
 
-void BootBus::keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stats, unsigned scale,
+void BootBus::keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stats,
                        const pvr::RegisterRead& regs) {
     uint32_t first = 0, last = 0;
     if (!pvr::frameWriteRange(regs, stats, first, last)) {
@@ -545,15 +545,16 @@ void BootBus::keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stat
         return;
     }
     dropHigh(first, last);
-    if (rgba.empty() || scale < 2) return;
+    if (rgba.empty()) return;
     // The place of a discarded picture, or of the oldest one.
     auto& kept = *std::min_element(high_.begin(), high_.end(), [](const KeptHigh& a, const KeptHigh& b) {
         return a.valid != b.valid ? !a.valid : a.frame.serial < b.frame.serial;
     });
     kept.frame.rgba.swap(rgba);
-    kept.frame.width = stats.width * scale;
-    kept.frame.height = stats.height * scale;
-    kept.frame.scale = scale;
+    kept.frame.width = (stats.width + 2 * stats.side) * stats.highScale;
+    kept.frame.height = stats.height * stats.highScale;
+    kept.frame.scale = stats.highScale;
+    kept.frame.side = stats.side;
     kept.frame.address = first;
     kept.frame.serial = ++highSerial_;
     kept.first = first;
@@ -575,7 +576,7 @@ void BootBus::finishRender(unsigned reason) {
     pvr::writeFrame(regs, vram, renderPixels_, renderStats_);
     if (renderAnywhere_) std::fill(vramDirty_.begin(), vramDirty_.end(), uint8_t(1));
     else for (uint32_t at = renderFirst_ / vramPage; at * vramPage < renderLast_; ++at) vramDirty_[at] = 1;
-    keepHigh(renderHigh_, renderStats_, renderJobScale_, regs);
+    keepHigh(renderHigh_, renderStats_, regs);
     completeRender(renderStats_, renderJobSeconds_);
     if (displayPending_) {
         displayPending_ = false;
@@ -611,10 +612,10 @@ void BootBus::startRender() {
         const auto read = [this](uint32_t r) { return holly(r); };
         std::vector<uint32_t> pixels, high;
         const unsigned scale = renderScale.load();
-        const auto stats = pvr::renderPixels(list, read, vram, renderBackend, pixels, scale, &high, edit);
+        const auto stats = pvr::renderPixels(list, read, vram, renderBackend, pixels, scale, &high, edit, renderSide.load());
         pvr::writeFrame(read, vram, pixels, stats);
         std::fill(vramDirty_.begin(), vramDirty_.end(), uint8_t(1));
-        keepHigh(high, stats, scale, read);
+        keepHigh(high, stats, read);
         completeRender(stats, std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
         return;
     }
@@ -633,10 +634,11 @@ void BootBus::startRender() {
     }
     renderAnywhere_ = !pvr::frameWriteRange(regs, size, renderFirst_, renderLast_);
     renderJobScale_ = renderScale.load();
+    renderJobSide_ = renderSide.load();
     renderPending_ = true;
     renderJob_ = std::async(std::launch::async, [this, regs, list = std::move(list), edit = std::move(edit)] {
         const auto started = std::chrono::steady_clock::now();
-        renderStats_ = pvr::renderPixels(list, regs, renderVram_, renderBackend, renderPixels_, renderJobScale_, &renderHigh_, edit);
+        renderStats_ = pvr::renderPixels(list, regs, renderVram_, renderBackend, renderPixels_, renderJobScale_, &renderHigh_, edit, renderJobSide_);
         renderJobSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     });
 }

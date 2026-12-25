@@ -10,6 +10,7 @@ add_library(ib_system STATIC
     firmware/disc_boot.cpp
     pvr/pvr_ta.cpp
     pvr/pvr_render.cpp
+    pvr/wide_picture.cpp
     aica/arm7.cpp
     aica/aica.cpp aica/aica_voice.cpp)
 target_include_directories(ib_system PUBLIC "${PROJECT_SOURCE_DIR}")
