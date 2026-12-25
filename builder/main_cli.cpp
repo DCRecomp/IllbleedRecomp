@@ -3,6 +3,7 @@
 //   --disc DISC --out FOLDER      required
 //   --saves-portatil              saves in the game folder (Illbleed\save)
 //   --saves-documentos            saves in Documentos\DC-Recomp\Illbleed\saves (alias: --documentos)
+//   --edicao original|remastered  defaults of the settings; without it, the installed edition stays
 //   --compilador-portatil         without Visual Studio: Zig, CMake and Ninja downloaded once
 //   --progresso-launcher          progress as "progress <0..1> <step>" (RecompLauncher prepare step)
 //   --kit DIR --recomp EXE --chdman EXE   development overrides
@@ -48,11 +49,17 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--chdman") req.chdman = next();
         else if (a == L"--saves-portatil") req.saves = ib::builder::Request::Saves::Install;
         else if (a == L"--saves-documentos" || a == L"--documentos") req.saves = ib::builder::Request::Saves::Documents;
+        else if (a == L"--edicao") {
+            const std::wstring edition = next().wstring();
+            if (edition == L"original") req.edition = ib::builder::Request::Edition::Original;
+            else if (edition == L"remastered") req.edition = ib::builder::Request::Edition::Remastered;
+            else { std::wcerr << L"--edicao: original or remastered, not " << edition << L'\n'; return 2; }
+        }
         else if (a == L"--compilador-portatil") req.portableCompiler = true;
         else if (a == L"--progresso-launcher") launcherProgress = true;
         else {
             std::wcerr << L"usage: ib-builder --disc DISC.(gdi|chd) --out FOLDER [--saves-portatil | --saves-documentos]\n"
-                          L"                  [--compilador-portatil] [--progresso-launcher] [--kit DIR] [--recomp EXE] [--chdman EXE]\n";
+                          L"                  [--edicao original|remastered] [--compilador-portatil] [--progresso-launcher] [--kit DIR] [--recomp EXE] [--chdman EXE]\n";
             return 2;
         }
     }

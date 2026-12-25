@@ -3,7 +3,7 @@ if(WIN32)
     add_library(ib_builder_core STATIC builder_core.cpp portable_compiler.cpp "${PROJECT_SOURCE_DIR}/tools/extractor/util/hash.cpp")
     target_include_directories(ib_builder_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
                                PRIVATE "${PROJECT_SOURCE_DIR}/tools/extractor")
-    target_link_libraries(ib_builder_core PUBLIC ib_system ib_legacy_disc PRIVATE urlmon)
+    target_link_libraries(ib_builder_core PUBLIC ib_system ib_legacy_disc ib_native_files PRIVATE urlmon)
     file(TO_CMAKE_PATH "${PROJECT_SOURCE_DIR}" _ib_source)
     target_compile_definitions(ib_builder_core PRIVATE UNICODE _UNICODE NOMINMAX
         IB_SOURCE_DIR="${_ib_source}" IB_RECOMP_PATH="$<TARGET_FILE:ib-recomp>")

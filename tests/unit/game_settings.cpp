@@ -54,6 +54,30 @@ void testFile() {
     check(GameSettings::fitWindowHeight(1440, 100) == 480, "480 at least");
 }
 
+void testEditions() {
+    // An installation from before the editions is the Original one, with the values it had.
+    check(Installation::parse("saves = \"documentos\"\n") == Installation{true, Edition::Original}, "older installation");
+    check(Installation::parse("") == Installation{}, "empty file");
+    for (const bool documents : {false, true})
+        for (const Edition e : {Edition::Original, Edition::Remastered}) {
+            std::string problem;
+            const Installation i{documents, e};
+            check(Installation::parse(i.text(), &problem) == i && problem.empty(), "installation round trip");
+        }
+    std::string problem;
+    check(Installation::parse("saves = \"documentos\"\nedicao = \"deluxe\"\n", &problem) == Installation{true, Edition::Original} &&
+              problem == "edicao: deluxe\n", "an unknown edition is the Original one, reported");
+
+    check(GameSettings::defaults(Edition::Original) == GameSettings{}, "the Original edition keeps the defaults");
+    const auto better = GameSettings::defaults(Edition::Remastered);
+    check(better.scale == 2 && better.windowHeight == 960, "the Remastered edition starts with a sharper picture");
+    // Changing the edition changes nothing that is already in the player's file.
+    GameSettings mine;
+    mine.volume = 30;
+    auto after = better;
+    check(after.parse(mine.text()) && after == mine, "the player's settings win over the edition");
+}
+
 void testArea() {
     check(pictureArea(1920, 1080, false) == PictureArea{240, 0, 1440, 1080}, "wide window: bars at the sides");
     check(pictureArea(600, 800, false) == PictureArea{0, 175, 600, 450}, "tall window: bars above and below");
@@ -168,6 +192,27 @@ void testMenu() {
         f.menu.press(MenuKey::Right);
         check(f.settings.stretch && f.menu.takeSettingsChange(), "aspect ratio changes");
     }
+    {   // The installed edition's picture, on request, without touching the rest.
+        Fixture f;
+        SettingsMenu::Support support;
+        support.edition = Edition::Remastered;
+        f.menu.setSupport(support);
+        f.settings.volume = 30;
+        f.settings.deadZone = 40;
+        f.settings.stretch = true;
+        f.settings.window = GameSettings::Window::Borderless;
+        f.enter(L"Video");
+        f.enter(L"Use the Remastered defaults");
+        auto expected = GameSettings::defaults(Edition::Remastered);
+        expected.volume = 30;
+        expected.deadZone = 40;
+        expected.window = GameSettings::Window::Borderless;
+        check(f.settings == expected && f.menu.takeSettingsChange(), "the picture of the edition, and nothing else");
+        support.edition = Edition::Original;
+        f.menu.setSupport(support);
+        f.enter(L"Use the Original defaults");
+        check(f.settings.scale == 1 && f.settings.volume == 30, "back to the Original picture");
+    }
     {   // Options without effect say so and do not change.
         Fixture f;
         f.menu.setSupport({false, false, 1000});
@@ -214,6 +259,7 @@ void testMenu() {
 
 int main() {
     testFile();
+    testEditions();
     testArea();
     testLayouts();
     testHeld();

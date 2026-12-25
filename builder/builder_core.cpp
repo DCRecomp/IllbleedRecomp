@@ -303,6 +303,14 @@ const char* stepName(Step s) {
     }
 }
 
+native::Installation installationFor(const Request& request, const fs::path& installed) {
+    auto chosen = native::Installation::load(installed);
+    if (request.saves != Request::Saves::Keep) chosen.documents = request.saves == Request::Saves::Documents;
+    if (request.edition != Request::Edition::Keep)
+        chosen.edition = request.edition == Request::Edition::Remastered ? native::Edition::Remastered : native::Edition::Original;
+    return chosen;
+}
+
 Result build(const Request& input, const Callbacks& cb) {
     Result result;
     // Child processes run in other folders: every input path becomes absolute.
@@ -513,12 +521,13 @@ Result build(const Request& input, const Callbacks& cb) {
         // IB16.4: the recorded campaign, one click away, and its guide.
         for (const wchar_t* name : {L"Jogar-e-Gravar-Campanha.cmd", L"GUIA-DA-PARTIDA.txt"})
             fs::copy_file(kit / L"tools" / L"dist" / name, stage / name, fs::copy_options::overwrite_existing);
-        // Saves location chosen for this installation (read by Illbleed.exe at start).
-        if (req.saves != Request::Saves::Keep) {
+        // Saves location and edition of this installation (read by Illbleed.exe at start). What was not
+        // chosen in this run stays as installed.
+        {
+            const auto chosen = installationFor(req, out / L"Illbleed");
             std::ofstream place(stage / L"instalacao.toml", std::ios::trunc);
-            place << "# Illbleed: onde ficam os saves. \"instalacao\" = pasta save do jogo;\n"
-                     "# \"documentos\" = Documentos\\DC-Recomp\\Illbleed\\saves.\n"
-                  << "saves = \"" << (req.saves == Request::Saves::Documents ? "documentos" : "instalacao") << "\"\n";
+            place << chosen.text();
+            log(std::string("edition: ") + (chosen.edition == native::Edition::Remastered ? "remastered" : "original"));
         }
 
         step(Step::Verify);
@@ -530,10 +539,9 @@ Result build(const Request& input, const Callbacks& cb) {
         step(Step::Install);
         const fs::path dest = out / L"Illbleed";
         if (fs::exists(dest / L"save")) fs::copy(dest / L"save", stage / L"save", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-        // The player's settings stay; the saves location too, unless this run chose one.
-        for (const std::wstring name : {L"controles.txt", L"configuracoes.toml", L"instalacao.toml"}) {
+        // The player's settings stay.
+        for (const std::wstring name : {L"controles.txt", L"configuracoes.toml"}) {
             if (!fs::exists(dest / name)) continue;
-            if (name == L"instalacao.toml" && req.saves != Request::Saves::Keep) continue;
             fs::copy_file(dest / name, stage / name, fs::copy_options::overwrite_existing);
         }
         const fs::path old = out / (L"Illbleed.old-" + std::to_wstring(std::chrono::system_clock::now().time_since_epoch().count()));

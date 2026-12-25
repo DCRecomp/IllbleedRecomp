@@ -108,6 +108,8 @@ lista pelo nome, e eles ficam em `STATUS.md` como não verificados.
 
 Um só núcleo, um só código. A edição é escolhida na instalação e muda padrões e limites, nunca as regras do jogo.
 
+**Feito:** IB17.0, em [IB17-RELATORIO.md](../relatorios/IB17-RELATORIO.md).
+
 | ID | Entrega | Portão |
 |---|---|---|
 | IB17.0 | Perfil da edição na instalação e nas configurações; instalações atuais viram Original sem perder nada | troca de edição preserva saves e configurações |
