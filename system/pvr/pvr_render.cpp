@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "pvr_render.hpp"
 #include "wide_picture.hpp"
+#include "ib/texture_replacement.hpp"
 
 #include <algorithm>
 #include <array>
@@ -843,7 +844,8 @@ std::vector<uint32_t> renderSoftware(const DisplayList& list, const RegisterRead
 
 RenderStats renderPixels(const DisplayList& list, const RegisterRead& read, const std::vector<uint8_t>& vram,
                          native::render::Backend* backend, std::vector<uint32_t>& pixels, const native::render::Quality& wanted,
-                         std::vector<uint32_t>* high, const RenderEdit& edit, uint32_t side) {
+                         std::vector<uint32_t>* high, const RenderEdit& edit, uint32_t side,
+                         native::render::ITextureReplacements* replacements) {
     if (high) high->clear();
     const RegFile reg = snapshot(read);
     RenderStats stats;
@@ -874,6 +876,9 @@ RenderStats renderPixels(const DisplayList& list, const RegisterRead& read, cons
     if (backend) {
         auto commands = buildList(order, reg, vram, stats);
         if (edit) edit(commands);
+        if (high && replacements && stats.width == 640 && stats.height == 480 &&
+            !(read(FB_W_SOF1) & 0x01000000u))
+            native::render::apply_texture_replacements(commands, *replacements);
         if (side) {
             commands.frame.width = drawnSize.width;
             for (auto& v : commands.vertices) v.x += float(side);

@@ -14,7 +14,7 @@ add_library(ib_system STATIC
     aica/arm7.cpp
     aica/aica.cpp aica/aica_voice.cpp)
 target_include_directories(ib_system PUBLIC "${PROJECT_SOURCE_DIR}")
-target_link_libraries(ib_system PUBLIC ib_sh4_state ib_port ib_native_events ib_native_video)
+target_link_libraries(ib_system PUBLIC ib_sh4_state ib_port ib_native_events ib_native_video ib_native_textures)
 
 # The machine loop over the compiled images. The consumer links ib_game_image and one of
 # ib_product_runtime (the game) or ib_legacy_hybrid (validation).

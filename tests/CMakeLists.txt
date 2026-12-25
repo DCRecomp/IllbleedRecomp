@@ -31,6 +31,11 @@ add_test(NAME native_video COMMAND ib_native_video_tests)
 add_executable(ib_native_render_tests unit/native_render.cpp)
 target_link_libraries(ib_native_render_tests PRIVATE ib_native_render)
 add_test(NAME native_render COMMAND ib_native_render_tests)
+
+# IB17.5: content identity, texture packs and fallback, without a GPU.
+add_executable(ib_texture_tests unit/texture_packs.cpp)
+target_link_libraries(ib_texture_tests PRIVATE ib_native_textures)
+add_test(NAME texture_packs COMMAND ib_texture_tests)
 if(TARGET ib-render-preview)
     add_test(NAME native_render_window COMMAND ib-render-preview --smoke)
 endif()

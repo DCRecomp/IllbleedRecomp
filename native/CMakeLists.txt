@@ -29,6 +29,13 @@ target_compile_features(ib_native_movie PUBLIC cxx_std_20)
 add_library(ib_native_render STATIC software_render.cpp)
 target_include_directories(ib_native_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(ib_native_render PUBLIC cxx_std_20)
+
+# Player-owned high-definition texture packs (IB17.5). PNG decoding uses the
+# stb_image copy already shipped with SDL3, with internal symbols only.
+add_library(ib_native_textures STATIC texture_replacement.cpp texture_packs.cpp)
+target_include_directories(ib_native_textures PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                           PRIVATE "${PROJECT_SOURCE_DIR}/third_party/stb")
+target_compile_features(ib_native_textures PUBLIC cxx_std_20)
 # Vulkan (IB14): headers in third_party/vulkan and vulkan-1.dll loaded at run time,
 # so no Vulkan SDK is needed; on by default on Windows.
 if(WIN32)
