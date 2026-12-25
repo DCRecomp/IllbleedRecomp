@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+namespace ib::native::render { class ITextureReplacements; }
+
 namespace ib::pvr {
 
 struct RenderStats {
@@ -43,7 +45,7 @@ RenderStats renderPixels(const DisplayList& list, const RegisterRead& reg, const
                          native::render::Backend* backend, std::vector<uint32_t>& pixels,
                          const native::render::Quality& quality = {},
                          std::vector<uint32_t>* high = nullptr, const RenderEdit& edit = {},
-                         uint32_t side = 0);
+                         uint32_t side = 0, native::render::ITextureReplacements* replacements = nullptr);
 void writeFrame(const RegisterRead& reg, std::vector<uint8_t>& vram, const std::vector<uint32_t>& pixels,
                 const RenderStats& stats);
 // VRAM bytes [first, last) that writeFrame can touch; false when the target

@@ -22,6 +22,7 @@
 #include "ib/input_map.hpp"
 #include "ib/game_settings.hpp"
 #include "ib/options_line.hpp"
+#include "ib/texture_packs.hpp"
 #include "ib/picture_area.hpp"
 #include "ib/save_store.hpp"
 #ifdef IB_HAS_SDL3
@@ -733,8 +734,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         if (settings.vulkan && args.find(L"--software") == std::wstring::npos && vulkan.available()) useVulkan = true;
 #endif
         ib::native::OptionsLine optionsLine; // before the machine for the same reason
+        auto texturePacks = ib::native::render::TexturePacks::discover(dir / "mods");
         ib::boot::HybridMachine m(in);
         m.bus.vmu = &card;
+        m.bus.renderTextures = &texturePacks;
 #ifdef IB_HAS_VULKAN
         if (useVulkan) m.bus.renderBackend = &vulkan;
 #endif

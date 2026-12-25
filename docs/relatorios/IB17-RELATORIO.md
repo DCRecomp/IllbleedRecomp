@@ -334,3 +334,72 @@ As listas e imagens de comparação ficam em `tmp/rel170/`.
 ### 9. Próximos passos
 
 IB17.5: pacotes de texturas em alta definição.
+
+## IB17.5: pacotes de texturas em alta definição
+
+### 1. Objetivo e escopo
+
+Permitir pacotes de texturas em alta definição fora do repositório, reconhecidos pelo conteúdo da textura e não pelo
+endereço na VRAM. Sem pacote compatível, a imagem permanece igual à do console. Alvos desenhados para uso como textura
+continuam fora da substituição.
+
+### 2. Arquivos alterados
+
+- `native/include/ib/texture_replacement.hpp`, `native/texture_replacement.cpp`: identidade por dimensões e ARGB,
+  compatibilidade inteira, cadeia de mipmaps e chave de cache própria.
+- `native/include/ib/texture_packs.hpp`, `native/texture_packs.cpp`: descoberta em `mods/<pacote>/texturas`,
+  decodificação preguiçosa de PNG, limites de memória e rejeição de arquivos inválidos.
+- `system/pvr/pvr_render.*`, `system/bus/boot_bus.*`, `app/illbleed_main.cpp`: aplicação somente na imagem da tela,
+  com o provedor opcional.
+- `tests/unit/texture_packs.cpp`, `tests/CMakeLists.txt`, `native/CMakeLists.txt`, `system/CMakeLists.txt`,
+  `CMakeLists.txt`, `third_party/README.md` e `third_party/stb/stb_image.h`.
+
+### 3. Evidências e decisões
+
+- **Conteúdo, não endereço.** O teste sintético usa uma textura 2x2 e um PNG 4x4 com a mesma cor; a substituição muda
+  as dimensões e a cadeia de mipmaps, e sem pacote a lista original e a chave ficam intactas.
+- **Sem dados do jogo no repositório.** Os PNGs do teste são gerados pelo próprio teste em uma pasta temporária e
+  removidos no fim. O header `stb_image.h` é a cópia padrão do Blue Stinger, com SHA-256
+  `594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3`.
+- **Referência da IB15.** A referência antiga (`tmp/rel156/refs-cceaf23.txt`) já diferia na base `6df1c83` por causa das
+  mudanças de imagem da IB17.3/17.4. Uma referência nova foi capturada no commit base `6df1c83`
+  (`tmp/rel175/refs-6df1c83.txt`) e a IB17.5 passou com `lines=40 differing=0`. A referência antiga foi preservada e
+  `tmp/rel156/refs.txt` foi atualizado para a base atual.
+
+### 4. Comandos e resultados
+
+```text
+cmake --build tmp/rel175/build -j 2       -> build completo sem erros
+ctest --test-dir tmp/rel175/build -R texture_packs --output-on-failure
+                                          -> 1/1 passed
+ctest --test-dir tmp/rel175/build --output-on-failure
+                                          -> 97/97 passed, 727,67 s
+ib15_refs check ... refs-6df1c83.txt      -> lines=40 differing=0, references ok
+```
+
+### 5. Comparação com a referência
+
+Não houve comparação com o Blue Stinger nesta subetapa. Os testes usam apenas imagens sintéticas.
+
+### 6. Riscos e limitações
+
+- Só foi testado um pacote sintético 2x2 para 4x4; pacotes de jogadores com texturas reais ainda não foram inspecionados.
+- Placa integrada e PC fraco não foram medidos com pacotes carregados (IB17.9).
+- A referência da IB15 foi atualizada para a base `6df1c83`; a referência de `cceaf23` ficou em
+  `tmp/rel156/refs-cceaf23.txt`.
+
+### 7. Dados privados não versionados
+
+Nenhum disco, executável, textura do jogo, save ou captura de jogador foi versionado. Referências e captures ficam em
+`tmp/`.
+
+### 8. Critérios de saída
+
+- [x] Identidade por conteúdo e fallback sem pacote.
+- [x] Pacote sintético decodificado e aplicado na lista de render.
+- [x] Suíte completa 97/97, incluindo Vulkan, instalador e rotas de campanha.
+- [ ] Pacote real de jogador inspecionado em jogo.
+
+### 9. Próximos passos
+
+IB17.6: 60 imagens por segundo nas duas edições, com opção no menu.

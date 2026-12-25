@@ -61,6 +61,7 @@ public:
     std::function<pvr::RenderEdit()> editRender;
     // Renderer of the command list; unset or failing frames use the software model.
     native::render::Backend* renderBackend = nullptr;
+    native::render::ITextureReplacements* renderTextures = nullptr;
     // Render beside the CPU: the frame is drawn on another thread from a copy
     // of VRAM and the registers, and written into VRAM at the next point that
     // can observe it (the next render, the field start, a CPU access to the
