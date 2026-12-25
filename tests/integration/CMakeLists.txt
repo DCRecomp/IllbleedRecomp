@@ -170,6 +170,16 @@ if(TARGET ib_game_image)
                              PASS_REGULAR_EXPRESSION "rate ok")
     endif()
 endif()
+# Internal resolution: the window gets the large picture of the buffer on the screen.
+if(TARGET ib_game_image)
+    add_executable(ib16_high_picture ib16_high_picture.cpp)
+    target_link_libraries(ib16_high_picture PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid)
+    if(IB_US_GDI)
+        add_test(NAME ib16_high_picture COMMAND ib16_high_picture "${PROJECT_SOURCE_DIR}/config/ib15_route_park_us.txt" "${IB_US_GDI}" 2900)
+        set_tests_properties(ib16_high_picture PROPERTIES TIMEOUT 900 PROCESSORS 2 ENVIRONMENT "IB_COMPILED=1"
+                             PASS_REGULAR_EXPRESSION "high picture ok" FAIL_REGULAR_EXPRESSION "FAILED")
+    endif()
+endif()
 # IB16.0: a recorded session plays again as the same game, and a changed one is reported where it changed.
 if(TARGET ib_game_image)
     add_executable(ib16_session ib16_session.cpp)

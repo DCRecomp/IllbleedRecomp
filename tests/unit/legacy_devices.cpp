@@ -529,6 +529,46 @@ void testTextureTargetAndFog() {
 }
 }
 
+// The translucent surfaces are ordered by what they have inside the picture: a piece of ground that passes behind the camera
+// has a corner nearer than the status bars, far outside the picture, and must stay behind them (IB16, the stages).
+void testTranslucentOrder() {
+    std::vector<uint8_t> vram(8u << 20);
+    put32(vram, 0x1000, 0); put32(vram, 0x1004, 0x20800000u);
+    Regs r;
+    r.values = {{0x005f808c, 0x400u | (1u << 24)}, {0x005f8088, fbits(0.0001f)}, {0x005f8048, 1}, {0x005f804c, 160},
+                {0x005f8060, 0x200000}, {0x005f8068, 639u << 16}, {0x005f806c, 479u << 16}, {0x005f813c, 19u | (14u << 16)}};
+    constexpr uint32_t kBar = 0xff00ff00u, kGround = 0xffff0000u;
+    const auto strip = [](uint32_t colour, std::initializer_list<std::array<float, 3>> corners) {
+        ib::pvr::Strip s;
+        s.list = 2;
+        s.isp = (4u << 29) | (1u << 26); // greater, no depth write
+        s.tsp = 0x20800000u;
+        for (const auto& c : corners) {
+            ib::pvr::Vertex v;
+            v.x = c[0]; v.y = c[1]; v.z = c[2]; v.base = colour;
+            s.vertices.push_back(v);
+        }
+        return s;
+    };
+    const auto last = [&](const ib::pvr::DisplayList& l) { // the colour drawn last
+        const auto commands = ib::pvr::buildRenderList(l, std::cref(r), vram);
+        return commands.vertices.back().base;
+    };
+    const auto bar = strip(kBar, {{100, 420, .9f}, {500, 420, .9f}, {100, 440, .9f}});
+    ib::pvr::DisplayList l;
+    l.strips = {bar, strip(kGround, {{77.7f, 336.4f, .0196f}, {7902.7f, 18277.6f, 1.f}, {1317.6f, 504.9f, .0288f}})};
+    check(last(l) == kBar, "ground past the camera stays behind the bars");
+    l.strips[1] = strip(kGround, {{100, 300, .95f}, {300, 300, .95f}, {100, 470, .95f}});
+    check(last(l) == kGround, "a surface nearer inside the picture is drawn over");
+    l.strips[1] = strip(kGround, {{-400, 430, .1f}, {1040, 430, 1.9f}, {-400, 470, .1f}});
+    check(last(l) == kGround, "the depth at the picture's edge counts");
+    l.strips = {strip(kGround, {{700, 0, 5.f}, {900, 0, 5.f}, {700, 90, 5.f}}), bar};
+    check(last(l) == kBar, "a surface outside the picture does not count");
+    r.values[0x005f8098] = 1; // the game asks for its own order
+    l.strips = {bar, strip(kGround, {{100, 300, .1f}, {300, 300, .1f}, {100, 470, .1f}})};
+    check(last(l) == kGround, "without the automatic order the list's order is kept");
+}
+
 int main() {
     testArm();
     testArmDirectRam();
@@ -542,6 +582,7 @@ int main() {
     testFlash();
     testYuvConverter();
     testTextureTargetAndFog();
+    testTranslucentOrder();
     if (failures) return 1;
     std::cout << "legacy devices ok\n";
 }

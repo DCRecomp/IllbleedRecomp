@@ -523,25 +523,63 @@ void writeFramebuffer(const RegFile& reg, std::vector<uint8_t>& vram, const std:
 
 using DrawOrder = std::vector<std::pair<const Strip*, uint32_t>>;
 
+// The nearest depth (1/w) of the part of a strip that is inside the picture; 0 when nothing is. The console orders the
+// translucent surfaces pixel by pixel, so what a strip has outside the picture must not count: a piece of ground that goes
+// past the camera has a corner nearer than the status bars, thousands of pixels away from them.
+float nearestInside(const Strip& s, float width, float height) {
+    const auto inside = [&](const Vertex& v) { return v.x >= 0 && v.x <= width && v.y >= 0 && v.y <= height; };
+    float all = 0;
+    bool whole = true, finite = true;
+    for (const auto& v : s.vertices) {
+        all = std::max(all, v.z);
+        whole = whole && inside(v);
+        finite = finite && std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+    }
+    if (whole || !finite) return all;
+    struct Point { double x, y, z; };
+    double nearest = 0;
+    for (size_t i = 2; i < s.vertices.size(); ++i) {
+        std::array<Point, 8> shape, cut; // a triangle cut by four lines has at most seven corners
+        size_t n = 0;
+        for (size_t k = i - 2; k <= i; ++k) shape[n++] = {s.vertices[k].x, s.vertices[k].y, s.vertices[k].z};
+        const auto clip = [&](auto distance) { // keeps the side where distance >= 0
+            size_t m = 0;
+            for (size_t k = 0; k < n; ++k) {
+                const Point &a = shape[k], &b = shape[(k + 1) % n];
+                const double da = distance(a), db = distance(b);
+                if (da >= 0) cut[m++] = a;
+                if ((da >= 0) != (db >= 0)) {
+                    const double t = da / (da - db);
+                    cut[m++] = {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+                }
+            }
+            std::swap(shape, cut);
+            n = m;
+        };
+        clip([](const Point& p) { return p.x; });
+        clip([&](const Point& p) { return width - p.x; });
+        clip([](const Point& p) { return p.y; });
+        clip([&](const Point& p) { return height - p.y; });
+        for (size_t k = 0; k < n; ++k) nearest = std::max(nearest, shape[k].z);
+    }
+    return float(nearest);
+}
+
 // Draw order: background, opaque, punch-through, then translucent (sorted
 // farther first when the ISP auto-sorts; 1/w grows toward the viewer).
 DrawOrder drawOrder(const DisplayList& list, const RegFile& reg, const Strip& bg, RenderStats& stats) {
     DrawOrder order{{&bg, 0}};
     for (uint32_t pass : {0u, 4u})
         for (const auto& s : list.strips) if (s.list == pass) order.emplace_back(&s, pass);
-    std::vector<const Strip*> translucent;
-    for (const auto& s : list.strips) if (s.list == 2) translucent.push_back(&s);
-    if (!(reg(ISP_FEED_CFG) & 1)) {
-        auto nearest = [](const Strip* s) {
-            float z = 0;
-            for (const auto& v : s->vertices) z = std::max(z, v.z);
-            return z;
-        };
-        std::stable_sort(translucent.begin(), translucent.end(),
-                         [&](const Strip* a, const Strip* b) { return nearest(a) < nearest(b); });
+    std::vector<std::pair<float, const Strip*>> translucent;
+    const bool sorted = !(reg(ISP_FEED_CFG) & 1);
+    for (const auto& s : list.strips)
+        if (s.list == 2) translucent.emplace_back(sorted ? nearestInside(s, float(stats.width), float(stats.height)) : 0.f, &s);
+    if (sorted) {
+        std::stable_sort(translucent.begin(), translucent.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         stats.sortedTranslucent = uint32_t(translucent.size());
     }
-    for (const Strip* s : translucent) order.emplace_back(s, 2);
+    for (const auto& [depth, s] : translucent) order.emplace_back(s, 2);
     for (const auto& [strip, pass] : order) {
         for (size_t i = 2; i < strip->vertices.size(); ++i) {
             ++stats.triangles;
