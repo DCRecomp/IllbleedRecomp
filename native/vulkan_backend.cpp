@@ -90,8 +90,19 @@ struct VulkanBackend::State {
     // Kept across frames (IB14 performance): textures by content key, the
     // white texture of untextured draws, buffers that only grow and one
     // descriptor pool reset per frame.
-    struct CachedImage { Image image; uint64_t lastUse = 0, queued = 0; bool uploaded = false; };
+    struct CachedImage { Image image; uint64_t lastUse = 0, queued = 0, bytes = 0; bool uploaded = false; };
     std::unordered_map<uint64_t, CachedImage> textures;
+    uint64_t textureBytes = 0;
+    static constexpr uint64_t kTextureBudget = 1024ull << 20; // the ones of the current picture always stay
+    // Releases the textures unused for more than `pictures`. Only with the GPU idle.
+    void releaseTextures(uint64_t pictures) {
+        for (auto it = textures.begin(); it != textures.end();) {
+            if (frame - it->second.lastUse <= pictures) { ++it; continue; }
+            destroy(it->second.image);
+            textureBytes -= it->second.bytes;
+            it = textures.erase(it);
+        }
+    }
     Image white;
     bool whiteUploaded = false;
     Buffer vertices, uniforms, staging;
@@ -552,11 +563,21 @@ bool VulkanBackend::draw(const RenderList& list, const Quality& quality, std::ve
         auto [it, added] = s.textures.try_emplace(t.key);
         it->second.lastUse = s.frame;
         if (!it->second.uploaded && it->second.queued != s.frame) { // new, or from a picture that failed before it was sent
-            if (added && !s.makeImage(it->second.image, t.width, t.height, uint32_t(t.levels.size()), kTexel,
-                                      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
-                s.destroy(it->second.image);
-                s.textures.erase(it);
-                return false;
+            const auto make = [&, &image = it->second.image] {
+                const bool made = s.makeImage(image, t.width, t.height, uint32_t(t.levels.size()), kTexel,
+                                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+                if (!made) s.destroy(image);
+                return made;
+            };
+            if (added) {
+                bool made = make();
+                if (!made) { s.releaseTextures(0); made = make(); } // the card's memory ended
+                if (!made) {
+                    s.textures.erase(t.key);
+                    return false;
+                }
+                for (const auto& l : t.levels) it->second.bytes += l.size() * 4;
+                s.textureBytes += it->second.bytes;
             }
             it->second.queued = s.frame;
             uploads.push_back({&t, &it->second.image, {}});
@@ -802,12 +823,9 @@ bool VulkanBackend::draw(const RenderList& list, const Quality& quality, std::ve
     if (vkWaitForFences(s.device, 1, &s.fence, VK_TRUE, 5'000'000'000ull) != VK_SUCCESS) return false;
     if (!uploads.empty() && uploads.front().image == &s.white) s.whiteUploaded = true;
     for (size_t i = 0; i < list.textures.size(); ++i) s.textures[list.textures[i]->key].uploaded = true;
-    // The GPU is idle here: textures unused for 600 frames are released.
-    if (s.frame % 64 == 0)
-        for (auto it = s.textures.begin(); it != s.textures.end();) {
-            if (s.frame - it->second.lastUse > 600) { s.destroy(it->second.image); it = s.textures.erase(it); }
-            else ++it;
-        }
+    // The GPU is idle here: textures unused for 600 frames are released, or the ones unused now over the budget.
+    if (s.textureBytes > State::kTextureBudget) s.releaseTextures(2);
+    else if (s.frame % 64 == 0) s.releaseTextures(600);
     auto invalidate = [&](const Buffer& b) {
         if (b.coherent) return;
         VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};

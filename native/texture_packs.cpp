@@ -4,7 +4,6 @@
 #include <cctype>
 #include <fstream>
 #include <memory>
-#include <new>
 
 #if defined(_MSC_VER)
 #pragma warning(push, 0)
@@ -110,6 +109,7 @@ TexturePacks TexturePacks::from_dirs(const std::vector<Package>& packages, std::
             if (!fresh) { ++out.stats_.overridden; continue; }
             it->second.file = file;
             it->second.package = pi;
+            out.sizes_.insert(size(id->width, id->height));
             ++package.textures;
         }
         out.stats_.bad_names += bad;
@@ -121,94 +121,45 @@ TexturePacks TexturePacks::from_dirs(const std::vector<Package>& packages, std::
     return out;
 }
 
-void TexturePacks::reject(const TextureId& id, Entry& entry, const std::string& why) {
-    entry.state = Entry::State::Rejected;
-    entry.texture = {};
-    ++stats_.rejected;
-    rejections_.push_back(id.text() + ": " + why + " (" + packages_[entry.package].id + ")");
-}
-
-bool TexturePacks::deferred(const TextureId& id) const {
+std::optional<ReplacementTexture> TexturePacks::load(const TextureId& id, std::string& why) const {
     const auto it = index_.find(id);
-    return it != index_.end() && it->second.state == Entry::State::Deferred;
-}
-
-const ReplacementTexture* TexturePacks::find(const TextureId& id) {
-    const auto it = index_.find(id);
-    if (it == index_.end()) return nullptr;
-    Entry& entry = it->second;
-    if (entry.state == Entry::State::Loaded) return &entry.texture;
-    if (entry.state == Entry::State::Rejected) return nullptr;
-    if (frameCount_ >= limits_.per_frame || (frameCount_ && frameBytes_ >= limits_.bytes_per_frame)) {
-        if (entry.state != Entry::State::Deferred) entry.state = Entry::State::Deferred;
-        ++stats_.deferred;
-        return nullptr;
-    }
-    const bool first = frameCount_ == 0;
-    std::string file, why;
-    if (!readFile(entry.file, limits_.max_file, file, why)) {
-        ++frameCount_;
-        reject(id, entry, why);
-        return nullptr;
+    if (it == index_.end()) return std::nullopt;
+    const std::string from = " (" + packages_[it->second.package].id + ")";
+    std::string file;
+    if (!readFile(it->second.file, limits_.max_file, file, why)) {
+        why += from;
+        return std::nullopt;
     }
     int w = 0, h = 0, components = 0;
     const auto* data = reinterpret_cast<const stbi_uc*>(file.data());
     if (file.size() > size_t(INT32_MAX) || !stbi_info_from_memory(data, int(file.size()), &w, &h, &components)) {
-        ++frameCount_;
-        reject(id, entry, std::string("PNG ilegivel (") + stbi_failure_reason() + ")");
-        return nullptr;
+        why = "PNG ilegivel" + from;
+        return std::nullopt;
     }
     const uint32_t uw = uint32_t(w), uh = uint32_t(h);
     if (uw > limits_.max_side || uh > limits_.max_side) {
-        ++frameCount_;
-        reject(id, entry, std::to_string(uw) + "x" + std::to_string(uh) + " acima do limite");
-        return nullptr;
+        why = std::to_string(uw) + "x" + std::to_string(uh) + " acima do limite" + from;
+        return std::nullopt;
     }
     if (uw % id.width || uh % id.height || uw / id.width != uh / id.height ||
         uw / id.width < 1 || uw / id.width > 16) {
-        ++frameCount_;
-        reject(id, entry, "dimensoes incompatíveis com a textura original");
-        return nullptr;
+        why = "dimensoes incompatíveis com a textura original" + from;
+        return std::nullopt;
     }
-    const uint64_t decoded = uint64_t(uw) * uh * 4;
-    if (stats_.bytes + decoded > limits_.max_resident) {
-        ++frameCount_;
-        reject(id, entry, "orcamento de texturas HD esgotado");
-        return nullptr;
+    std::unique_ptr<stbi_uc, void (*)(void*)> pixels(
+        stbi_load_from_memory(data, int(file.size()), &w, &h, &components, 4), stbi_image_free);
+    if (!pixels || uint32_t(w) != uw || uint32_t(h) != uh) {
+        why = "PNG ilegivel ou dimensoes diferentes" + from;
+        return std::nullopt;
     }
-    if (!first && decoded > limits_.bytes_per_frame - std::min(frameBytes_, limits_.bytes_per_frame)) {
-        frameBytes_ = limits_.bytes_per_frame;
-        if (entry.state != Entry::State::Deferred) entry.state = Entry::State::Deferred;
-        ++stats_.deferred;
-        return nullptr;
+    ReplacementTexture out{uw, uh, std::vector<uint32_t>(size_t(uw) * uh)};
+    const stbi_uc* source = pixels.get();
+    for (uint32_t& texel : out.argb) {
+        texel = (uint32_t(source[3]) << 24) | (uint32_t(source[0]) << 16) |
+                (uint32_t(source[1]) << 8) | source[2];
+        source += 4;
     }
-    ++frameCount_;
-    try {
-        std::unique_ptr<stbi_uc, void (*)(void*)> pixels(
-            stbi_load_from_memory(data, int(file.size()), &w, &h, &components, 4), stbi_image_free);
-        if (!pixels || uint32_t(w) != uw || uint32_t(h) != uh) {
-            reject(id, entry, "PNG ilegivel ou dimensoes diferentes");
-            return nullptr;
-        }
-        entry.texture.width = uw;
-        entry.texture.height = uh;
-        entry.texture.argb.resize(size_t(uw) * uh);
-        const stbi_uc* source = pixels.get();
-        for (uint32_t& texel : entry.texture.argb) {
-            texel = (uint32_t(source[3]) << 24) | (uint32_t(source[0]) << 16) |
-                    (uint32_t(source[1]) << 8) | source[2];
-            source += 4;
-        }
-    } catch (const std::bad_alloc&) {
-        reject(id, entry, "sem memoria para decodificar");
-        return nullptr;
-    }
-    entry.state = Entry::State::Loaded;
-    frameBytes_ += decoded;
-    ++stats_.loaded;
-    stats_.bytes += uint64_t(entry.texture.argb.size()) * 4;
-    stats_.max_factor = std::max(stats_.max_factor, uw / id.width);
-    return &entry.texture;
+    return out;
 }
 
 } // namespace ib::native::render

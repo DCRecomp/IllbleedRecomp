@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <memory>
 
 namespace ib::native::render {
 namespace {
+
+constexpr size_t kMostJobs = 256;           // textures waiting for the other thread
+constexpr uint64_t kUploadedPictures = 300; // the Vulkan renderer keeps a texture for longer than this
 
 uint64_t mix64(uint64_t h, uint64_t v) {
     h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
@@ -99,24 +103,201 @@ std::vector<std::vector<uint32_t>> make_mip_levels(uint32_t width, uint32_t heig
     return levels;
 }
 
-void apply_texture_replacements(RenderList& list, ITextureReplacements& replacements) {
-    replacements.begin_frame();
-    for (auto& current : list.textures) {
-        if (!current || current->levels.empty()) continue;
-        const Texture& original = *current;
-        const TextureId id = texture_id(original.width, original.height, original.levels.front());
-        const ReplacementTexture* replacement = replacements.find(id);
-        if (!replacement || !replacement_compatible(id, *replacement)) continue;
-        auto texture = std::make_shared<Texture>();
-        texture->width = replacement->width;
-        texture->height = replacement->height;
-        texture->levels = make_mip_levels(replacement->width, replacement->height, replacement->argb);
-        if (texture->levels.empty()) continue;
-        const TextureId replacementId = texture_id(replacement->width, replacement->height, replacement->argb);
-        texture->key = mix64(original.key ^ 0x9e3779b97f4a7c15ull, id.content) ^
-                       mix64(replacementId.content, (uint64_t(replacement->width) << 32) | replacement->height);
-        current = std::move(texture);
+TextureReplacer::TextureReplacer(const ITextureReplacements& source, const Limits& limits)
+    : source_(source), active_(!source.empty()), limits_(limits) {}
+
+TextureReplacer::~TextureReplacer() {
+    {
+        const std::lock_guard lock(mutex_);
+        stop_ = true;
     }
+    wake_.notify_all();
+    if (worker_.joinable()) worker_.join();
+}
+
+// Whether a replacement fits beside those of the last picture.
+bool TextureReplacer::fits(uint64_t bytes) const {
+    uint64_t used = 0;
+    for (const auto& [id, e] : entries_)
+        if (e.texture && e.lastUse + 1 >= picture_) used += e.bytes;
+    return used + bytes <= limits_.bytes;
+}
+
+bool TextureReplacer::request(Job job, Lock& lock) {
+    if (!limits_.background) {
+        run(job, lock);
+        return true;
+    }
+    if (jobs_.size() >= kMostJobs) return false; // asked again in the next picture
+    if (!worker_.joinable()) worker_ = std::thread([this] { work(); });
+    jobs_.push_back(std::move(job));
+    wake_.notify_one();
+    return true;
+}
+
+void TextureReplacer::work() {
+    Lock lock(mutex_);
+    for (;;) {
+        wake_.wait(lock, [&] { return stop_ || !jobs_.empty(); });
+        if (stop_) return;
+        const Job job = std::move(jobs_.front());
+        jobs_.pop_front();
+        busy_ = true;
+        run(job, lock);
+        busy_ = false;
+        if (jobs_.empty()) idle_.notify_all();
+    }
+}
+
+// Identifies a texture and prepares its replacement. The lock is free during the long parts.
+void TextureReplacer::run(const Job& job, Lock& lock) {
+    TextureId id = job.id;
+    if (job.original) {
+        const Texture& t = *job.original;
+        lock.unlock();
+        id = texture_id(t.width, t.height, t.levels.front());
+        const bool replaced = source_.has(id);
+        lock.lock();
+        ++stats_.identified;
+        Known& known = known_[t.key];
+        known.id = id;
+        known.state = replaced ? Known::State::Replaced : Known::State::Original;
+        if (!replaced) return;
+        Entry& entry = entries_[id];
+        if (entry.state != Entry::State::None || (entry.bytes && !fits(entry.bytes))) return;
+        entry.state = Entry::State::Loading;
+    }
+    const uint64_t generation = generation_;
+    lock.unlock();
+    std::string why;
+    std::shared_ptr<Texture> texture;
+    uint64_t bytes = 0;
+    try {
+        if (auto picture = source_.load(id, why)) {
+            if (replacement_compatible(id, *picture)) {
+                texture = std::make_shared<Texture>();
+                texture->width = picture->width;
+                texture->height = picture->height;
+                texture->levels = make_mip_levels(picture->width, picture->height, picture->argb);
+                // The same content always gets the same replacement.
+                texture->key = mix64(mix64(0x4942544558545552ull, id.content), (uint64_t(id.width) << 32) | id.height);
+                for (const auto& level : texture->levels) bytes += level.size() * 4;
+            } else {
+                why = "dimensoes incompativeis com a textura original";
+            }
+        }
+    } catch (const std::exception& e) { // no memory, for example: only this one is not replaced
+        texture.reset();
+        why = e.what();
+    }
+    std::vector<std::shared_ptr<const Texture>> released; // freed without the lock
+    lock.lock();
+    Entry& entry = entries_[id];
+    if (!texture) {
+        entry.state = Entry::State::Rejected;
+        ++stats_.rejected;
+        rejections_.push_back(id.text() + ": " + why);
+        return;
+    }
+    ++stats_.loaded;
+    entry.bytes = bytes;
+    entry.state = Entry::State::None;
+    if (generation == generation_ && fits(bytes)) {
+        while (stats_.bytes + bytes > limits_.bytes) { // the one unused for longer leaves
+            Entry* oldest = nullptr;
+            for (auto& [other, e] : entries_)
+                if (e.texture && e.lastUse + 1 < picture_ && (!oldest || e.lastUse < oldest->lastUse)) oldest = &e;
+            if (!oldest) break;
+            stats_.bytes -= oldest->bytes;
+            ++stats_.dropped;
+            released.push_back(std::move(oldest->texture));
+            oldest->texture = nullptr;
+            oldest->state = Entry::State::None;
+        }
+        if (stats_.bytes + bytes <= limits_.bytes) {
+            entry.texture = std::move(texture);
+            entry.state = Entry::State::Ready;
+            entry.lastUse = picture_;
+            stats_.bytes += bytes;
+            stats_.mostBytes = std::max(stats_.mostBytes, stats_.bytes);
+        }
+    }
+    lock.unlock();
+    released.clear();
+    texture.reset();
+    lock.lock();
+}
+
+bool TextureReplacer::apply(RenderList& list) {
+    if (!active_) return false;
+    Lock lock(mutex_);
+    ++picture_;
+    if (known_.size() > limits_.known)
+        std::erase_if(known_, [&](const auto& k) { return k.second.state != Known::State::Waiting && k.second.lastUse + 1 < picture_; });
+    bool any = false;
+    uint64_t shown = 0;
+    for (auto& current : list.textures) {
+        if (!current || current->levels.empty() || !source_.hasSize(current->width, current->height)) continue;
+        const uint64_t key = current->key;
+        if (const auto found = known_.find(key); found == known_.end()) {
+            known_[key].lastUse = picture_;
+            if (!request({current, {}}, lock)) known_.erase(key);
+        }
+        const auto found = known_.find(key);
+        if (found == known_.end()) continue;
+        found->second.lastUse = picture_;
+        if (found->second.state != Known::State::Replaced) continue;
+        const TextureId id = found->second.id;
+        Entry& entry = entries_[id];
+        entry.lastUse = picture_;
+        if (entry.state == Entry::State::None && (!entry.bytes || fits(entry.bytes))) {
+            entry.state = Entry::State::Loading;
+            if (!request({nullptr, id}, lock)) entry.state = Entry::State::None;
+        }
+        if (entry.state != Entry::State::Ready) continue;
+        // One not shown for a while goes to the card again: a few in each picture.
+        if (!entry.lastShown || picture_ - entry.lastShown > kUploadedPictures) {
+            if (shown && shown + entry.bytes > limits_.bytesPerPicture) continue;
+            shown += entry.bytes;
+        }
+        entry.lastShown = picture_;
+        current = entry.texture;
+        any = true;
+    }
+    return any;
+}
+
+void TextureReplacer::reduce() {
+    std::vector<std::shared_ptr<const Texture>> released;
+    const std::lock_guard lock(mutex_);
+    uint64_t used = 0;
+    for (auto& [id, e] : entries_) {
+        if (!e.texture) continue;
+        if (e.lastShown == picture_) used += e.bytes;
+        released.push_back(std::move(e.texture));
+        e.texture = nullptr;
+        e.state = Entry::State::None;
+        e.lastShown = 0;
+        ++stats_.dropped;
+    }
+    stats_.bytes = 0;
+    limits_.bytes = std::min(limits_.bytes, used) / 2;
+    ++generation_; // one being prepared now is not kept
+}
+
+void TextureReplacer::wait() {
+    Lock lock(mutex_);
+    idle_.wait(lock, [&] { return jobs_.empty() && !busy_; });
+}
+
+TextureReplacer::Stats TextureReplacer::stats() const {
+    const std::lock_guard lock(mutex_);
+    return stats_;
+}
+
+std::vector<std::string> TextureReplacer::rejections() const {
+    const std::lock_guard lock(mutex_);
+    return rejections_;
 }
 
 } // namespace ib::native::render

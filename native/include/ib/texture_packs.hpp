@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace ib::native::render {
@@ -21,17 +22,11 @@ public:
         uint32_t textures = 0;
     };
     struct Limits {
-        uint32_t per_frame = 8;
-        uint64_t bytes_per_frame = 64ull << 20;
         uint64_t max_file = 64ull << 20;
         uint32_t max_side = 8192;
-        uint64_t max_resident = 1024ull << 20;
     };
     struct Stats {
         uint64_t indexed = 0, overridden = 0, bad_names = 0;
-        uint64_t loaded = 0, rejected = 0, deferred = 0;
-        uint64_t bytes = 0;
-        uint32_t max_factor = 0;
     };
 
     static TexturePacks discover(const std::filesystem::path& modsDir,
@@ -39,37 +34,32 @@ public:
     static TexturePacks from_dirs(const std::vector<Package>& packages,
                                   std::vector<std::string>* problems = nullptr);
 
-    const ReplacementTexture* find(const TextureId& id) override;
-    void begin_frame() override { frameCount_ = 0; frameBytes_ = 0; }
-    bool deferred(const TextureId& id) const override;
+    bool empty() const override { return index_.empty(); }
+    bool hasSize(uint32_t width, uint32_t height) const override { return sizes_.contains(size(width, height)); }
+    bool has(const TextureId& id) const override { return index_.contains(id); }
+    std::optional<ReplacementTexture> load(const TextureId& id, std::string& why) const override;
 
-    bool empty() const { return index_.empty(); }
     const std::vector<Package>& packages() const { return packages_; }
     const Stats& stats() const { return stats_; }
     Limits& limits() { return limits_; }
-    const std::vector<std::string>& rejections() const { return rejections_; }
 
 private:
     struct Entry {
         std::filesystem::path file;
         uint32_t package = 0;
-        enum class State : uint8_t { Indexed, Loaded, Rejected, Deferred } state = State::Indexed;
-        ReplacementTexture texture;
     };
     struct Hash {
         size_t operator()(const TextureId& id) const {
             return size_t(id.content ^ (uint64_t(id.width) << 40) ^ id.height);
         }
     };
-    void reject(const TextureId& id, Entry& entry, const std::string& why);
+    static uint64_t size(uint32_t width, uint32_t height) { return (uint64_t(width) << 32) | height; }
 
     std::vector<Package> packages_;
     std::unordered_map<TextureId, Entry, Hash> index_;
-    std::vector<std::string> rejections_;
+    std::unordered_set<uint64_t> sizes_;
     Limits limits_;
     Stats stats_;
-    uint32_t frameCount_ = 0;
-    uint64_t frameBytes_ = 0;
 };
 
 } // namespace ib::native::render

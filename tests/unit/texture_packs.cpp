@@ -25,13 +25,6 @@ void write(const std::filesystem::path& path, const uint8_t* data, size_t size) 
     out.write(reinterpret_cast<const char*>(data), std::streamsize(size));
 }
 
-struct Fake final : ITextureReplacements {
-    const ReplacementTexture* value = nullptr;
-    Fake() = default;
-    explicit Fake(const ReplacementTexture* replacement) : value(replacement) {}
-    const ReplacementTexture* find(const TextureId&) override { return value; }
-};
-
 std::shared_ptr<Texture> originalTexture() {
     auto texture = std::make_shared<Texture>();
     texture->width = texture->height = 2;
@@ -59,22 +52,6 @@ int main() {
           "mip chain has 4x4, 2x2 and 1x1");
     check(levels.back().front() == 0xffffff00u, "mip generation preserves the synthetic colour");
 
-    RenderList list;
-    list.textures.push_back(originalTexture());
-    Fake fake{&replacement};
-    apply_texture_replacements(list, fake);
-    check(list.textures[0]->width == 4 && list.textures[0]->height == 4,
-          "compatible replacement changes the texture");
-    check(list.textures[0]->levels.size() == 3 && list.textures[0]->key != 123,
-          "replacement gets its own mip chain and cache key");
-
-    RenderList plain;
-    plain.textures.push_back(originalTexture());
-    Fake empty;
-    apply_texture_replacements(plain, empty);
-    check(plain.textures[0]->width == 2 && plain.textures[0]->key == 123,
-          "without a replacement the original is unchanged");
-
     const auto root = std::filesystem::temp_directory_path() / "ib-texture-packs-test";
     const auto package = root / "pacote";
     const auto textures = package / "texturas";
@@ -83,18 +60,32 @@ int main() {
     std::vector<std::string> problems;
     auto packs = TexturePacks::from_dirs({TexturePacks::Package{"pacote", package, 0}}, &problems);
     check(!packs.empty() && packs.stats().bad_names == 1, "pack indexes valid PNG and ignores a bad name");
-    const ReplacementTexture* loaded = packs.find(id);
-    check(loaded && loaded->width == 4 && loaded->height == 4 && loaded->argb.size() == 16,
-          "PNG is decoded lazily as ARGB8888");
+    std::string why;
+    const auto loaded = packs.load(id, why);
+    check(loaded && loaded->width == 4 && loaded->height == 4 && loaded->argb.size() == 16, "PNG is decoded as ARGB8888");
     check(loaded && loaded->argb.front() == 0xffffff00u, "PNG channels are converted to ARGB");
+    check(packs.hasSize(2, 2) && !packs.hasSize(4, 4), "the sizes with replacements are known");
 
+    TextureReplacer::Limits now;
+    now.background = false;
+    TextureReplacer replacer(packs, now);
     RenderList packed;
     packed.textures.push_back(originalTexture());
-    apply_texture_replacements(packed, packs);
-    check(packed.textures[0]->width == 4, "pack replacement is applied to the render list");
+    check(replacer.apply(packed) && packed.textures[0]->width == 4 && packed.textures[0]->levels.size() == 3 &&
+              packed.textures[0]->key != 123, "pack replacement is applied to the render list, with its mipmaps and its key");
 
     const TextureId unknown = texture_id(2, 2, std::vector<uint32_t>{1, 2, 3, 4});
-    check(packs.find(unknown) == nullptr, "unknown content keeps the original");
+    check(!packs.has(unknown) && !packs.load(unknown, why), "unknown content keeps the original");
+
+    // A file that cannot be used: the original stays and the file is not read again in each picture.
+    write(textures / (id.text() + ".png"), png2, 40);
+    TextureReplacer broken(packs, now);
+    for (int picture = 0; picture < 3; ++picture) {
+        RenderList l;
+        l.textures.push_back(originalTexture());
+        check(!broken.apply(l) && l.textures[0]->key == 123, "a broken PNG keeps the original");
+    }
+    check(broken.stats().rejected == 1 && broken.rejections().size() == 1, "and is refused once, with the reason");
 
     std::filesystem::remove(textures / (id.text() + ".png"));
     std::filesystem::remove(textures / "nome-invalido.png");

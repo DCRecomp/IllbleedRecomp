@@ -734,10 +734,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         if (settings.vulkan && args.find(L"--software") == std::wstring::npos && vulkan.available()) useVulkan = true;
 #endif
         ib::native::OptionsLine optionsLine; // before the machine for the same reason
-        auto texturePacks = ib::native::render::TexturePacks::discover(dir / "mods");
+        const auto texturePacks = ib::native::render::TexturePacks::discover(dir / "mods");
+        ib::native::render::TextureReplacer textures(texturePacks);
         ib::boot::HybridMachine m(in);
         m.bus.vmu = &card;
-        m.bus.renderTextures = &texturePacks;
+        if (textures.active()) m.bus.renderTextures = &textures;
 #ifdef IB_HAS_VULKAN
         if (useVulkan) m.bus.renderBackend = &vulkan;
 #endif

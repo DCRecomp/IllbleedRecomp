@@ -533,6 +533,7 @@ BootBus::~BootBus() {
 
 void BootBus::completeRender(const pvr::RenderStats& stats, double seconds) {
     renderSeconds += seconds;
+    textureSeconds += stats.textureSeconds;
     ++renders;
     if (onRender) onRender(stats);
 }
