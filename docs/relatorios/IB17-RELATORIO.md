@@ -334,3 +334,128 @@ As listas e imagens de comparação ficam em `tmp/rel170/`.
 ### 9. Próximos passos
 
 IB17.5: pacotes de texturas em alta definição.
+
+## IB17.5: pacotes de texturas em alta definição
+
+### 1. Objetivo e escopo
+
+Permitir pacotes de texturas em alta definição fora do repositório, reconhecidos pelo conteúdo da textura e não pelo
+endereço na VRAM. Sem pacote compatível, a imagem permanece igual à do console. Alvos desenhados para uso como textura
+continuam fora da substituição.
+
+### 2. Arquivos alterados
+
+- `native/include/ib/texture_replacement.hpp`, `native/texture_replacement.cpp`: identidade por dimensões e ARGB,
+  compatibilidade inteira e cadeia de mipmaps. `TextureReplacer` guarda o trabalho feito: identifica e prepara cada
+  textura uma vez, em outra linha de execução, dentro de um limite de memória.
+- `native/include/ib/texture_packs.hpp`, `native/texture_packs.cpp`: descoberta em `mods/<pacote>/texturas`,
+  decodificação de PNG sob pedido, limite por arquivo e rejeição de arquivos inválidos.
+- `native/vulkan_backend.cpp`: as texturas na placa também têm limite (1 GiB); as sem uso saem primeiro.
+- `system/pvr/pvr_render.*`, `system/bus/boot_bus.*`, `app/illbleed_main.cpp`: aplicação somente na imagem da tela,
+  com o provedor opcional. Se a placa não aguentar o pacote, o quadro sai com as texturas originais.
+- `tests/integration/us_perf_route.cpp`: opção `--mods`, tempo da substituição por quadro e nome da placa.
+- `tests/unit/texture_replacer.cpp`, `tests/unit/texture_packs.cpp`, `tests/CMakeLists.txt`,
+  `native/CMakeLists.txt`, `system/CMakeLists.txt`,
+  `CMakeLists.txt`, `third_party/README.md` e `third_party/stb/stb_image.h`.
+
+### 3. Evidências e decisões
+
+- **Conteúdo, não endereço.** O teste sintético usa uma textura 2x2 e um PNG 4x4 com a mesma cor; a substituição muda
+  as dimensões e a cadeia de mipmaps, e sem pacote a lista original e a chave ficam intactas.
+- **Sem dados do jogo no repositório.** Os PNGs do teste são gerados pelo próprio teste em uma pasta temporária e
+  removidos no fim. O header `stb_image.h` é a cópia padrão do Blue Stinger, com SHA-256
+  `594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3`.
+- **Referência da IB15.** A referência antiga (`tmp/rel156/refs-cceaf23.txt`) já diferia na base `6df1c83` por causa das
+  mudanças de imagem da IB17.3/17.4. Uma referência nova foi capturada no commit base `6df1c83`
+  (`tmp/rel175/refs-6df1c83.txt`) e a IB17.5 passou com `lines=40 differing=0`. A referência antiga foi preservada e
+  `tmp/rel156/refs.txt` foi atualizado para a base atual.
+
+- **Custo por quadro (corrigido em 27/12/2026).** A primeira versão (`8b2d680`) identificava todas as texturas em cada
+  quadro, mesmo sem pacote, e com pacote refazia mipmaps e chaves em cada quadro. A medição confirmou os dois
+  problemas. Agora, sem pacote, o renderizador nem recebe o substituidor. Com pacote, a identidade fica guardada pela
+  chave de conteúdo da textura: quando o jogo troca o conteúdo no mesmo endereço, a chave muda e a troca antiga não
+  aparece. A textura original é mostrada até a nova ficar pronta.
+- **Memória.** As texturas prontas ocupam no máximo 1 GiB; as usadas há mais tempo saem primeiro, e as do quadro atual
+  e do anterior nunca saem. Quando uma cena pede mais que o limite, o resto dela fica com a textura original, sem
+  decodificar de novo a cada quadro. Antes, 53 texturas do pacote 4x eram recusadas para sempre.
+- **Negativo.** Quatro quebras propositais fizeram `texture_replacer` falhar: trabalhar sem pacote, guardar pelo
+  tamanho e não pelo conteúdo, identificar em cada quadro e ignorar o limite de memória. O teste inclui conteúdo que
+  muda no mesmo endereço, pelo mesmo caminho do jogo (`renderPixels`).
+- **Jogo aberto.** `Illbleed.exe` na edição Remastered (16:9, 2x, MSAA 4x, filtro 16x), com o pacote sintético 4x, na
+  rota do parque: capturas da tela com cenário, personagem e mostrador trocados, a 60 campos por segundo. Sem o pacote,
+  a mesma cena aparece com as texturas do jogo.
+
+#### Medições
+
+Release, rota do parque, resolução interna 2x, render em paralelo, três repetições em sequência com o PC ocioso
+(Ryzen 7 9700X). Média das três rodadas e pior quadro entre elas, em ms. Os pacotes são sintéticos, com 148 texturas
+geradas por programa: 4x com 559 MB em PNG e 2x com 155 MB. "Substituição" é o tempo de CPU da função que troca as
+texturas, por imagem desenhada.
+
+| Caso (RTX 5080) | Quadro: média | Quadro: pior | Substituição: média | Substituição: pior |
+|---|---|---|---|---|
+| Base `6df1c83`, 3000 campos | 4,90 | 32,3 | não existe | não existe |
+| Sem pacote, antes (`8b2d680`) | 6,79 | 42,6 | 4,66 | 10,2 |
+| Sem pacote, depois | 4,92 | 26,5 | 0 | 0 |
+| Base `6df1c83`, 1700 campos | 4,30 | 29,3 | não existe | não existe |
+| Pacote 4x, antes | 35,15 | 402 | 54,95 | 371 |
+| Pacote 4x, depois | 5,49 | 38,4 | 0,0035 | 0,154 |
+| Pacote 2x, antes | 24,2 | 281 | 37,0 | 234 |
+| Pacote 2x, depois | 4,59 | 27,8 | 0,0033 | 0,051 |
+
+| Caso (AMD Radeon integrada), 1700 campos | Quadro: média | Quadro: pior | Substituição: média | Substituição: pior |
+|---|---|---|---|---|
+| Base `6df1c83` | 4,42 | 32,2 | não existe | não existe |
+| Sem pacote, depois | 4,36 | 31,7 | 0 | 0 |
+| Pacote 4x, depois | 5,54 | 39,4 | 0,0030 | 0,087 |
+| Pacote 2x, depois | 4,66 | 34,9 | 0,0033 | 0,050 |
+
+O pior quadro também aparece na base: são as pausas de carga do jogo. O estado do jogo e o som saíram iguais em todos os
+casos; sem pacote, a memória de vídeo também saiu igual à da base na mesma placa. Para medir a placa integrada foi
+usada uma compilação temporária, que só mudava a escolha da placa. O uso máximo com o pacote 4x foi de 1023 MiB, sem
+nenhuma textura recusada.
+
+### 4. Comandos e resultados
+
+```text
+cmake --build tmp/rel175/build -j 2       -> build completo sem erros
+ib_texture_replacer_tests                 -> texture replacer ok
+ib_us_perf_route ... --scale 2 --mods X   -> tabelas acima
+ib15_refs check ... refs-6df1c83.txt      -> lines=40 differing=0, references ok
+```
+
+A suíte completa (98 testes) roda no commit final; o resultado e o commit ficam no PR 24.
+
+### 5. Comparação com a referência
+
+Não houve comparação com o Blue Stinger nesta subetapa. Os testes usam apenas imagens sintéticas.
+
+### 6. Riscos e limitações
+
+- Só pacotes sintéticos foram testados; pacotes de jogadores com texturas reais ainda não foram inspecionados.
+- Só a rota do parque foi medida; fases e combates não.
+- A placa integrada foi medida junto de um processador forte; um PC fraco inteiro fica para a IB17.9.
+- Preparar uma textura 4x leva cerca de 65 ms em segundo plano (pior caso, 258 ms). Ao entrar em uma cena nova, as
+  texturas originais aparecem por até cerca de 2 segundos antes das novas (estimativa pelo custo de cada uma).
+- Com um pacote grande, o jogo usa até 1 GiB a mais de memória, e a placa também.
+- A referência da IB15 foi atualizada para a base `6df1c83`; a referência de `cceaf23` ficou em
+  `tmp/rel156/refs-cceaf23.txt`.
+
+### 7. Dados privados não versionados
+
+Nenhum disco, executável, textura do jogo, save ou captura de jogador foi versionado. Referências e captures ficam em
+`tmp/`.
+
+### 8. Critérios de saída
+
+- [x] Identidade por conteúdo e fallback sem pacote.
+- [x] Pacote sintético decodificado e aplicado na lista de render.
+- [x] Sem pacote: custo zero e imagem igual à da base.
+- [x] Com pacote: cada textura preparada uma vez, memória limitada e troca de conteúdo percebida.
+- [x] Pacote sintético visto na tela do jogo.
+- [x] Placa integrada medida.
+- [ ] Pacote real de jogador inspecionado em jogo.
+
+### 9. Próximos passos
+
+IB17.6: 60 imagens por segundo nas duas edições, com opção no menu.

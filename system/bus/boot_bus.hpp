@@ -41,6 +41,7 @@ public:
     std::vector<uint8_t> ram, vram, soundRam;
     uint64_t vramWrites = 0, videoWrites = 0, renders = 0, fields = 0;
     double renderSeconds = 0, soundSeconds = 0; // host time spent rendering and running the AICA
+    double textureSeconds = 0;                  // the part of the rendering spent on texture replacements
     SoundCpu* soundCpu = nullptr;
     // Called at the start of each vertical blank with the field parity.
     // VRAM and the registers are current (a render in flight completes first).
@@ -61,6 +62,7 @@ public:
     std::function<pvr::RenderEdit()> editRender;
     // Renderer of the command list; unset or failing frames use the software model.
     native::render::Backend* renderBackend = nullptr;
+    native::render::TextureReplacer* renderTextures = nullptr;
     // Render beside the CPU: the frame is drawn on another thread from a copy
     // of VRAM and the registers, and written into VRAM at the next point that
     // can observe it (the next render, the field start, a CPU access to the

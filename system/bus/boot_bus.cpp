@@ -533,6 +533,7 @@ BootBus::~BootBus() {
 
 void BootBus::completeRender(const pvr::RenderStats& stats, double seconds) {
     renderSeconds += seconds;
+    textureSeconds += stats.textureSeconds;
     ++renders;
     if (onRender) onRender(stats);
 }
@@ -611,7 +612,8 @@ void BootBus::startRender() {
         const auto started = std::chrono::steady_clock::now();
         const auto read = [this](uint32_t r) { return holly(r); };
         std::vector<uint32_t> pixels, high;
-        const auto stats = pvr::renderPixels(list, read, vram, renderBackend, pixels, renderQuality(), &high, edit, renderSide.load());
+        const auto stats = pvr::renderPixels(list, read, vram, renderBackend, pixels, renderQuality(), &high, edit,
+                                             renderSide.load(), renderTextures);
         pvr::writeFrame(read, vram, pixels, stats);
         std::fill(vramDirty_.begin(), vramDirty_.end(), uint8_t(1));
         keepHigh(high, stats, read);
@@ -637,7 +639,8 @@ void BootBus::startRender() {
     renderPending_ = true;
     renderJob_ = std::async(std::launch::async, [this, regs, list = std::move(list), edit = std::move(edit)] {
         const auto started = std::chrono::steady_clock::now();
-        renderStats_ = pvr::renderPixels(list, regs, renderVram_, renderBackend, renderPixels_, renderJobQuality_, &renderHigh_, edit, renderJobSide_);
+        renderStats_ = pvr::renderPixels(list, regs, renderVram_, renderBackend, renderPixels_, renderJobQuality_,
+                                         &renderHigh_, edit, renderJobSide_, renderTextures);
         renderJobSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     });
 }

@@ -5,6 +5,7 @@
 // The hash must not change when an optimisation only makes the code faster.
 #include "ib/port/file_disc.hpp"
 #include "ib/port/providers.hpp"
+#include "ib/texture_packs.hpp"
 #include "system/machine/hybrid_machine.hpp"
 #ifdef IB_HAS_VULKAN
 #include "ib/vulkan_backend.hpp"
@@ -94,20 +95,32 @@ void report(const char* name, std::vector<double> ms) {
     std::printf("%-12s fields=%5zu mean=%6.2f p50=%6.2f p95=%6.2f p99=%6.2f max=%6.2f over_16.7ms=%zu\n", name, ms.size(),
                 sum / double(ms.size()), ms[ms.size() / 2], ms[ms.size() * 95 / 100], ms[ms.size() * 99 / 100], ms.back(), late);
 }
+
+// Host time of the texture replacements by picture.
+void reportTextures(const char* name, std::vector<double> ms) {
+    if (ms.empty()) return;
+    double sum = 0;
+    for (double v : ms) sum += v;
+    std::sort(ms.begin(), ms.end());
+    std::printf("%-12s pictures=%5zu mean=%9.5f p50=%9.5f p95=%9.5f p99=%9.5f max=%9.4f ms\n", name, ms.size(), sum / double(ms.size()),
+                ms[ms.size() / 2], ms[ms.size() * 95 / 100], ms[ms.size() * 99 / 100], ms.back());
+}
 }
 
 int main(int argc, char** argv) {
     if (argc < 6) {
-        std::cerr << "usage: ib_us_perf_route ENTRY_DIR ROUTE DATA_DIR FLASH FIELDS [--software] [--sync] [--stretch N] [--scale 1-4] [--window]\n";
+        std::cerr << "usage: ib_us_perf_route ENTRY_DIR ROUTE DATA_DIR FLASH FIELDS [--software] [--sync] [--stretch N] [--scale 1-4] [--window] [--mods DIR]\n";
         return 2;
     }
     bool software = false, sync = false, window = false;
     unsigned scale = 1;
+    const char* mods = nullptr; // folder of the texture packs, as the game opens it (it may be empty)
     size_t stretch = 500;
     for (int i = 6; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--software")) software = true;
         else if (!std::strcmp(argv[i], "--sync")) sync = true;
         else if (!std::strcmp(argv[i], "--window")) window = true;
+        else if (!std::strcmp(argv[i], "--mods") && i + 1 < argc) mods = argv[++i];
         else if (!std::strcmp(argv[i], "--scale") && i + 1 < argc) scale = unsigned(std::clamp(std::atoi(argv[++i]), 1, 4));
         else if (!std::strcmp(argv[i], "--stretch") && i + 1 < argc) stretch = size_t(std::max(1, std::atoi(argv[++i])));
         else { std::cerr << "unknown option " << argv[i] << '\n'; return 2; }
@@ -132,10 +145,14 @@ int main(int argc, char** argv) {
 #ifdef IB_HAS_VULKAN
         ib::native::render::VulkanBackend vulkan; // outlives the machine
 #endif
+        ib::native::render::TexturePacks packs; // so do the packs
+        if (mods) packs = ib::native::render::TexturePacks::discover(mods);
+        ib::native::render::TextureReplacer textures(packs);
         ib::boot::HybridMachine m(inputs);
-        const char* backend = "software";
+        if (mods) m.bus.renderTextures = &textures;
+        std::string backend = "software";
 #ifdef IB_HAS_VULKAN
-        if (!software && vulkan.available()) { m.bus.renderBackend = &vulkan; backend = "vulkan"; }
+        if (!software && vulkan.available()) { m.bus.renderBackend = &vulkan; backend = "vulkan (" + vulkan.device() + ")"; }
 #else
         (void)software;
 #endif
@@ -170,10 +187,11 @@ int main(int argc, char** argv) {
         m.aica.audio = &audio;
 
         const uint64_t limit = std::strtoull(argv[5], nullptr, 10);
-        std::vector<double> all, part;
+        std::vector<double> all, part, replacing, replacingPart;
         double soundBefore = 0, waitBefore = 0, renderBefore = 0, showSeconds = 0;
-        uint64_t blocksBefore = 0, rendersBefore = 0;
-        std::printf("backend=%s async=%d scale=%u window=%d\n", backend, int(!sync), scale, int(window));
+        double textureSeen = 0;
+        uint64_t blocksBefore = 0, rendersBefore = 0, rendersSeen = 0;
+        std::printf("backend=%s async=%d scale=%u window=%d\n", backend.c_str(), int(!sync), scale, int(window));
 #ifdef IB_PERF_SAMPLER
         ib::perf::Sampler sampler;
 #endif
@@ -192,6 +210,13 @@ int main(int argc, char** argv) {
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             all.push_back(ms);
             part.push_back(ms);
+            if (m.bus.renders != rendersSeen) { // the host time of the pictures finished in this field
+                const double t = (m.bus.textureSeconds - textureSeen) * 1000;
+                replacing.push_back(t);
+                replacingPart.push_back(t);
+                rendersSeen = m.bus.renders;
+                textureSeen = m.bus.textureSeconds;
+            }
             if (part.size() == stretch || m.bus.fields == limit) {
                 char name[32];
                 std::snprintf(name, sizeof name, "to %llu", static_cast<unsigned long long>(m.bus.fields));
@@ -206,7 +231,9 @@ int main(int argc, char** argv) {
                 renderBefore = m.bus.renderSeconds;
                 blocksBefore = m.blocks;
                 rendersBefore = m.bus.renders;
+                if (mods) reportTextures("  textures", replacingPart);
                 part.clear();
+                replacingPart.clear();
             }
         }
 #ifdef IB_PERF_SAMPLER
@@ -214,6 +241,14 @@ int main(int argc, char** argv) {
 #endif
         m.bus.finishRender();
         report("all", all);
+        if (mods) {
+            reportTextures("all textures", replacing);
+            const auto s = textures.stats();
+            std::printf("packs: indexed=%llu identified=%llu loaded=%llu rejected=%llu dropped=%llu MiB=%.0f most_MiB=%.0f\n",
+                        (unsigned long long)packs.stats().indexed, (unsigned long long)s.identified, (unsigned long long)s.loaded,
+                        (unsigned long long)s.rejected, (unsigned long long)s.dropped, double(s.bytes) / 1048576,
+                        double(s.mostBytes) / 1048576);
+        }
         std::printf("pictures: shown=%llu large=%llu showing=%.2f ms per field\n", static_cast<unsigned long long>(frames.visible),
                     static_cast<unsigned long long>(frames.large), showSeconds * 1000 / double(std::max<size_t>(1, all.size())));
         Hash state;

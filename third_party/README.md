@@ -8,6 +8,7 @@ Toda dependência de terceiros é registrada aqui com origem, licença, versão 
 |---|---|---|---|---|
 | SDL3 (`third_party/SDL3`) | libsdl-org/SDL, cópia das fontes usadas pelo Blue Stinger | zlib (`third_party/SDL3/LICENSE.txt`) | 3.2.30 | controles e reconexão (IB10); compilado estático. Só `CMakeLists.txt`, `cmake/`, `include/`, `src/`, `build-scripts/` e `wayland-protocols/` |
 | pl_mpeg (`third_party/pl_mpeg`) | phoboslab/pl_mpeg, cópia usada pelo Blue Stinger | MIT (`third_party/pl_mpeg/LICENSE`) | cabeçalho único | demux MPEG-PS e vídeo MPEG-1 dos filmes Sofdec (IB12) |
+| stb_image (`third_party/stb`) | noth/stb, cópia padrão usada pelo Blue Stinger | domínio público (licença no cabeçalho) | 2.30 | decodificar PNG dos pacotes de texturas do jogador (IB17.5), com símbolos internos |
 | Vulkan-Headers (`third_party/vulkan/include`) | KhronosGroup, cópia dos headers do Vulkan SDK 1.4.363 (`vulkan.h`, `vulkan_core.h`, `vk_platform.h`, `vulkan_win32.h`, `vk_video/`) | Apache-2.0 OU MIT (`third_party/vulkan/LICENSE.md`) | 1.4.363 | compilar o renderizador e a janela Vulkan sem o Vulkan SDK; o `vulkan-1.dll` do driver é carregado em tempo de execução (IB14) |
 
 ## Baixados pelo Builder (opção "compilador portátil")

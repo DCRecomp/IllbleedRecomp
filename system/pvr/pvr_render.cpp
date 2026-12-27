@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include "pvr_render.hpp"
 #include "wide_picture.hpp"
+#include "ib/texture_replacement.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <thread>
 #include <cstring>
@@ -843,7 +845,8 @@ std::vector<uint32_t> renderSoftware(const DisplayList& list, const RegisterRead
 
 RenderStats renderPixels(const DisplayList& list, const RegisterRead& read, const std::vector<uint8_t>& vram,
                          native::render::Backend* backend, std::vector<uint32_t>& pixels, const native::render::Quality& wanted,
-                         std::vector<uint32_t>* high, const RenderEdit& edit, uint32_t side) {
+                         std::vector<uint32_t>* high, const RenderEdit& edit, uint32_t side,
+                         native::render::TextureReplacer* replacements) {
     if (high) high->clear();
     const RegFile reg = snapshot(read);
     RenderStats stats;
@@ -874,12 +877,27 @@ RenderStats renderPixels(const DisplayList& list, const RegisterRead& read, cons
     if (backend) {
         auto commands = buildList(order, reg, vram, stats);
         if (edit) edit(commands);
+        std::vector<std::shared_ptr<const native::render::Texture>> originals; // when some were replaced
+        if (high && replacements && replacements->active() && stats.width == 640 && stats.height == 480 &&
+            !(read(FB_W_SOF1) & 0x01000000u)) {
+            const auto started = std::chrono::steady_clock::now();
+            originals = commands.textures;
+            if (!replacements->apply(commands)) originals.clear();
+            stats.textureSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        }
         if (side) {
             commands.frame.width = drawnSize.width;
             for (auto& v : commands.vertices) v.x += float(side);
         }
-        const bool drawn = quality.plain() ? backend->render(commands, pixels)
-                                           : backend->renderHigh(commands, quality, pixels, *high);
+        const auto draw = [&] {
+            return quality.plain() ? backend->render(commands, pixels) : backend->renderHigh(commands, quality, pixels, *high);
+        };
+        bool drawn = draw();
+        if (!drawn && !originals.empty()) { // the card has no memory for them, for example
+            commands.textures = std::move(originals);
+            drawn = draw();
+            if (drawn) replacements->reduce();
+        }
         if (!drawn && high) high->clear();
         if (drawn && pixels.size() == size_t(drawnSize.width) * stats.height) {
             stats.backend = backend->name();
