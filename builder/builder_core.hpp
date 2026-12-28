@@ -5,10 +5,12 @@
 // disc tracks (GDI as is, CHD through chdman), read and check the boot file
 // against the supported edition, translate it to C++20, configure and compile
 // the game with CMake, stage the package, verify it headless, then replace
-// the installed copy. A failure leaves the previous installation untouched.
+// the installed copy (install_package.hpp: saves, settings, mods\, bugs\ and
+// logs\ stay). A failure leaves the previous installation as it was.
 //
 // Output in <out>:
-//   Illbleed\     installed game (Illbleed.exe, data\ with the disc files and index, save\)
+//   Illbleed\     installed game (Illbleed.exe, data\ with the disc files and index, save\,
+//                 and the player's mods\, bugs\ and logs\)
 //   .ib-build\    work: generated C++, staging and builder.log
 // CMake build tree: %LOCALAPPDATA%\IllbleedRecomp\build\<hash of out> (short path for MSVC).
 #include "ib/game_settings.hpp"

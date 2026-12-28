@@ -133,11 +133,16 @@ SDL_JoystickID attachVirtual() {
 }
 
 void testSdlHotplug() {
+    // Only the virtual gamepad of this test: a real one on this PC, in use or being switched on, is not part of it.
+    for (const char* source : {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_RAWINPUT, SDL_HINT_JOYSTICK_DIRECTINPUT,
+                               SDL_HINT_JOYSTICK_WGI, SDL_HINT_JOYSTICK_GAMEINPUT, SDL_HINT_XINPUT_ENABLED})
+        check(SDL_SetHintWithPriority(source, "0", SDL_HINT_OVERRIDE), std::string("cannot turn off ") + source);
     SdlGamepads pads;
     if (!pads.available()) { check(false, std::string("SDL gamepad subsystem: ") + SDL_GetError()); return; }
     const InputMap map = InputMap::defaults();
     std::vector<std::string> log;
     const size_t before = pads.connected();
+    check(before == 0, "no real gamepad in the test: " + std::to_string(before));
     SDL_JoystickID id = attachVirtual();
     check(id != 0, "virtual gamepad attached");
     pads.pump(&log);

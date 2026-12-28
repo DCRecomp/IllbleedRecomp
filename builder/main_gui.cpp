@@ -83,13 +83,13 @@ const std::map<std::string, Entry> kText = {
     {"err.chdman", {L"Falta o chdman.exe ao lado do Illbleed-Recompiler.exe (ele lê imagens .chd). Use o pacote completo do Recompiler ou uma imagem .gdi.",
                     L"chdman.exe is missing next to Illbleed-Recompiler.exe (it reads .chd images). Use the complete Recompiler package or a .gdi image."}},
     {"err.verify", {L"O jogo compilado não passou no teste de imagem e som.", L"The compiled game did not pass the picture and sound test."}},
-    {"err.install", {L"Não foi possível instalar na pasta escolhida. Feche o jogo se ele estiver aberto, confira as permissões e o espaço livre.",
-                     L"The game could not be installed in the chosen folder. Close the game if it is running and check permissions and free space."}},
+    {"err.install", {L"Não foi possível instalar na pasta escolhida. Feche o jogo e qualquer janela aberta na pasta dele, confira as permissões e o espaço livre e tente de novo. Seus arquivos não foram apagados.",
+                     L"The game could not be installed in the chosen folder. Close the game and any window open in its folder, check permissions and free space, and try again. None of your files were deleted."}},
     {"err.detail", {L"\n\nDetalhes para diagnóstico: ", L"\n\nDetails for diagnosis: "}},
     {"need.disc", {L"Escolha a imagem do disco.", L"Choose the disc image."}},
     {"need.folder", {L"Escolha a pasta de instalação.", L"Choose the install folder."}},
-    {"existing", {L"Já existe uma instalação nesta pasta. Ela será substituída; os saves, os controles e as configurações são mantidos. Continuar?",
-                  L"There is an installation in this folder. It will be replaced; saves, controls and settings are kept. Continue?"}},
+    {"existing", {L"Já existe uma instalação nesta pasta. Ela será substituída; os saves, os controles, as configurações, os pacotes de texturas (mods), as gravações do F5 (bugs) e os logs são mantidos. Continuar?",
+                  L"There is an installation in this folder. It will be replaced; saves, controls, settings, texture packs (mods), F5 recordings (bugs) and logs are kept. Continue?"}},
     {"helptext", {L"1. Escolha a imagem do SEU disco de Illbleed (edição USA, .gdi ou .chd).\n"
                   L"2. Escolha a pasta de instalação. O jogo fica em <pasta>\\Illbleed.\n"
                   L"3. Clique em Recompilar. O programa confere a edição, traduz o jogo para C++, compila, testa e instala.\n\n"

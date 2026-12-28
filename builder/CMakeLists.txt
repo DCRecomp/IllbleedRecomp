@@ -1,6 +1,6 @@
 # Builder (IB06): disc -> recompiled C++ -> native Illbleed.exe on the user's machine.
 if(WIN32)
-    add_library(ib_builder_core STATIC builder_core.cpp portable_compiler.cpp "${PROJECT_SOURCE_DIR}/tools/extractor/util/hash.cpp")
+    add_library(ib_builder_core STATIC builder_core.cpp install_package.cpp portable_compiler.cpp "${PROJECT_SOURCE_DIR}/tools/extractor/util/hash.cpp")
     target_include_directories(ib_builder_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
                                PRIVATE "${PROJECT_SOURCE_DIR}/tools/extractor")
     target_link_libraries(ib_builder_core PUBLIC ib_system ib_legacy_disc ib_native_files PRIVATE urlmon)

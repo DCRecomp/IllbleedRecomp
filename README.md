@@ -43,7 +43,8 @@ O instalador pergunta qual edição você quer. O jogo é o mesmo nas duas, e os
 - **Remastered:** começa com a imagem melhorada.
 
 Tudo pode ser ligado ou desligado no menu do jogo, nas duas. Para trocar de edição, instale de novo na mesma pasta: os
-saves e as suas configurações ficam. As pastas `bugs` e `mods` são apagadas; copie-as antes se quiser guardá-las.
+saves, as suas configurações, os pacotes de texturas (`mods`), as gravações do F5 (`bugs`) e os `logs` ficam. Um
+Recompiler anterior ao 0.15.1 ainda apaga `mods`, `bugs` e `logs`: use o novo.
 
 ## Configurações dentro do jogo
 

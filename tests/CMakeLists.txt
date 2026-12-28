@@ -82,6 +82,10 @@ if(WIN32)
     add_executable(ib_builder_choices_tests unit/builder_choices.cpp)
     target_link_libraries(ib_builder_choices_tests PRIVATE ib_builder_core)
     add_test(NAME builder_choices COMMAND ib_builder_choices_tests "${CMAKE_CURRENT_BINARY_DIR}/builder-choices")
+    # What the player keeps in the game folder, over an update and over each way it can fail.
+    add_executable(ib_install_package_tests unit/install_package.cpp)
+    target_link_libraries(ib_install_package_tests PRIVATE ib_builder_core)
+    add_test(NAME install_package COMMAND ib_install_package_tests "${CMAKE_CURRENT_BINARY_DIR}/install-package")
 endif()
 # IB16.3: the static search for device accesses, on an invented program.
 find_package(Python3 3.11 COMPONENTS Interpreter)
