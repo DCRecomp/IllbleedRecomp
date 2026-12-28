@@ -521,6 +521,7 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
         cls.lpfnWndProc = windowProc;
         cls.hInstance = instance;
         cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        cls.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1)); // app/res/program.rc.in
         cls.lpszClassName = L"IllbleedGravacao";
         RegisterClassW(&cls);
         RECT rect{0, 0, kWidth, kHeight};
@@ -805,6 +806,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         cls.lpfnWndProc = windowProc;
         cls.hInstance = instance;
         cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        cls.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1)); // app/res/program.rc.in
         cls.lpszClassName = L"IllbleedRecompiled";
         RegisterClassW(&cls);
         RECT rect{0, 0, kWidth, kHeight};

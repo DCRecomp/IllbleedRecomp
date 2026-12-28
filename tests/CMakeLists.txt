@@ -86,6 +86,18 @@ if(WIN32)
     add_executable(ib_install_package_tests unit/install_package.cpp)
     target_link_libraries(ib_install_package_tests PRIVATE ib_builder_core)
     add_test(NAME install_package COMMAND ib_install_package_tests "${CMAKE_CURRENT_BINARY_DIR}/install-package")
+    # 0.15.2: the portable compiler's download. By hand, with "--online": the real files and servers with bad certificates.
+    add_executable(ib_portable_download_tests unit/portable_download.cpp)
+    target_link_libraries(ib_portable_download_tests PRIVATE ib_builder_core ws2_32)
+    add_test(NAME portable_download COMMAND ib_portable_download_tests "${CMAKE_CURRENT_BINARY_DIR}/portable-download")
+    set_tests_properties(portable_download PROPERTIES TIMEOUT 180)
+    # What each program tells Windows about itself. The game is built only with IB_GENERATED_DIR.
+    add_executable(ib_program_identity_tests unit/program_identity.cpp)
+    target_compile_definitions(ib_program_identity_tests PRIVATE UNICODE _UNICODE NOMINMAX)
+    target_link_libraries(ib_program_identity_tests PRIVATE version)
+    add_test(NAME program_identity COMMAND ib_program_identity_tests "${IB_VERSION}" "${PROJECT_SOURCE_DIR}"
+             "$<TARGET_FILE:Illbleed-Recompiler>" "$<TARGET_FILE:ib-builder>" "$<TARGET_FILE:ib-recomp>"
+             "$<$<BOOL:${IB_GENERATED_DIR}>:$<TARGET_FILE:Illbleed>>")
 endif()
 # IB16.3: the static search for device accesses, on an invented program.
 find_package(Python3 3.11 COMPONENTS Interpreter)

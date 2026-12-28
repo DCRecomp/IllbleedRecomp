@@ -5,7 +5,8 @@
 // Cancel, Open folder, Play and Help. Progress by translated step names;
 // failures as plain messages, with the technical detail in builder.log.
 // Keys: Enter recompiles, Esc cancels or closes, F1 opens the help.
-// Command line (tests): --idioma pt-BR|en-US, --disc FILE, --out FOLDER, --edicao original|remastered, --portatil, --auto.
+// Command line (tests): --idioma pt-BR|en-US, --disc FILE, --out FOLDER, --edicao original|remastered, --portatil, --auto,
+// --kit DIR, --recomp EXE (outside the package folder).
 #include "builder_core.hpp"
 
 #include <windows.h>
@@ -166,6 +167,7 @@ ib::builder::Step currentStep = ib::builder::Step::Validate;
 double currentShare = 0;
 ib::builder::Result finalResult;
 bool autoStart = false;
+fs::path argKit, argRecomp; // development: a kit and a translator outside the package
 
 std::wstring textOf(HWND h) {
     std::wstring s(size_t(GetWindowTextLengthW(h)) + 1, L'\0');
@@ -295,6 +297,8 @@ void startBuild() {
                                                                      : ib::builder::Request::Edition::Original;
     request.portableCompiler = SendMessageW(compiler, BM_GETCHECK, 0, 0) == BST_CHECKED;
     request.cancel = &cancelFlag;
+    request.kitDir = argKit;
+    request.recomp = argRecomp;
     auto prefs = loadPreferences();
     prefs[L"disc"] = request.disc.wstring();
     prefs[L"folder"] = request.outDir.wstring();
@@ -469,6 +473,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         else if (a == L"--disc" && i + 1 < argc) argDisc = argv[++i];
         else if (a == L"--out" && i + 1 < argc) argFolder = argv[++i];
         else if (a == L"--edicao" && i + 1 < argc) argEdition = argv[++i];
+        else if (a == L"--kit" && i + 1 < argc) argKit = argv[++i];
+        else if (a == L"--recomp" && i + 1 < argc) argRecomp = argv[++i];
         else if (a == L"--portatil") argPortable = true;
         else if (a == L"--auto") autoStart = true;
     }
@@ -484,7 +490,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
     cls.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
     cls.lpszClassName = L"IllbleedRecompiler";
-    cls.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+    cls.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1)); // app/res/program.rc.in
     RegisterClassW(&cls);
     window = CreateWindowW(cls.lpszClassName, L"Illbleed Recompiler", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                            760, 700, nullptr, nullptr, instance, nullptr);

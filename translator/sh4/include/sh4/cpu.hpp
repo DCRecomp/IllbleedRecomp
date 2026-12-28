@@ -5,7 +5,7 @@
 // Fontes dos fatos de estado e semantica (duas evidencias independentes):
 //   1. manual Renesas SH-4 (via oraculo SLEIGH SuperH4 lido integralmente:
 //      layout de bits, formulas, guardas);
-//   2. referencia MIT C:\Source\recomp-BStinger (runtime/cpu/sh4_ops.h,
+//   2. referencia MIT recomp-BStinger (runtime/cpu/sh4_ops.h,
 //      sh4_context.cpp) - so leitura, sem copia de codigo.
 //
 // Divergencias SLEIGH-vs-manual implementadas pelo MANUAL e registradas no

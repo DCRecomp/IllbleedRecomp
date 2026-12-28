@@ -1,18 +1,20 @@
 # Builder (IB06): disc -> recompiled C++ -> native Illbleed.exe on the user's machine.
 if(WIN32)
-    add_library(ib_builder_core STATIC builder_core.cpp install_package.cpp portable_compiler.cpp "${PROJECT_SOURCE_DIR}/tools/extractor/util/hash.cpp")
+    add_library(ib_builder_core STATIC builder_core.cpp install_package.cpp portable_compiler.cpp https_download.cpp "${PROJECT_SOURCE_DIR}/tools/extractor/util/hash.cpp")
     target_include_directories(ib_builder_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
                                PRIVATE "${PROJECT_SOURCE_DIR}/tools/extractor")
-    target_link_libraries(ib_builder_core PUBLIC ib_system ib_legacy_disc ib_native_files PRIVATE urlmon)
-    file(TO_CMAKE_PATH "${PROJECT_SOURCE_DIR}" _ib_source)
-    target_compile_definitions(ib_builder_core PRIVATE UNICODE _UNICODE NOMINMAX
-        IB_SOURCE_DIR="${_ib_source}" IB_RECOMP_PATH="$<TARGET_FILE:ib-recomp>")
-    add_dependencies(ib_builder_core ib-recomp)
+    target_link_libraries(ib_builder_core PUBLIC ib_system ib_legacy_disc ib_native_files PRIVATE winhttp)
+    target_compile_definitions(ib_builder_core PRIVATE UNICODE _UNICODE NOMINMAX)
     add_executable(ib-builder main_cli.cpp)
     target_link_libraries(ib-builder PRIVATE ib_builder_core)
+    add_dependencies(ib-builder ib-recomp)
+    ib_windows_program(ib-builder "Illbleed Recompiler (command line)")
     add_executable(Illbleed-Recompiler WIN32 main_gui.cpp)
     target_compile_definitions(Illbleed-Recompiler PRIVATE UNICODE _UNICODE NOMINMAX)
     target_link_libraries(Illbleed-Recompiler PRIVATE ib_builder_core comctl32 ole32 shell32)
+    add_dependencies(Illbleed-Recompiler ib-recomp)
+    ib_windows_program(Illbleed-Recompiler "Illbleed Recompiler")
+    ib_windows_protections(ib_builder_core ib-builder Illbleed-Recompiler)
 endif()
 
 set(IB_STANDALONE_INPUT "" CACHE FILEPATH "Programa SH-4 binário para o Builder")
