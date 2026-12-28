@@ -22,6 +22,7 @@
 #include "ib/input_map.hpp"
 #include "ib/game_settings.hpp"
 #include "ib/options_line.hpp"
+#include "ib/play_log.hpp"
 #include "ib/texture_packs.hpp"
 #include "ib/picture_area.hpp"
 #include "ib/save_store.hpp"
@@ -697,6 +698,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         ib::app::BugRecorder recorder(dir, portuguese);
         struct Unset { ~Unset() { bugs = nullptr; } } unset;
         bugs = &recorder;
+        // The log of this session; the one of the session before it stays beside it (a player often opens the game
+        // again before sending the log). A second copy of the game adds to the log that the first one has open.
+        std::error_code logError;
+        const fs::path logs = dir / "logs";
+        fs::create_directories(logs, logError);
+        const bool alone = ib::native::keepPreviousLog(logs / "illbleed.log", logs / "illbleed-anterior.log");
+        std::ofstream diag(logs / "illbleed.log", alone ? std::ios::trunc : std::ios::app);
+        if (diag) diag << "Illbleed Recompiled " << IB_VERSION_TEXT << "\ncompilador: " << ib::native::compilerText() << std::endl;
+        recorder.setLog([&diag](const std::string& text) {
+            std::string row = text;
+            for (char& c : row) if (c == '\n' || c == '\r') c = ' ';
+            if (diag) diag << "aviso: " << row << std::endl;
+        });
         // Saves (IB11): console flash and the memory card in slot A1, each as a
         // versioned container with the previous generation kept as a backup.
         // A raw flash.bin from earlier installations is migrated.
@@ -727,12 +741,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         in.clock = &powerOn; // the only time the console takes from the computer
         compiledCode(in);
         bool useVulkan = false;
+        // Set when the software model draws although the settings ask for the card.
+        auto drawingProblem = ib::native::VulkanProblem::None;
+        const bool vulkanAsked = settings.vulkan && args.find(L"--software") == std::wstring::npos;
 #ifdef IB_HAS_VULKAN
         // Declared before the machine: a render in flight still uses it.
         // Renderer (IB13): Vulkan when a Vulkan 1.3 GPU is present, the software model otherwise
         // and for any frame Vulkan cannot render.
         ib::native::render::VulkanBackend vulkan;
-        if (settings.vulkan && args.find(L"--software") == std::wstring::npos && vulkan.available()) useVulkan = true;
+        if (vulkanAsked) {
+            useVulkan = vulkan.available();
+            if (!useVulkan) {
+                drawingProblem = vulkan.problem();
+                recorder.error(std::string("desenho por software, o jogo pode ficar lento: ") + ib::native::problemText(drawingProblem).log);
+            }
+        }
 #endif
         ib::native::OptionsLine optionsLine; // before the machine for the same reason
         const auto texturePacks = ib::native::render::TexturePacks::discover(dir / "mods");
@@ -753,10 +776,24 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         };
         uint64_t softwareFrames = 0; // frames Vulkan could not draw
         bool simplifiedNoted = false;
+        double cardSeconds = 0, copySeconds = 0; // read here, when no picture is being drawn
+        ib::native::SoftwareFall fall;
+        ib::native::DisplayPace pace;
+        bool startNotice = false; // the text of the opening is still the one on the screen
         m.bus.onRender = [&](const ib::pvr::RenderStats& stats) {
             if (stats.fallbacks) optionsLine.shown(false); // the software picture has no added line
-            if (stats.fallbacks && !softwareFrames++) recorder.error("o Vulkan nao desenhou um quadro; usado o desenho por software");
 #ifdef IB_HAS_VULKAN
+            if (stats.fallbacks && !softwareFrames++)
+                recorder.error(std::string("o Vulkan nao desenhou um quadro; usado o desenho por software: ") +
+                               ib::native::problemText(vulkan.problem()).log);
+            if (fall.add(stats.fallbacks != 0)) {
+                drawingProblem = vulkan.problem();
+                recorder.error("o desenho continua por software, o jogo pode ficar lento");
+                startNotice = false;
+                recorder.notice(ib::native::softwareNotice(drawingProblem, portuguese), 12);
+            }
+            cardSeconds = vulkan.cardSeconds();
+            copySeconds = vulkan.copySeconds();
             if (!simplifiedNoted && vulkan.simplified()) {
                 simplifiedNoted = true;
                 recorder.error("a placa de video nao aguentou a qualidade escolhida; quadro desenhado sem as melhorias");
@@ -823,7 +860,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 presenter = vulkanWindow.get();
                 presenter->setVsync(settings.vsync);
                 presenter->setSmooth(settings.smooth);
-            } else recorder.error("a janela nao abriu com o Vulkan; usado o GDI");
+            } else recorder.error("a janela nao abriu com o Vulkan; usado o GDI: " + vulkanWindow->problem());
         }
 #endif
         recorder.attach(window, instance);
@@ -832,22 +869,30 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         if (windowHeight != kHeight || wideWindow) resizeWindowed(window, windowHeight);
         if (settings.window != windowMode) applyWindowMode(window, settings.window, windowHeight);
         controls.zones.stick = float(settings.deadZone) / 100.f;
-        recorder.notice(portuguese ? L"Esc, F10 ou botão Back do controle: configurações" : L"Esc, F10 or the gamepad's Back button: settings", 6);
-        bool startNotice = true; // that text is still the one on the screen
+        const std::wstring keysNotice = portuguese ? L"Esc, F10 ou botão Back do controle: configurações" : L"Esc, F10 or the gamepad's Back button: settings";
+        if (drawingProblem == ib::native::VulkanProblem::None) recorder.notice(keysNotice, 6);
+        else recorder.notice(ib::native::softwareNotice(drawingProblem, portuguese) + L"\n" + keysNotice, 15);
+        startNotice = true;
 
         using clock = std::chrono::steady_clock;
         const auto field = std::chrono::nanoseconds(16683350); // 59.94 Hz
         auto deadline = clock::now();
-        std::error_code logError;
-        fs::create_directories(dir / "logs", logError);
-        std::ofstream diag(dir / "logs" / "illbleed.log", std::ios::trunc);
         auto diagStart = clock::now();
-        uint64_t diagFields = m.bus.fields, diagSamples = m.aica.samples;
+        uint64_t diagFields = m.bus.fields, diagSamples = m.aica.samples, diagTurns = 0;
+        double diagWait = 0;
         // Settings menu (Esc, F1, F10 or the gamepad's Back button).
         ib::app::SettingsMenu menu(settings, controls.map, portuguese);
         ib::native::InputSnapshot lastPad;
+        const auto settingsText = [&settings] { // one line, for the log and the report
+            std::istringstream file(settings.text());
+            std::string options;
+            for (std::string row; std::getline(file, row);)
+                if (!row.empty() && row[0] != '#' && row[0] != '[') options += (options.empty() ? "" : ", ") + row;
+            return options;
+        };
         auto applySettings = [&] {
             settings.save(settingsFile);
+            if (diag) diag << "configuracoes: " << settingsText() << std::endl;
             useQuality(m.bus, settings);
             m.bus.renderSide = sideOf(settings);
             const bool wasWide = wideWindow;
@@ -881,6 +926,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             c.renderWaitSeconds = m.bus.renderWaitSeconds;
             c.renderSeconds = m.bus.renderSeconds;
             c.soundSeconds = m.bus.soundSeconds;
+            c.cardSeconds = cardSeconds;
+            c.copySeconds = copySeconds;
 #ifdef IB_HAS_SDL3
             c.underruns = sound.underruns;
             c.dropped = sound.framesDropped;
@@ -889,22 +936,25 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             c.pad = lastPoll;
             return c;
         };
-        recorder.setDetails([&] {
+        const auto details = [&] {
             ib::native::ReportLines d;
             d.push_back({"versao", std::string("Illbleed Recompiled ") + IB_VERSION_TEXT});
+            d.push_back({"compilador", ib::native::compilerText()});
             std::string drawing = "software", shown = "GDI";
 #ifdef IB_HAS_VULKAN
             if (useVulkan) drawing = "Vulkan (" + vulkan.device() + ")";
-            if (presenter) shown = "Vulkan (" + presenter->device() + ")";
+            if (presenter)
+                shown = "Vulkan (" + presenter->device() + "), " + presenter->mode() + ", refeita " + std::to_string(presenter->rebuilds()) + " vezes, " +
+                        std::to_string(pace.skipped()) + " quadros sem mostrar para nao atrasar";
+            else if (vulkanWindow) shown += ", o Vulkan falhou: " + vulkanWindow->problem();
 #endif
             d.push_back({"desenho em uso", drawing + ", quadros refeitos por software: " + std::to_string(softwareFrames)});
+            if (drawingProblem != ib::native::VulkanProblem::None)
+                d.push_back({"motivo do desenho por software", ib::native::problemText(drawingProblem).log});
+            else if (!vulkanAsked) d.push_back({"motivo do desenho por software", "escolhido"});
             d.push_back({"exibicao em uso", shown});
             d.push_back({"janela", std::to_string(area.right) + "x" + std::to_string(area.bottom)});
-            std::istringstream file(settings.text());
-            std::string options;
-            for (std::string row; std::getline(file, row);)
-                if (!row.empty() && row[0] != '#' && row[0] != '[') options += (options.empty() ? "" : ", ") + row;
-            d.push_back({"configuracoes", options});
+            d.push_back({"configuracoes", settingsText()});
 #ifdef IB_HAS_SDL3
             d.push_back({"saida de som", sound.available() ? "aberta" : "indisponivel"});
 #endif
@@ -913,7 +963,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                           static_cast<unsigned long long>(m.bus.renders), m.state.pc);
             d.push_back({"onde o jogo esta", place});
             return d;
-        });
+        };
+        recorder.setDetails(details);
         auto openMenu = [&] {
             ib::app::SettingsMenu::Support support;
             support.vulkanRender = useVulkan;
@@ -1003,7 +1054,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             if (presenter && presenter->present(rgba.empty() ? nullptr : rgba.data(), uint32_t(rgba.empty() ? 0 : w),
                                                 uint32_t(rgba.empty() ? 0 : h), 0, screenWide))
                 return;
-            if (presenter) recorder.error("a exibicao pelo Vulkan falhou; usado o GDI");
+            if (presenter) recorder.error("a exibicao pelo Vulkan falhou; usado o GDI: " + presenter->problem());
             presenter = nullptr;
 #endif
             if (!rgba.empty()) {
@@ -1018,6 +1069,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             }
             InvalidateRect(window, nullptr, FALSE);
         };
+        // The start of the log: what the game runs with. The lines of the F5 report, without the place in the game.
+        if (diag) {
+            counters();
+            for (const auto& [name, value] : details())
+                if (name != "versao" && name != "compilador" && name != "onde o jogo esta" && name != "exibicao em uso") diag << name << ": " << value << '\n';
+            for (const auto& [name, value] : ib::app::systemInfo()) diag << name << ": " << value << '\n';
+            diag.flush();
+        }
+        std::string displayLogged; // how the pictures reach the monitor, when it changes
         size_t outsideLogged = 0;
         auto ended = ib::port::SessionEnd::Closed;
         // The recording ends before the saves are written: they never have what it does not know.
@@ -1082,6 +1142,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 recorder.error(text);
             }
             const auto produced = std::chrono::nanoseconds(int64_t((m.aica.samples - samplesBefore) * 1000000000ull / 44100));
+            const auto period = produced.count() > 0 ? produced : std::chrono::duration_cast<std::chrono::nanoseconds>(field);
             // Write the card once the game has stopped writing for a second.
             if (cardSaver.field(card)) {
                 if (session) {
@@ -1091,15 +1152,30 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 if (!cardStore.save(card.flash)) card.dirty = false;
             }
 #ifdef IB_HAS_VULKAN
-            const bool shown = presenter && presenter->present(frameRgba.empty() ? nullptr : frameRgba.data(),
-                                                               uint32_t(frameRgba.empty() ? 0 : screenWidth),
-                                                               uint32_t(frameRgba.empty() ? 0 : screenHeight), frameContent, screenWide);
-            if (!shown && presenter) recorder.error("a exibicao pelo Vulkan falhou; usado o GDI");
+            bool shown = presenter != nullptr;
+            if (presenter && pace.show(deadline + period - clock::now())) {
+                const double waitBefore = presenter->waitSeconds();
+                shown = presenter->present(frameRgba.empty() ? nullptr : frameRgba.data(), uint32_t(frameRgba.empty() ? 0 : screenWidth),
+                                           uint32_t(frameRgba.empty() ? 0 : screenHeight), frameContent, screenWide);
+                pace.waited(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::duration<double>(presenter->waitSeconds() - waitBefore)));
+            }
+            if (!shown && presenter) recorder.error("a exibicao pelo Vulkan falhou; usado o GDI: " + presenter->problem());
             if (!shown) { presenter = nullptr; InvalidateRect(window, nullptr, FALSE); }
 #else
             InvalidateRect(window, nullptr, FALSE);
 #endif
-            // Diagnostics (logs\illbleed.log): emulated fields and audio per real second.
+            // Diagnostics (logs\illbleed.log): how the picture is shown, when that changes, and every 5 seconds the
+            // emulated fields, the sound and the pictures per real second, and where the time went.
+            std::string display = "GDI";
+#ifdef IB_HAS_VULKAN
+            if (presenter) display = "Vulkan (" + presenter->device() + "), " + presenter->mode();
+#endif
+            if (display != displayLogged) {
+                displayLogged = display;
+                if (diag) diag << "exibicao em uso: " << display << std::endl;
+            }
+            ++diagTurns;
             if (const auto now = clock::now(); now - diagStart >= std::chrono::seconds(5)) {
                 const double seconds = std::chrono::duration<double>(now - diagStart).count();
 #ifdef IB_HAS_SDL3
@@ -1111,12 +1187,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                     diag << "fields_per_s=" << double(m.bus.fields - diagFields) / seconds
                          << " samples_per_s=" << double(m.aica.samples - diagSamples) / seconds
                          << " audio_queued=" << queued << " audio_dropped=" << dropped << " underruns=" << underruns
+                         << recorder.period(seconds) << " drawing=" << (useVulkan ? "vulkan" : "software") << " software_pictures=" << softwareFrames
+#ifdef IB_HAS_VULKAN
+                         << " display_wait_ms=" << (presenter && diagTurns ? (presenter->waitSeconds() - diagWait) * 1000 / double(diagTurns) : 0.0)
+                         << " display_rebuilds=" << (presenter ? presenter->rebuilds() : 0) << " display_skipped=" << pace.skipped()
+#endif
                          << std::endl;
+#ifdef IB_HAS_VULKAN
+                if (presenter) diagWait = presenter->waitSeconds();
+#endif
+                diagTurns = 0;
                 diagStart = now;
                 diagFields = m.bus.fields;
                 diagSamples = m.aica.samples;
             }
-            deadline += produced.count() > 0 ? produced : std::chrono::duration_cast<std::chrono::nanoseconds>(field);
+            deadline += period;
             recorder.presented();
             const auto now = clock::now(), wanted = deadline;
             if (deadline > now) std::this_thread::sleep_until(deadline);

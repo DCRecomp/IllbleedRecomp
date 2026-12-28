@@ -83,7 +83,7 @@ std::string DiagnosticRecording::report(const ReportLines& context) const {
 
     std::vector<int64_t> work;
     Parts all, slow;
-    int64_t total = 0, elapsed = 0, late = 0, worstOversleep = 0;
+    int64_t total = 0, elapsed = 0, late = 0, worstOversleep = 0, drawing = 0, card = 0, copy = 0;
     uint64_t over1 = 0, over2 = 0, over3 = 0, underruns = 0, dropped = 0, renders = 0;
     float lowestQueue = captured_.front().audioQueueMs;
     for (const auto& s : captured_) {
@@ -100,6 +100,9 @@ std::string DiagnosticRecording::report(const ReportLines& context) const {
         underruns += s.underruns;
         dropped += s.droppedFrames;
         renders += s.renders;
+        drawing += s.renderUs;
+        card += s.cardUs;
+        copy += s.copyUs;
         lowestQueue = std::min(lowestQueue, s.audioQueueMs);
     }
     std::sort(work.begin(), work.end());
@@ -114,6 +117,9 @@ std::string DiagnosticRecording::report(const ReportLines& context) const {
     out += "campos acima de 1x / 2x / 3x do limite: " + std::to_string(over1) + " / " + std::to_string(over2) + " / " +
            std::to_string(over3) + '\n';
     out += "tempo em todos os campos: " + all.text() + '\n';
+    if (const auto n = int64_t(renders))
+        out += "desenho de um quadro, ao lado do jogo (ms): " + ms(drawing / n) + ", dos quais placa de video " + ms(card / n) +
+               ", copia da imagem " + ms(copy / n) + '\n';
     if (over1) out += "tempo nos campos lentos: " + slow.text() + '\n';
     out += "esperas que passaram da hora em mais de 2 ms: " + std::to_string(late) + " (maior: " + ms(worstOversleep) + " ms)\n";
     std::snprintf(line, sizeof line, "som: %llu faltas, %llu amostras descartadas, menor fila %.0f ms\n",

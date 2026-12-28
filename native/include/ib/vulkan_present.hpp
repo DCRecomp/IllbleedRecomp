@@ -36,6 +36,14 @@ public:
     // Fill the window instead of keeping the shape of the picture.
     void setStretch(bool on);
 
+    // For the log: how the pictures reach the monitor now ("mailbox", "immediate" or "fifo"; "none" before the first
+    // one), at what size, how many times that was made again, and the time spent waiting for the card and the monitor.
+    std::string mode() const;
+    uint64_t rebuilds() const;
+    double waitSeconds() const;
+    // The step that failed and the Vulkan answer, after available() or present() said no.
+    std::string problem() const;
+
 private:
     struct State;
     std::unique_ptr<State> s_;

@@ -19,6 +19,9 @@ PFN_vkCreateWin32SurfaceKHR vkCreateWin32SurfaceKHR = nullptr;
 
 namespace ib::native {
 
+static bool tooOld = false;
+bool vulkanTooOld() { return tooOld; }
+
 bool loadVulkan() {
     static std::once_flag once;
     static bool loaded = false;
@@ -43,6 +46,7 @@ bool loadVulkan() {
         all = all && vkCreateWin32SurfaceKHR != nullptr;
 #endif
         loaded = all;
+        tooOld = !all;
     });
     return loaded;
 }
