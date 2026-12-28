@@ -60,8 +60,8 @@ if(IB_ENABLE_VULKAN)
     endif()
 endif()
 
-# Diagnostic recording of the player (F5): portable core, no window code.
-add_library(ib_native_diagnostics STATIC diagnostic_recording.cpp)
+# Diagnostic recording of the player (F5) and the log of the session: portable core, no window code.
+add_library(ib_native_diagnostics STATIC diagnostic_recording.cpp play_log.cpp)
 target_include_directories(ib_native_diagnostics PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(ib_native_diagnostics PUBLIC cxx_std_20)
 target_link_libraries(ib_native_diagnostics PUBLIC ib_port)
@@ -103,6 +103,7 @@ if(IB_ENABLE_VULKAN)
         endif()
     endforeach()
     add_library(ib_native_vulkan STATIC vulkan_backend.cpp vk_loader.cpp ${_spv_headers})
+    target_link_libraries(ib_native_vulkan PUBLIC ib_native_diagnostics) # the names of the problems
     if(WIN32)
         target_sources(ib_native_vulkan PRIVATE vulkan_present.cpp) # window presentation (IB14 performance)
     endif()

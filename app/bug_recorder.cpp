@@ -235,7 +235,11 @@ port::DiscSource& BugRecorder::meter(port::DiscSource& disc) {
     return *disc_;
 }
 
-void BugRecorder::error(const std::string& text) { recording_.note(us(Clock::now()), clean(text)); }
+void BugRecorder::error(const std::string& text) {
+    const std::string shown = clean(text);
+    recording_.note(us(Clock::now()), shown);
+    if (log_) log_(shown);
+}
 
 BugRecorder::Load BugRecorder::load() {
     FILETIME idle{}, kernel{}, user{}, created{}, ended{}, ownKernel{}, ownUser{};
@@ -330,6 +334,8 @@ void BugRecorder::slept(Clock::time_point deadline, const Counters& after, const
     s.renderWaitUs = int64_t((after.renderWaitSeconds - before_.renderWaitSeconds) * 1e6);
     s.soundUs = int64_t((after.soundSeconds - before_.soundSeconds) * 1e6);
     s.renderUs = int64_t((after.renderSeconds - before_.renderSeconds) * 1e6);
+    s.cardUs = int64_t((after.cardSeconds - before_.cardSeconds) * 1e6);
+    s.copyUs = int64_t((after.copySeconds - before_.copySeconds) * 1e6);
     if (disc_) {
         s.discUs = disc_->microseconds - discUs_;
         s.sectors = uint32_t(disc_->sectors - discSectors_);
@@ -347,6 +353,7 @@ void BugRecorder::slept(Clock::time_point deadline, const Counters& after, const
     s.afterPause = std::exchange(afterPause_, false);
     s.pad = after.pad;
     recording_.add(s);
+    meter_.add(s);
     if (recording_.active()) {
         if (recording_.full()) finish(picture);
         else showProgress();

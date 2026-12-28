@@ -43,4 +43,6 @@ namespace ib::native {
 // Loads vulkan-1.dll and every function above once; false when the library or a
 // function is missing (no Vulkan driver installed).
 bool loadVulkan();
+// After loadVulkan() said false: the library is there, but it is too old.
+bool vulkanTooOld();
 }

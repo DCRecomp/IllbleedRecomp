@@ -8,6 +8,7 @@
 #include "ib/vk_loader.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <vector>
 
@@ -32,6 +33,22 @@ struct VulkanPresenter::State {
     std::vector<VkImage> images;
     bool stale = true, vsync = false, smooth = true, stretch = false, ready = false, inFlight = false;
     std::string name;
+    VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
+    uint64_t builds = 0;
+    double waitSeconds = 0;
+    std::string problem;
+
+    bool fail(const char* step, int answer) {
+        problem = std::string(step) + " (" + std::to_string(answer) + ")";
+        return false;
+    }
+    // Runs a call that can wait for the card or for the monitor.
+    template <class Call> VkResult waited(Call call) {
+        const auto began = std::chrono::steady_clock::now();
+        const VkResult r = call();
+        waitSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        return r;
+    }
     // Upload path: a host-visible buffer and the frame image it is copied into.
     VkBuffer staging = VK_NULL_HANDLE;
     VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
@@ -67,7 +84,8 @@ struct VulkanPresenter::State {
     }
 
     bool init() {
-        if (!loadVulkan()) return false; // no Vulkan driver: the window uses GDI
+        if (!loadVulkan()) return fail("driver", 0); // no Vulkan driver: the window uses GDI
+        problem = "inicio"; // the steps below only differ for who has the card at hand
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.pApplicationName = "Illbleed Recompiled";
         app.apiVersion = VK_API_VERSION_1_1;
@@ -76,11 +94,11 @@ struct VulkanPresenter::State {
         ii.pApplicationInfo = &app;
         ii.enabledExtensionCount = 2;
         ii.ppEnabledExtensionNames = extensions;
-        if (vkCreateInstance(&ii, nullptr, &instance) != VK_SUCCESS) return false;
+        if (const auto r = vkCreateInstance(&ii, nullptr, &instance); r != VK_SUCCESS) return fail("instancia", r);
         VkWin32SurfaceCreateInfoKHR si{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
         si.hinstance = module;
         si.hwnd = window;
-        if (vkCreateWin32SurfaceKHR(instance, &si, nullptr, &surface) != VK_SUCCESS) return false;
+        if (const auto r = vkCreateWin32SurfaceKHR(instance, &si, nullptr, &surface); r != VK_SUCCESS) return fail("janela", r);
         uint32_t count = 0;
         vkEnumeratePhysicalDevices(instance, &count, nullptr);
         std::vector<VkPhysicalDevice> devices(count);
@@ -108,7 +126,7 @@ struct VulkanPresenter::State {
                 if (physical) break;
             }
         }
-        if (!physical) return false;
+        if (!physical) return fail("nenhuma placa mostra nesta janela", 0);
         const float priority = 1;
         VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
         qi.queueFamilyIndex = family;
@@ -120,7 +138,7 @@ struct VulkanPresenter::State {
         di.pQueueCreateInfos = &qi;
         di.enabledExtensionCount = 1;
         di.ppEnabledExtensionNames = deviceExtensions;
-        if (vkCreateDevice(physical, &di, nullptr, &device) != VK_SUCCESS) return false;
+        if (const auto r = vkCreateDevice(physical, &di, nullptr, &device); r != VK_SUCCESS) return fail("placa", r);
         vkGetDeviceQueue(device, family, 0, &queue);
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -140,7 +158,7 @@ struct VulkanPresenter::State {
 
     void waitFrame() {
         if (!inFlight) return;
-        vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+        waited([&] { return vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX); });
         inFlight = false;
     }
 
@@ -149,7 +167,7 @@ struct VulkanPresenter::State {
         waitFrame();
         vkDeviceWaitIdle(device);
         VkSurfaceCapabilitiesKHR caps;
-        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps) != VK_SUCCESS) return false;
+        if (const auto r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps); r != VK_SUCCESS) return fail("superficie", r);
         RECT area{};
         GetClientRect(window, &area);
         VkExtent2D size = caps.currentExtent;
@@ -168,7 +186,7 @@ struct VulkanPresenter::State {
         vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &n, nullptr);
         std::vector<VkPresentModeKHR> modes(n);
         vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &n, modes.data());
-        VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
+        mode = VK_PRESENT_MODE_FIFO_KHR;
         if (!vsync) {
             for (auto m : modes) if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) mode = m;
             for (auto m : modes) if (m == VK_PRESENT_MODE_MAILBOX_KHR) mode = m;
@@ -192,7 +210,8 @@ struct VulkanPresenter::State {
         const VkResult r = vkCreateSwapchainKHR(device, &ci, nullptr, &created);
         if (swapchain) vkDestroySwapchainKHR(device, swapchain, nullptr);
         swapchain = VK_NULL_HANDLE;
-        if (r != VK_SUCCESS) return false;
+        if (r != VK_SUCCESS) return fail("imagens da janela", r);
+        ++builds;
         swapchain = created;
         format = chosen.format;
         extent = size;
@@ -294,6 +313,14 @@ void VulkanPresenter::setVsync(bool on) {
 }
 void VulkanPresenter::setSmooth(bool on) { s_->smooth = on; }
 void VulkanPresenter::setStretch(bool on) { s_->stretch = on; }
+uint64_t VulkanPresenter::rebuilds() const { return s_->builds > 1 ? s_->builds - 1 : 0; }
+double VulkanPresenter::waitSeconds() const { return s_->waitSeconds; }
+std::string VulkanPresenter::problem() const { return s_->problem; }
+std::string VulkanPresenter::mode() const {
+    if (!s_->builds) return "none";
+    const char* name = s_->mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : s_->mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo";
+    return name + (" " + std::to_string(s_->extent.width)) + "x" + std::to_string(s_->extent.height);
+}
 
 bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t height, uint64_t content, bool wide) {
     State& s = *s_;
@@ -303,7 +330,7 @@ bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t hei
     const bool blank = !rgba || !width || !height;
     if (blank) width = height = 1;
     if (blank) content = 0;
-    if (!s.ensureUpload(width, height)) return false;
+    if (!s.ensureUpload(width, height)) return s.fail("memoria para o quadro", 0);
     s.waitFrame();
     // The same picture as last time stays in `frame`: no copy, no upload.
     const bool reuse = content != 0 && content == s.frameContent;
@@ -316,9 +343,9 @@ bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t hei
     }
 
     uint32_t index = 0;
-    VkResult r = vkAcquireNextImageKHR(s.device, s.swapchain, UINT64_MAX, s.acquired, VK_NULL_HANDLE, &index);
+    VkResult r = s.waited([&] { return vkAcquireNextImageKHR(s.device, s.swapchain, UINT64_MAX, s.acquired, VK_NULL_HANDLE, &index); });
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { s.stale = true; return true; }
-    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return false;
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return s.fail("imagem livre", r);
     const VkImage target = s.images[index];
 
     VkCommandBuffer cmd = s.commands;
@@ -370,9 +397,10 @@ bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t hei
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &s.finished;
     vkResetFences(s.device, 1, &s.fence);
-    if (vkQueueSubmit(s.queue, 1, &si, s.fence) != VK_SUCCESS) {
+    r = vkQueueSubmit(s.queue, 1, &si, s.fence);
+    if (r != VK_SUCCESS) {
         s.frameContent = 0;
-        return false;
+        return s.fail("envio", r);
     }
     s.inFlight = true;
     s.frameContent = content; // `frame` now holds this picture (TRANSFER_SRC layout)
@@ -382,9 +410,9 @@ bool VulkanPresenter::present(const uint32_t* rgba, uint32_t width, uint32_t hei
     pi.swapchainCount = 1;
     pi.pSwapchains = &s.swapchain;
     pi.pImageIndices = &index;
-    r = vkQueuePresentKHR(s.queue, &pi);
+    r = s.waited([&] { return vkQueuePresentKHR(s.queue, &pi); });
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) s.stale = true;
-    else if (r != VK_SUCCESS) return false;
+    else if (r != VK_SUCCESS) return s.fail("exibicao", r);
     return true;
 }
 

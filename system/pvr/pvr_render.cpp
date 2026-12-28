@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <thread>
 #include <cstring>
@@ -15,6 +17,9 @@
 #include <mutex>
 #include <unordered_map>
 #include <utility>
+#if defined(_M_X64) || defined(__x86_64__)
+#include <emmintrin.h>
+#endif
 
 namespace ib::pvr {
 namespace {
@@ -174,64 +179,145 @@ uint32_t fetch(const Texture& t, uint32_t x, uint32_t y, const std::vector<uint8
     return texel16(tex16(vram, t.address + 2*i), t.format);
 }
 
+// The value of each colour byte.
+constexpr std::array<float, 256> kUnit = [] {
+    std::array<float, 256> t{};
+    for (int i = 0; i < 256; ++i) t[size_t(i)] = float(i) / 255.f;
+    return t;
+}();
+
 Color unpack(uint32_t argb) {
-    return {((argb>>16)&255)/255.f, ((argb>>8)&255)/255.f, (argb&255)/255.f, (argb>>24)/255.f};
+    return {kUnit[(argb>>16)&255], kUnit[(argb>>8)&255], kUnit[argb&255], kUnit[argb>>24]};
 }
 
 struct Pixel { float u, v, z; Color base, offset; };
 
+// size is a power of two.
 int wrap(int c, uint32_t size, bool clamp, bool flip) {
     const int n = int(size);
     if (clamp) return std::clamp(c, 0, n-1);
     if (flip) {
-        int m = ((c % (2*n)) + 2*n) % (2*n);
+        const int m = c & (2*n - 1);
         return m < n ? m : 2*n - 1 - m;
     }
-    return ((c % n) + n) % n;
+    return c & (n - 1);
+}
+// int(std::floor(v)), without the call to the library.
+int floorInt(float v) {
+    const int i = int(v);
+    return i == INT_MIN ? i : i - (float(i) > v);
 }
 
+// Draws a list of strips in rows of the picture. What does not change inside a triangle is worked out once, before the rows:
+// any number of threads can then draw different rows, and every pixel sees the same order.
 class Raster {
 public:
-    Raster(const RegFile& reg, const std::vector<uint8_t>& vram, uint32_t w, uint32_t h)
-        : reg_(reg), vram_(vram), w_(w), h_(h), color_(size_t(w)*h), depth_(size_t(w)*h, 0.f) {}
+    Raster(const RegFile& reg, const std::vector<uint8_t>& vram, uint32_t w, uint32_t h, Color* color, float* depth)
+        : reg_(reg), vram_(vram), w_(w), h_(h), color_(color), depth_(depth),
+          alphaRef_(float(reg(PT_ALPHA_REF) & 255)), fogRam_(unpack(reg(FOG_COL_RAM) | 0xff000000u)),
+          fogVertex_(unpack(reg(FOG_COL_VERT) | 0xff000000u)) {
+        const uint32_t d = reg(FOG_DENSITY);
+        fogDensity_ = float((d >> 8) & 255) / 128.f * std::exp2(float(int8_t(d & 255)));
+        for (uint32_t i = 0; i < fog_.size(); ++i) {
+            const uint32_t entry = reg(FOG_TABLE + 4u * i);
+            fog_[i] = {float((entry >> 8) & 255), float(entry & 255)};
+        }
+    }
 
-    // Draws the rows [rowBegin, rowEnd).
-    void draw(const Strip& s, uint32_t list, int rowBegin, int rowEnd) {
+    void add(const Strip& s, uint32_t list) {
+        Surface f;
+        f.isp = s.isp; f.tsp = s.tsp; f.list = list;
+        if (s.isp & (1u << 25)) {
+            f.levels[0] = describe(s.tsp, s.tcw, reg_);
+            if (!f.levels[0].supported) return;
+            const Texture base = f.levels[0];
+            for (unsigned l = 0; base.mip && l < base.levels; ++l) f.levels[l] = level(base, l);
+            f.codebook = (s.tcw & 0x1fffff) << 3;
+        }
+        const uint32_t cull = (s.isp >> 27) & 3;
         for (size_t i = 2; i < s.vertices.size(); ++i) {
             const Vertex* v[3] = {&s.vertices[i-2], &s.vertices[i-1], &s.vertices[i]};
             if (i & 1) std::swap(v[0], v[1]); // keep strip winding
-            triangle(s, list, *v[0], *v[1], *v[2], rowBegin, rowEnd);
+            const Vertex &a = *v[0], &b = *v[1], &c = *v[2];
+            Triangle t;
+            t.area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+            if (t.area == 0 || (cull == 2 && t.area < 0) || (cull == 3 && t.area > 0)) continue;
+            t.x0 = std::max(0, int(std::floor(std::min({a.x, b.x, c.x}))));
+            t.x1 = std::min(int(w_) - 1, int(std::ceil(std::max({a.x, b.x, c.x}))));
+            const int y0 = std::max(0, int(std::floor(std::min({a.y, b.y, c.y}))));
+            const int y1 = std::min(int(h_) - 1, int(std::ceil(std::max({a.y, b.y, c.y}))));
+            if (y0 > y1 || t.x0 > t.x1) continue;
+            t.a = &a; t.b = &b; t.c = &c;
+            t.ca = unpack(a.base); t.cb = unpack(b.base); t.cc = unpack(c.base);
+            t.oa = unpack(a.offset); t.ob = unpack(b.offset); t.oc = unpack(c.offset);
+            t.surface = uint32_t(surfaces_.size());
+            rows_.push_back({y0, y1});
+            triangles_.push_back(t);
+        }
+        surfaces_.push_back(f);
+    }
+
+    // Draws the rows [rowBegin, rowEnd) and writes them to out as RGBA8 pixels, byte order R, G, B, A.
+    void draw(int rowBegin, int rowEnd, uint32_t* out) const {
+        const size_t first = size_t(rowBegin) * w_, last = size_t(rowEnd) * w_;
+        std::fill(color_ + first, color_ + last, Color{});
+        std::fill(depth_ + first, depth_ + last, 0.f);
+        for (size_t i = 0; i < triangles_.size(); ++i) {
+            const int y0 = std::max(rowBegin, rows_[i].first), y1 = std::min(rowEnd - 1, rows_[i].second);
+            if (y0 <= y1) triangle(triangles_[i], y0, y1);
+        }
+        for (size_t i = first; i < last; ++i) {
+            const Color& c = color_[i];
+            out[i] = uint32_t(c.r * 255.f + .5f) | uint32_t(c.g * 255.f + .5f) << 8 |
+                     uint32_t(c.b * 255.f + .5f) << 16 | uint32_t(c.a * 255.f + .5f) << 24;
         }
     }
 
-    void triangle(const Strip& s, uint32_t list, const Vertex& a, const Vertex& b, const Vertex& c,
-                  int rowBegin, int rowEnd) {
-        const float area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-        const uint32_t cull = (s.isp >> 27) & 3;
-        if (area == 0 || (cull == 2 && area < 0) || (cull == 3 && area > 0)) return;
+private:
+    struct Surface {
+        uint32_t isp = 0, tsp = 0, list = 0, codebook = 0;
+        std::array<Texture, 11> levels{}; // only the first without mipmaps
+    };
+    struct Triangle {
+        const Vertex *a, *b, *c;
+        float area;
+        int x0, x1;
+        uint32_t surface;
+        Color ca, cb, cc, oa, ob, oc;
+    };
+
+    void triangle(const Triangle& t, int y0, int y1) const {
+        const Vertex &a = *t.a, &b = *t.b, &c = *t.c;
+        const Surface& s = surfaces_[t.surface];
+        const Texture& tex = s.levels[0];
+        const float area = t.area;
+        const Color &ca = t.ca, &cb = t.cb, &cc = t.cc, &oa = t.oa, &ob = t.ob, &oc = t.oc;
+        const uint32_t list = s.list, fog = (s.tsp >> 22) & 3, depthMode = s.isp >> 29;
         const bool textured = s.isp & (1u << 25), offset = s.isp & (1u << 24), gouraud = s.isp & (1u << 23);
-        Texture tex;
-        uint32_t codebook = 0;
-        if (textured) {
-            tex = describe(s.tsp, s.tcw, reg_);
-            codebook = (s.tcw & 0x1fffff) << 3;
-            if (!tex.supported) return;
-        }
-        const uint32_t fog = (s.tsp >> 22) & 3;
-        const Color fogRam = unpack(reg_(FOG_COL_RAM) | 0xff000000u), fogVertex = unpack(reg_(FOG_COL_VERT) | 0xff000000u);
-        const int x0 = std::max(0, int(std::floor(std::min({a.x, b.x, c.x}))));
-        const int x1 = std::min(int(w_) - 1, int(std::ceil(std::max({a.x, b.x, c.x}))));
-        const int y0 = std::max(rowBegin, int(std::floor(std::min({a.y, b.y, c.y}))));
-        const int y1 = std::min(rowEnd - 1, int(std::ceil(std::max({a.y, b.y, c.y}))));
-        if (y0 > y1) return;
-        const float alphaRef = float(reg_(PT_ALPHA_REF) & 255);
-        const Color ca = unpack(a.base), cb = unpack(b.base), cc = unpack(c.base);
-        const Color oa = unpack(a.offset), ob = unpack(b.offset), oc = unpack(c.offset);
-        const uint32_t depthMode = s.isp >> 29;
         const bool zwrite = !(s.isp & (1u << 26)) && list != 2;
         for (int y = y0; y <= y1; ++y) {
-            for (int x = x0; x <= x1; ++x) {
-                const float px = x + 0.5f, py = y + 0.5f;
+            const float py = y + 0.5f;
+#if defined(_M_X64) || defined(__x86_64__)
+            // The same three products for four pixels: most of the box around a triangle is outside it.
+            const float side = area < 0 ? -1.f : 1.f;
+            const __m128 ax = _mm_set1_ps(a.x), bx = _mm_set1_ps(b.x), cx = _mm_set1_ps(c.x), sign = _mm_set1_ps(side);
+            const __m128 ay = _mm_set1_ps(a.y - py), by = _mm_set1_ps(b.y - py), cy = _mm_set1_ps(c.y - py);
+            const auto outside = [&](int x) {
+                const __m128 qx = _mm_add_ps(_mm_cvtepi32_ps(_mm_setr_epi32(x, x + 1, x + 2, x + 3)), _mm_set1_ps(0.5f));
+                const __m128 dax = _mm_sub_ps(ax, qx), dbx = _mm_sub_ps(bx, qx), dcx = _mm_sub_ps(cx, qx);
+                const __m128 e0 = _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(dbx, cy), _mm_mul_ps(dcx, by)), sign);
+                const __m128 e1 = _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(dcx, ay), _mm_mul_ps(dax, cy)), sign);
+                const __m128 e2 = _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(dax, by), _mm_mul_ps(dbx, ay)), sign);
+                const __m128 zero = _mm_setzero_ps();
+                return _mm_movemask_ps(_mm_or_ps(_mm_or_ps(_mm_cmplt_ps(e0, zero), _mm_cmplt_ps(e1, zero)), _mm_cmplt_ps(e2, zero))) == 15;
+            };
+#else
+            const auto outside = [](int) { return false; };
+#endif
+            for (int x = t.x0; x <= t.x1; ++x) {
+                while (x + 3 <= t.x1 && ((x - t.x0) & 3) == 0 && outside(x)) x += 4;
+                if (x > t.x1) break;
+                const float px = x + 0.5f;
                 float w0 = (b.x - px) * (c.y - py) - (c.x - px) * (b.y - py);
                 float w1 = (c.x - px) * (a.y - py) - (a.x - px) * (c.y - py);
                 float w2 = (a.x - px) * (b.y - py) - (b.x - px) * (a.y - py);
@@ -253,7 +339,7 @@ public:
                     off = mix(oa, ob, oc, p0, p1, p2);
                 } else { base = cc; off = oc; }
                 if (!(s.tsp & (1u << 20))) base.a = 1.f;
-                if (fog == 3) { base = fogRam; base.a = fogAlpha(z); } // fog colour with table alpha
+                if (fog == 3) { base = fogRam_; base.a = fogAlpha(z); } // fog colour with table alpha
                 Color out = base;
                 if (textured) {
                     const float u = p0 * a.u + p1 * b.u + p2 * c.u, v = p0 * a.v + p1 * b.v + p2 * c.v;
@@ -275,20 +361,20 @@ public:
                         const float sy = std::hypot((uy - u) * tex.width, (vy - v) * tex.height);
                         lod = std::log2(std::max({sx, sy, 1e-6f})) - 1.5f; // reference sampler bias
                     }
-                    Color t = sample(tex, codebook, s.tsp, u, v, lod);
-                    if (s.tsp & (1u << 19)) t.a = 1.f;
+                    Color texel = sample(s, u, v, lod);
+                    if (s.tsp & (1u << 19)) texel.a = 1.f;
                     switch ((s.tsp >> 6) & 3) {
-                    case 0: out = t; break;
-                    case 1: out = {t.r*base.r, t.g*base.g, t.b*base.b, t.a}; break;
-                    case 2: out = {t.r*t.a + base.r*(1-t.a), t.g*t.a + base.g*(1-t.a), t.b*t.a + base.b*(1-t.a), base.a}; break;
-                    default: out = {t.r*base.r, t.g*base.g, t.b*base.b, t.a*base.a}; break;
+                    case 0: out = texel; break;
+                    case 1: out = {texel.r*base.r, texel.g*base.g, texel.b*base.b, texel.a}; break;
+                    case 2: out = {texel.r*texel.a + base.r*(1-texel.a), texel.g*texel.a + base.g*(1-texel.a), texel.b*texel.a + base.b*(1-texel.a), base.a}; break;
+                    default: out = {texel.r*base.r, texel.g*base.g, texel.b*base.b, texel.a*base.a}; break;
                     }
                     if (offset) { out.r += off.r; out.g += off.g; out.b += off.b; }
                 }
                 out.r = std::min(out.r, 1.f); out.g = std::min(out.g, 1.f); out.b = std::min(out.b, 1.f);
-                if (fog == 0) out = towards(out, fogRam, fogAlpha(z));
-                else if (fog == 1 && offset) out = towards(out, fogVertex, off.a);
-                if (list == 4 && out.a * 255.f < alphaRef) continue;
+                if (fog == 0) out = towards(out, fogRam_, fogAlpha(z));
+                else if (fog == 1 && offset) out = towards(out, fogVertex_, off.a);
+                if (list == 4 && out.a * 255.f < alphaRef_) continue;
                 Color& dst = color_[size_t(y)*w_ + x];
                 if (list == 2) out = blend(s.tsp, out, dst);
                 dst = quantize(out);
@@ -297,24 +383,18 @@ public:
         }
     }
 
-    // RGBA8 pixels, byte order R, G, B, A.
-    std::vector<uint32_t> rgba() const {
-        std::vector<uint32_t> out(color_.size());
-        for (size_t i = 0; i < color_.size(); ++i) {
-            const Color& c = color_[i];
-            out[i] = uint32_t(c.r * 255.f + .5f) | uint32_t(c.g * 255.f + .5f) << 8 |
-                     uint32_t(c.b * 255.f + .5f) << 16 | uint32_t(c.a * 255.f + .5f) << 24;
-        }
-        return out;
-    }
-
-    std::vector<Color> color_;
-    std::vector<float> depth_;
-
-private:
     const RegFile& reg_;
     const std::vector<uint8_t>& vram_;
     uint32_t w_, h_;
+    Color* color_;
+    float* depth_;
+    float alphaRef_;
+    Color fogRam_, fogVertex_;
+    float fogDensity_ = 0;
+    std::array<std::pair<float, float>, 128> fog_{};
+    std::vector<Surface> surfaces_;
+    std::vector<Triangle> triangles_;
+    std::vector<std::pair<int, int>> rows_; // first and last of each triangle
 
     static Color mix(const Color& a, const Color& b, const Color& c, float p0, float p1, float p2) {
         return {a.r*p0 + b.r*p1 + c.r*p2, a.g*p0 + b.g*p1 + c.g*p2, a.b*p0 + b.b*p1 + c.b*p2, a.a*p0 + b.a*p1 + c.a*p2};
@@ -325,18 +405,31 @@ private:
     // Table fog: the reference indexes FOG_TABLE by a float-like encoding of
     // FOG_DENSITY x 1/w and interpolates the two bytes of the entry.
     float fogAlpha(float z) const {
-        const uint32_t d = reg_(FOG_DENSITY);
-        const float density = float((d >> 8) & 255) / 128.f * std::exp2(float(int8_t(d & 255)));
-        const float v = std::clamp(density * z, 1.f, 255.9999f);
-        const float e = std::floor(std::log2(v));
-        const float m = v * 16.f / std::exp2(e) - 16.f;
-        const int index = std::clamp(int(std::floor(m) + e * 16.f), 0, 127);
-        const float f = m - std::floor(m);
-        const uint32_t entry = reg_(FOG_TABLE + 4u * uint32_t(index));
-        return (float((entry >> 8) & 255) * (1 - f) + float(entry & 255) * f) / 255.f;
+        const float v = std::clamp(fogDensity_ * z, 1.f, 255.9999f);
+        const auto [e, scale] = exponent(v);
+        const float m = v * 16.f / scale - 16.f;
+        const float whole = float(floorInt(m));
+        const int index = std::clamp(int(whole + e * 16.f), 0, 127);
+        const float f = m - whole;
+        const auto [near, far] = fog_[size_t(index)];
+        return (near * (1 - f) + far * f) / 255.f;
     }
+    // floor(log2(v)) and its power of two. The exponent of the number is the answer, except just below a power of two,
+    // where the rounding of log2 can give the next one.
+    static std::pair<float, float> exponent(float v) {
+        const uint32_t bits = std::bit_cast<uint32_t>(v);
+        if ((bits & 0x7fffff) < 0x7fff00 && v >= 1.f) return {float(int(bits >> 23) - 127), std::bit_cast<float>(bits & 0xff800000u)};
+        const float e = std::floor(std::log2(v));
+        return {e, std::exp2(e)};
+    }
+    // The nearest of the 256 values of a colour byte, halves up.
     static Color quantize(Color c) {
-        auto q = [](float v) { return std::round(std::clamp(v, 0.f, 1.f) * 255.f) / 255.f; };
+        auto q = [](float v) {
+            v = std::clamp(v, 0.f, 1.f) * 255.f;
+            if (v != v) return v;
+            const int i = int(v);
+            return kUnit[size_t(i + (v - float(i) >= .5f))];
+        };
         return {q(c.r), q(c.g), q(c.b), q(c.a)};
     }
     static bool depthPass(uint32_t mode, float z, float stored) {
@@ -369,16 +462,16 @@ private:
         return {std::min(1.f, src.r*sf.r + dst.r*df.r), std::min(1.f, src.g*sf.g + dst.g*df.g),
                 std::min(1.f, src.b*sf.b + dst.b*df.b), std::min(1.f, src.a*sf.a + dst.a*df.a)};
     }
-    Color texel(const Texture& t, uint32_t codebook, uint32_t tsp, int x, int y) {
+    Color texel(const Texture& t, uint32_t codebook, uint32_t tsp, int x, int y) const {
         x = wrap(x, t.width, tsp & (1u << 16), tsp & (1u << 18));
         y = wrap(y, t.height, tsp & (1u << 15), tsp & (1u << 17));
         return unpack(fetch(t, uint32_t(x), uint32_t(y), vram_, reg_, codebook));
     }
-    Color sampleLevel(const Texture& t, uint32_t codebook, uint32_t tsp, float u, float v, bool linear) {
+    Color sampleLevel(const Texture& t, uint32_t codebook, uint32_t tsp, float u, float v, bool linear) const {
         const float fu = u * t.width, fv = v * t.height;
-        if (!linear) return texel(t, codebook, tsp, int(std::floor(fu)), int(std::floor(fv)));
+        if (!linear) return texel(t, codebook, tsp, floorInt(fu), floorInt(fv));
         const float su = fu - .5f, sv = fv - .5f;
-        const int iu = int(std::floor(su)), iv = int(std::floor(sv));
+        const int iu = floorInt(su), iv = floorInt(sv);
         const float du = su - iu, dv = sv - iv;
         const Color c00 = texel(t, codebook, tsp, iu, iv), c10 = texel(t, codebook, tsp, iu+1, iv);
         const Color c01 = texel(t, codebook, tsp, iu, iv+1), c11 = texel(t, codebook, tsp, iu+1, iv+1);
@@ -389,15 +482,16 @@ private:
     }
     // Point filter: nearest texel of the nearest level. Bilinear and
     // trilinear modes: linear within and between levels, as the reference sampler.
-    Color sample(const Texture& t, uint32_t codebook, uint32_t tsp, float u, float v, float lod) {
-        const bool linear = ((tsp >> 13) & 3) != 0;
-        if (!t.mip) return sampleLevel(t, codebook, tsp, u, v, linear);
+    Color sample(const Surface& s, float u, float v, float lod) const {
+        const Texture& t = s.levels[0];
+        const bool linear = ((s.tsp >> 13) & 3) != 0;
+        if (!t.mip) return sampleLevel(t, s.codebook, s.tsp, u, v, linear);
         lod = std::clamp(lod, 0.f, float(t.levels - 1));
-        if (!linear) return sampleLevel(level(t, unsigned(lod + .5f)), codebook, tsp, u, v, false);
+        if (!linear) return sampleLevel(s.levels[unsigned(lod + .5f)], s.codebook, s.tsp, u, v, false);
         const unsigned l0 = unsigned(lod), l1 = std::min(l0 + 1, t.levels - 1);
-        const Color c0 = sampleLevel(level(t, l0), codebook, tsp, u, v, true);
+        const Color c0 = sampleLevel(s.levels[l0], s.codebook, s.tsp, u, v, true);
         if (l1 == l0) return c0;
-        return lerp(c0, sampleLevel(level(t, l1), codebook, tsp, u, v, true), lod - float(l0));
+        return lerp(c0, sampleLevel(s.levels[l1], s.codebook, s.tsp, u, v, true), lod - float(l0));
     }
 };
 
@@ -618,19 +712,27 @@ void frameSize(const RegFile& reg, RenderStats& stats) {
 }
 
 std::vector<uint32_t> rasterize(const DrawOrder& order, const RegFile& reg, const std::vector<uint8_t>& vram, const RenderStats& stats) {
-    Raster raster(reg, vram, stats.width, stats.height);
-    // Bands of rows are independent: every pixel sees the same draw order.
-    const unsigned bands = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
-    const int rows = int(stats.height), step = (rows + int(bands) - 1) / int(bands);
-    auto work = [&](unsigned band) {
-        const int begin = int(band) * step, end = std::min(rows, begin + step);
-        for (const auto& [strip, pass] : order) raster.draw(*strip, pass, begin, end);
+    // Kept from one picture to the next: new memory for each one costs more than cleaning it.
+    thread_local std::vector<Color> color;
+    thread_local std::vector<float> depth;
+    const size_t pixels = size_t(stats.width) * stats.height;
+    if (color.size() < pixels) { color.resize(pixels); depth.resize(pixels); }
+    Raster raster(reg, vram, stats.width, stats.height, color.data(), depth.data());
+    for (const auto& [strip, pass] : order) raster.add(*strip, pass);
+    std::vector<uint32_t> out(pixels);
+    // Each thread takes the next rows when it ends its own: the pictures have most of the work in a part of the height.
+    constexpr int kRows = 8;
+    const int rows = int(stats.height);
+    std::atomic<int> next = 0;
+    const auto work = [&] {
+        for (int begin; (begin = next.fetch_add(kRows)) < rows;) raster.draw(begin, std::min(rows, begin + kRows), out.data());
     };
+    const unsigned count = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
     std::vector<std::thread> threads;
-    for (unsigned b = 1; b < bands; ++b) threads.emplace_back(work, b);
-    work(0);
+    for (unsigned b = 1; b < count; ++b) threads.emplace_back(work);
+    work();
     for (auto& t : threads) t.join();
-    return raster.rgba();
+    return out;
 }
 
 // Decoded textures kept across frames, by the identity of their content.

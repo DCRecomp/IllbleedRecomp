@@ -169,6 +169,11 @@ if(TARGET ib_game_image)
                  COMMAND ib15_rate check "${PROJECT_SOURCE_DIR}/config/ib15_route_park_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}" 48 27 60)
         set_tests_properties(ib15_park_rate PROPERTIES TIMEOUT 900 ENVIRONMENT "IB_COMPILED=1"
                              PASS_REGULAR_EXPRESSION "rate ok")
+        # The loop in which the game waits for a field: counting its passes gives the same machine as running them.
+        add_test(NAME ib15_flag_wait
+                 COMMAND ib15_rate waits "${PROJECT_SOURCE_DIR}/config/ib15_route_park_us.txt" "${IB_US_GDI}" "${IB_US_FLASH}" 48)
+        set_tests_properties(ib15_flag_wait PROPERTIES TIMEOUT 900 PROCESSORS 2 ENVIRONMENT "IB_COMPILED=1"
+                             PASS_REGULAR_EXPRESSION "waits ok")
     endif()
 endif()
 # Internal resolution: the window gets the large picture of the buffer on the screen.
