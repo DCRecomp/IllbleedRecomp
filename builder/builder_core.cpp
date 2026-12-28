@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "builder_core.hpp"
+#include "install_package.hpp"
 #include "portable_compiler.hpp"
 
 #include <regex>
@@ -13,7 +14,6 @@
 
 #include <windows.h>
 
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -356,6 +356,7 @@ Result build(const Request& input, const Callbacks& cb) {
         if (ext != L".gdi" && ext != L".chd") throw Failure("unsupported disc format (use .gdi or .chd)");
         fs::create_directories(work);
         logFile.open(work / L"builder.log", std::ios::app);
+        recoverInstallation(out / L"Illbleed", log);
         const fs::path kit = req.kitDir.empty() ? (fs::exists(exeDir() / L"kit" / L"CMakeLists.txt")
                                                        ? exeDir() / L"kit" : fs::path(widen(IB_SOURCE_DIR)))
                                                 : req.kitDir;
@@ -530,6 +531,8 @@ Result build(const Request& input, const Callbacks& cb) {
             const auto chosen = installationFor(req, out / L"Illbleed");
             std::ofstream place(stage / L"instalacao.toml", std::ios::trunc);
             place << chosen.text();
+            place.close();
+            if (!place) throw Failure("cannot write " + text(stage / L"instalacao.toml"));
             log(std::string("edition: ") + (chosen.edition == native::Edition::Remastered ? "remastered" : "original"));
         }
 
@@ -541,26 +544,7 @@ Result build(const Request& input, const Callbacks& cb) {
 
         step(Step::Install);
         const fs::path dest = out / L"Illbleed";
-        if (fs::exists(dest / L"save")) fs::copy(dest / L"save", stage / L"save", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-        // The player's settings stay.
-        for (const std::wstring name : {L"controles.txt", L"configuracoes.toml"}) {
-            if (!fs::exists(dest / name)) continue;
-            fs::copy_file(dest / name, stage / name, fs::copy_options::overwrite_existing);
-        }
-        const fs::path old = out / (L"Illbleed.old-" + std::to_wstring(std::chrono::system_clock::now().time_since_epoch().count()));
-        if (fs::exists(dest)) {
-            if (!fs::exists(dest / L"Illbleed.exe")) throw Failure("refusing to replace " + text(dest) + ": not a game installation");
-            fs::rename(dest, old);
-        }
-        // A just-written executable can stay locked for a moment (scanners): retry.
-        for (int attempt = 0;; ++attempt) {
-            std::error_code ec;
-            fs::rename(stage, dest, ec);
-            if (!ec) break;
-            if (attempt == 20) throw Failure("cannot move the package into place: " + ec.message());
-            Sleep(500);
-        }
-        if (fs::exists(old)) fs::remove_all(old);
+        installPackage(stage, dest, log);
         fs::remove_all(discDir); // raw tracks are no longer needed
         result.installed = dest / L"Illbleed.exe";
         step(Step::Done);

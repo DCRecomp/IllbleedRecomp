@@ -1,6 +1,6 @@
 # Versão 0.15.0: preparação
 
-**Situação: preparada, não publicada.** A última versão pública é a 0.14.6. Base: `main` em `967304d`, com o PR 24.
+**Situação: publicada como pré-lançamento em 28/12/2026** (tag `v0.15.0`, commit `f53ab82`). A versão pública anterior era a 0.14.6. Base: `main` em `967304d`, com o PR 24.
 Testes feitos em 27/12/2026, num PC só (Ryzen 7 9700X, RTX 5080), que o dono usava ao mesmo tempo para outro jogo.
 
 ### 1. Objetivo e escopo
@@ -117,8 +117,8 @@ textos; o resultado no commit final fica na descrição do PR.
   estado que nenhum teste montou.
 - **Recompilar apaga `bugs/`, `logs/` e `mods/`.** O instalador só leva da instalação antiga os saves, os controles e as
   configurações (`builder/builder_core.cpp`, passo de instalação). Já era assim na 0.14.6, mas agora também vale para
-  pacotes de texturas. Não trava o jogo nem estraga saves, então foi só listado; as notas avisam. A correção é pequena:
-  levar também `mods` e `bugs`.
+  pacotes de texturas. Não trava o jogo nem estraga saves, então foi só listado; as notas avisam. Corrigido na
+  [0.15.1](VERSAO-0.15.1-RELATORIO.md).
 - **O render por software não mantém 60 campos por segundo em muitas cenas**, nas duas edições.
 - As medidas foram feitas com outro jogo pesado aberto. Sozinho, o PC faria melhor.
 - Não testados: pacote de texturas de jogador, PC fraco, PC sem Visual Studio e a tela da própria Recomp Store.
