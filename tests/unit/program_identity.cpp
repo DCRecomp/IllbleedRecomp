@@ -58,6 +58,9 @@ void checkProgram(const fs::path& program, const std::wstring& version, std::wst
     check(manifest.find("{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}") != std::string::npos, name + L": Windows 10 and 11");
     FreeLibrary(module);
 
+    // The player's PC builds the game itself, and SDL's assertions keep their file names there. The other programs are
+    // handed out ready to use.
+    if (name == L"Illbleed.exe") return;
     std::ifstream file(program, std::ios::binary);
     const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     for (const wchar_t slash : {L'/', L'\\'}) {
