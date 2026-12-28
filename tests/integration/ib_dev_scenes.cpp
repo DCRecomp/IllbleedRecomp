@@ -16,6 +16,8 @@
 // IB_EDITION=original|remastered draws every picture as that edition starts with it, on the graphics card (IB_SOFTWARE=1: without
 // it), and says how long the fields took, how many different pictures there were and how loud the sound was; the saved pictures
 // are the ones of the window, and their size is in the name. Measure with nothing else running.
+// IB_QUALITY=SCALE,SAMPLES,ANISOTROPY,CONTACT changes the quality of that edition, as the settings of the game do (4,8,16,1: the highest).
+// IB_EVERY_PASS=1 runs every pass of the loop in which the game waits for a field, instead of only counting the idle ones.
 // usage: ib_dev_scenes GDI OUTPUT_DIR TARGET FIELDS SEED [EVENT...]
 #include "compiled_inputs.hpp"
 #include "legacy/disc/gdi_disc.hpp"
@@ -156,6 +158,7 @@ int main(int argc, char** argv) {
     in = withCompiledCode(in);
     in.strictContract = false;
     boot::HybridMachine m(in);
+    m.skipFlagWaits = !std::getenv("IB_EVERY_PASS");
     Sink sink;
     sink.out = argv[2];
     Draws draws(sink);
@@ -167,13 +170,18 @@ int main(int argc, char** argv) {
     native::render::VulkanBackend card3d;
 #endif
     if (edition) { // as the game does with the settings that the edition starts with
-        const auto look = native::GameSettings::defaults(!std::strcmp(edition, "remastered") ? native::Edition::Remastered : native::Edition::Original);
+        auto look = native::GameSettings::defaults(!std::strcmp(edition, "remastered") ? native::Edition::Remastered : native::Edition::Original);
 #ifdef IB_HAS_VULKAN
         if (!std::getenv("IB_SOFTWARE")) {
             if (!card3d.available()) { std::cerr << "no Vulkan 1.3 card\n"; return 2; }
             watched.inner = &card3d;
         }
 #endif
+        if (const char* q = std::getenv("IB_QUALITY")) {
+            int contact = 0;
+            if (std::sscanf(q, "%d,%d,%d,%d", &look.scale, &look.smoothing, &look.textureFilter, &contact) != 4) { std::cerr << "invalid IB_QUALITY\n"; return 2; }
+            look.contactShadow = contact != 0;
+        }
         sink.sized = true;
         m.bus.renderBackend = &watched;
         m.bus.asyncRender = true;
@@ -190,6 +198,7 @@ int main(int argc, char** argv) {
     m.attachFrames(sink);
     m.ran.resize(image::wordCount);
 
+    double waitFrom = 0, renderFrom = 0, soundFrom = 0; // host seconds before the target opened
     uint64_t field = 0, opened = 0, eventFrom = 0, idleFrom = 0, lastDraw = 0, drawnBefore = 0;
     bool inEvent = false;
     size_t next = 0;
@@ -271,7 +280,7 @@ int main(int argc, char** argv) {
         if (ok) { inEvent = true; eventFrom = field; if (every) sink.wanted = target.substr(target.find(':') + 1) + "_" + e; }
     };
     const auto begin = std::chrono::steady_clock::now();
-    m.onBlock = [&, done = !target.starts_with("stage:")](uint32_t pc) mutable {
+    auto watch = [&, done = !target.starts_with("stage:")](uint32_t pc) mutable {
         if (pc == kPanic) throw std::runtime_error("the game stopped by itself (its own error screen)");
         if (pc == kOpen) {
             std::string name;
@@ -295,13 +304,19 @@ int main(int argc, char** argv) {
                     if (word(kBusy)) std::printf("the game was busy\n");
                     startEvent();
                 }
+                watch(m.state.pc); // not onBlock: the waits of the game are measured as the product runs them
                 m.step();
             }
             if (opened && edition) {
                 times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fieldStart).count());
                 pictures.push_back(watched.different);
             }
-            if (!opened && go()) opened = field;
+            if (!opened && go()) {
+                opened = field;
+                waitFrom = m.bus.renderWaitSeconds;
+                renderFrom = m.bus.renderSeconds;
+                soundFrom = m.bus.soundSeconds;
+            }
             if (const uint32_t o = warp && opened ? word(kPlayer) : 0; o >= 0x8c010000 && o < 0x8d000000 && !inEvent && word(kEventState) == 0) {
                 if (warpRoom != word(kRoom)) {
                     warpRoom = word(kRoom);
@@ -362,6 +377,11 @@ int main(int argc, char** argv) {
                     (unsigned long long)(rate.empty() ? 0 : rate.back()), (unsigned long long)sink.shown, (unsigned long long)sink.wide, (unsigned long long)sink.large,
                     sound.samples && sound.sum > 0 ? 10 * std::log10(sound.sum / double(sound.samples) / (32768.0 * 32768.0)) : -99.0,
                     (unsigned long long)sound.seconds, (unsigned long long)sound.silent, (unsigned long long)sound.clipped);
+        const double n = double(times.size());
+        uint64_t h = 0xcbf29ce484222325ull; // equal in two programs that played the same game
+        for (const auto* memory : {&m.bus.ram, &m.bus.soundRam}) for (const uint8_t b : *memory) h = (h ^ b) * 0x100000001b3ull;
+        std::printf("TIME per_field_ms sound=%.2f waiting_for_a_picture=%.2f drawing=%.2f state=%016llx\n", (m.bus.soundSeconds - soundFrom) * 1000 / n,
+                    (m.bus.renderWaitSeconds - waitFrom) * 1000 / n, (m.bus.renderSeconds - renderFrom) * 1000 / n, (unsigned long long)h);
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
     std::printf("RESULT %s opened=%llu fields=%llu drawn=%llu events=%u finished=%u refused=%u left=%zu files=%zu blocks=%zu interpreted=%llu copied=%llu seconds=%.0f %s\n",

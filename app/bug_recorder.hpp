@@ -4,6 +4,7 @@
 // screen. The notice is a small window over the game window, so it costs
 // nothing per field and does not appear in the screenshot.
 #include "ib/diagnostic_recording.hpp"
+#include "ib/play_log.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -46,7 +47,7 @@ public:
     // Counters of the machine at the end of a field.
     struct Counters {
         uint64_t field = 0, renders = 0, underruns = 0, dropped = 0;
-        double renderWaitSeconds = 0, renderSeconds = 0, soundSeconds = 0;
+        double renderWaitSeconds = 0, renderSeconds = 0, soundSeconds = 0, cardSeconds = 0, copySeconds = 0;
         double audioQueueMs = 0;
         port::PadState pad;
     };
@@ -57,7 +58,11 @@ public:
     // Settings, renderer and place in the game, asked when the report is written.
     void setDetails(std::function<native::ReportLines()> details) { details_ = std::move(details); }
 
+    // Errors go to the report and, without private data, to the log of the session.
     void error(const std::string& text);
+    void setLog(std::function<void(const std::string&)> log) { log_ = std::move(log); }
+    // Where the time of the fields went since the last call, for the log.
+    std::string period(double seconds) { return meter_.line(seconds); }
     // A short text over the game; never replaces the one of a recording.
     void notice(const std::wstring& text, double seconds) { if (!recording_.active()) notice_.show(text, false, seconds); }
     void endNotice() { if (!recording_.active()) notice_.hide(); }
@@ -92,6 +97,8 @@ private:
     native::DiagnosticRecording recording_;
     native::ReportLines private_;
     std::function<native::ReportLines()> details_;
+    std::function<void(const std::string&)> log_;
+    native::PlayMeter meter_;
     RecordingNotice notice_;
     HWND game_ = nullptr;
     int64_t shownSecond_ = -1;

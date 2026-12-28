@@ -67,6 +67,10 @@ Aperte **F5** quando o problema aparecer, jogue mais alguns segundos e aperte **
 do relatório (`bugs\bug-<número>\`, dentro da pasta do jogo). Envie os arquivos dessa pasta com o seu relato. Os 10
 segundos anteriores ao F5 também entram. Nada é enviado pela internet.
 
+**Jogo lento?** Envie também os dois arquivos de texto da pasta `logs`, dentro da pasta do jogo: `illbleed.log` é da
+última vez que você jogou e `illbleed-anterior.log`, da vez anterior. Eles dizem a versão, a placa de vídeo, as opções e
+quantas imagens o jogo desenhou por segundo. Se a placa de vídeo não puder ser usada, o jogo avisa na tela e diz o motivo.
+
 ## Gravar uma sessão inteira
 
 `Illbleed.exe --gravar PASTA` joga e guarda tudo o que você fez no controle. A sessão usa saves próprios, dentro da
@@ -140,5 +144,8 @@ Download the package from [Releases](../../releases).
 aspect ratio, VSync, internal resolution, volume, key and button bindings, stick dead zone and quit to desktop.
 **Found a problem?** Press **F5** in the game when it happens, play a few more seconds and press **F5** again. The game
 shows the folder of the report to send (`bugs\bug-<number>\`). Nothing is sent over the internet.
+**Slow game?** Also send the two text files of the `logs` folder, inside the game's folder: `illbleed.log` (the last time
+you played) and `illbleed-anterior.log` (the time before). When the graphics card cannot be used, the game says so on the
+screen, with the reason.
 
 License: MIT (`LICENSE`).

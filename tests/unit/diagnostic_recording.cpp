@@ -67,6 +67,9 @@ void testReport() {
     auto a = at(1'100'000, 10'000); // 10 ms of work, 6 ms given back
     a.sleepUs = 6000;
     a.renders = 1;
+    a.renderUs = 3000; // the picture: 3 ms beside the game, 2 of them by the card
+    a.cardUs = 2000;
+    a.copyUs = 400;
     auto b = at(1'200'000, 20'000); // 40 ms: 20 emulation, 2 sound, 8 renderer, 4 disc, 5 display, 1 other
     b.soundUs = 2000;
     b.renderWaitUs = 8000;
@@ -78,6 +81,9 @@ void testReport() {
     b.lastSector = 45678;
     b.sectors = 2;
     b.renders = 1;
+    b.renderUs = 5000;
+    b.cardUs = 4000;
+    b.copyUs = 600;
     auto c = at(2'100'000, 6000); // the wait ended 3 ms late
     c.sleepUs = 22'000;
     c.oversleepUs = 3000;
@@ -98,6 +104,7 @@ void testReport() {
     check(has(text, "tempo nos campos lentos: emulacao 50%, som 5%, espera do desenho 20%, disco 10%, exibicao 12%, resto 2%") ||
               has(text, "tempo nos campos lentos: emulacao 50%, som 5%, espera do desenho 20%, disco 10%, exibicao 13%, resto 3%"),
           "where the slow fields spent their time");
+    check(has(text, "desenho de um quadro, ao lado do jogo (ms): 4.00, dos quais placa de video 3.00, copia da imagem 0.50\n"), "the time of a picture");
     check(has(text, "mais de 2 ms: 1 (maior: 3.00 ms)"), "late waits");
     check(has(text, "som: 3 faltas, 735 amostras descartadas, menor fila 0 ms"), "sound");
     check(has(text, "resto\tsetor\n200\t71\t40.00\t20.00\t2.00\t8.00\t4.00\t5.00\t1.00\t45678\n"), "the slowest field comes first");

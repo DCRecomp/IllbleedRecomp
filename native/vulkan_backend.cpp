@@ -12,6 +12,7 @@
 #include "ib/vk_loader.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -60,6 +61,8 @@ VkSamplerAddressMode address(bool clamp, bool flip) {
 
 struct VulkanBackend::State {
     bool tried = false, ready = false;
+    VulkanProblem problem = VulkanProblem::None;
+    double cardSeconds = 0, copySeconds = 0;
     VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice physical = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
@@ -215,13 +218,15 @@ struct VulkanBackend::State {
 
     bool init() {
         tried = true;
-        if (!loadVulkan()) return false; // no Vulkan driver: the software renderer stays
+        // Without a Vulkan driver the software renderer stays; the log and the screen say why.
+        const auto fail = [this](VulkanProblem why) { problem = why; return false; };
+        if (!loadVulkan()) return fail(vulkanTooOld() ? VulkanProblem::OldDriver : VulkanProblem::NoDriver);
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.pApplicationName = "Illbleed Recompiled";
         app.apiVersion = VK_API_VERSION_1_3;
         VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         ii.pApplicationInfo = &app;
-        if (vkCreateInstance(&ii, nullptr, &instance) != VK_SUCCESS) return false;
+        if (vkCreateInstance(&ii, nullptr, &instance) != VK_SUCCESS) return fail(VulkanProblem::NoInstance);
         uint32_t count = 0;
         vkEnumeratePhysicalDevices(instance, &count, nullptr);
         std::vector<VkPhysicalDevice> devices(count);
@@ -241,7 +246,7 @@ struct VulkanBackend::State {
                 if (physical) break;
             }
         }
-        if (!physical) return false;
+        if (!physical) return fail(VulkanProblem::NoCard);
         const float priority = 1;
         VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
         qi.queueFamilyIndex = family;
@@ -267,33 +272,33 @@ struct VulkanBackend::State {
         di.pEnabledFeatures = &use;
         di.queueCreateInfoCount = 1;
         di.pQueueCreateInfos = &qi;
-        if (vkCreateDevice(physical, &di, nullptr, &device) != VK_SUCCESS) return false;
+        if (vkCreateDevice(physical, &di, nullptr, &device) != VK_SUCCESS) return fail(VulkanProblem::NoDevice);
         vkGetDeviceQueue(device, family, 0, &queue);
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         pi.queueFamilyIndex = family;
-        if (vkCreateCommandPool(device, &pi, nullptr, &pool) != VK_SUCCESS) return false;
+        if (vkCreateCommandPool(device, &pi, nullptr, &pool) != VK_SUCCESS) return fail(VulkanProblem::NoResources);
         VkCommandBufferAllocateInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         ci.commandPool = pool;
         ci.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         ci.commandBufferCount = 1;
-        if (vkAllocateCommandBuffers(device, &ci, &commands) != VK_SUCCESS) return false;
+        if (vkAllocateCommandBuffers(device, &ci, &commands) != VK_SUCCESS) return fail(VulkanProblem::NoResources);
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        if (vkCreateFence(device, &fi, nullptr, &fence) != VK_SUCCESS) return false;
+        if (vkCreateFence(device, &fi, nullptr, &fence) != VK_SUCCESS) return fail(VulkanProblem::NoResources);
         VkDescriptorSetLayoutBinding bindings[2]{};
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         bindings[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         dl.bindingCount = 2;
         dl.pBindings = bindings;
-        if (vkCreateDescriptorSetLayout(device, &dl, nullptr, &setLayout) != VK_SUCCESS) return false;
+        if (vkCreateDescriptorSetLayout(device, &dl, nullptr, &setLayout) != VK_SUCCESS) return fail(VulkanProblem::NoResources);
         VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes};
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pl.setLayoutCount = 1;
         pl.pSetLayouts = &setLayout;
         pl.pushConstantRangeCount = 1;
         pl.pPushConstantRanges = &push;
-        if (vkCreatePipelineLayout(device, &pl, nullptr, &layout) != VK_SUCCESS) return false;
+        if (vkCreatePipelineLayout(device, &pl, nullptr, &layout) != VK_SUCCESS) return fail(VulkanProblem::NoResources);
         auto module = [&](const uint32_t* code, size_t bytes, VkShaderModule& out) {
             VkShaderModuleCreateInfo si{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
             si.codeSize = bytes;
@@ -303,14 +308,14 @@ struct VulkanBackend::State {
         if (!module(kPvrVert, sizeof(kPvrVert), vertex) || !module(kPvrFrag, sizeof(kPvrFrag), fragment) ||
             !module(kScreenVert, sizeof(kScreenVert), screen) || !module(kContactFrag, sizeof(kContactFrag), contact) ||
             !module(kContactBlendFrag, sizeof(kContactBlendFrag), contactBlend))
-            return false;
+            return fail(VulkanProblem::NoResources);
         if (maxSamples > 1 && (!module(kPvrSamplesFrag, sizeof(kPvrSamplesFrag), fragmentSamples) ||
                                !module(kContactSamplesFrag, sizeof(kContactSamplesFrag), contactSamples)))
             maxSamples = 1;
         for (int filter = 0; filter < 2; ++filter)
             for (int wrap = 0; wrap < 9; ++wrap)
                 // same bias as the software model and the reference sampler
-                if (!makeSampler(samplers[size_t(filter * 9 + wrap)], filter, wrap, -1.5f, 1)) return false;
+                if (!makeSampler(samplers[size_t(filter * 9 + wrap)], filter, wrap, -1.5f, 1)) return fail(VulkanProblem::NoResources);
         return true;
     }
 
@@ -471,6 +476,10 @@ static void barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspec
 VulkanBackend::VulkanBackend() : s_(std::make_unique<State>()) {}
 VulkanBackend::~VulkanBackend() = default;
 
+VulkanProblem VulkanBackend::problem() const { return s_->problem; }
+double VulkanBackend::cardSeconds() const { return s_->cardSeconds; }
+double VulkanBackend::copySeconds() const { return s_->copySeconds; }
+
 bool VulkanBackend::available() {
     if (!s_->tried) s_->ready = s_->init();
     return s_->ready;
@@ -496,11 +505,13 @@ bool VulkanBackend::renderHigh(const RenderList& list, const Quality& quality, s
     for (unsigned n = 2; n <= std::min(quality.samples, s_->maxSamples); n *= 2) q.samples = n;
     q.anisotropy = std::clamp(quality.anisotropy, 1u, s_->maxAnisotropy);
     q.contact = quality.contact;
-    if (draw(list, q, rgba, high)) return true;
+    s_->problem = VulkanProblem::NoMemory; // what is left when no step below names another
+    if (draw(list, q, rgba, high)) { s_->problem = VulkanProblem::None; return true; }
     // No memory for the enhancements, for example: the picture without them, still by the card.
     const Quality less{.scale = q.scale};
     if (q == less || !draw(list, less, rgba, high)) return false;
     ++s_->simplified;
+    s_->problem = VulkanProblem::None;
     return true;
 }
 
@@ -819,8 +830,17 @@ bool VulkanBackend::draw(const RenderList& list, const Quality& quality, std::ve
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
     vkResetFences(s.device, 1, &s.fence);
-    if (vkQueueSubmit(s.queue, 1, &si, s.fence) != VK_SUCCESS) return false;
-    if (vkWaitForFences(s.device, 1, &s.fence, VK_TRUE, 5'000'000'000ull) != VK_SUCCESS) return false;
+    using Clock = std::chrono::steady_clock;
+    const auto sent = Clock::now();
+    VkResult done = vkQueueSubmit(s.queue, 1, &si, s.fence);
+    if (done == VK_SUCCESS) done = vkWaitForFences(s.device, 1, &s.fence, VK_TRUE, 5'000'000'000ull);
+    const auto drawn = Clock::now();
+    s.cardSeconds += std::chrono::duration<double>(drawn - sent).count();
+    if (done != VK_SUCCESS) {
+        if (done == VK_ERROR_DEVICE_LOST) s.problem = VulkanProblem::CardLost;
+        else if (done == VK_TIMEOUT) s.problem = VulkanProblem::NoAnswer;
+        return false;
+    }
     if (!uploads.empty() && uploads.front().image == &s.white) s.whiteUploaded = true;
     for (size_t i = 0; i < list.textures.size(); ++i) s.textures[list.textures[i]->key].uploaded = true;
     // The GPU is idle here: textures unused for 600 frames are released, or the ones unused now over the budget.
@@ -845,6 +865,7 @@ bool VulkanBackend::draw(const RenderList& list, const Quality& quality, std::ve
         std::memcpy(high.data(), map, high.size() * 4);
         vkUnmapMemory(s.device, s.readbackHigh.memory);
     }
+    s.copySeconds += std::chrono::duration<double>(Clock::now() - drawn).count();
     return true;
 }
 

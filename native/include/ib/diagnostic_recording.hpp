@@ -25,6 +25,7 @@ struct FieldSample {
     int64_t emulationUs = 0, soundUs = 0, renderWaitUs = 0, discUs = 0, presentUs = 0, otherUs = 0;
     int64_t sleepUs = 0, oversleepUs = 0; // time given back, and time past the deadline
     int64_t renderUs = 0; // drawing beside the CPU; not part of the work
+    int64_t cardUs = 0, copyUs = 0; // of it: the card drawing, and the picture coming back from the card
     uint32_t renders = 0, sectors = 0, lastSector = 0;
     float audioQueueMs = 0;
     uint32_t underruns = 0, droppedFrames = 0; // in this field
