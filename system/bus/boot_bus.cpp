@@ -27,6 +27,7 @@ constexpr uint64_t fieldCycles = 3333333; // NTSC 60 Hz, 200 MHz SH-4
 constexpr uint64_t secondCycles = 200000000;
 constexpr uint32_t sampleCycles = 4535; // 200 MHz / 44.1 kHz
 constexpr uint32_t tmu = 0x1fd80000, intc = 0x1fd00000;
+constexpr uint32_t bootRomEnd = 0x00200000;
 constexpr uint32_t ramSize = 16u << 20, vramSize = 8u << 20;
 constexpr uint32_t irqRenderDone = 0x7, irqMaple = 1u << 12, irqAicaDma = 1u << 15, irqCh2 = 1u << 19;
 enum : uint32_t { evMapleDone = 1, evRenderDone = 2 };
@@ -201,6 +202,8 @@ uint32_t BootBus::read(uint32_t a, unsigned w) {
     }
     // Modem identification bytes: USA country code, Rockwell 33.6K.
     if (external && (p == 0x00600000 || p == 0x00600004) && w == 1) return p & 4 ? 0x10 : 0x02;
+    // Boot ROM: a null pointer of the game reads it on the console, and the game goes on. The product has no ROM.
+    if (external && p < bootRomEnd) return 0;
     // Expansion area without a device answers zero.
     if (external && p >= 0x01000000 && p < 0x02000000) return 0;
     if (external && p >> 26 == 1) { joinVram(vramOffset(p)); return load(vram, vramOffset(p), w); }
@@ -274,6 +277,7 @@ void BootBus::write(uint32_t a, unsigned w, uint32_t v) {
         if (p == 0x00702c00 && w == 4) return;
         unsupported(a,w,true);
     }
+    if (external && p < bootRomEnd) return; // the boot ROM keeps what it has
     if (external && p >> 26 == 1) {
         dirtyVram(vramOffset(p)); store(vram,vramOffset(p),w,v); ++vramWrites; return;
     }

@@ -56,6 +56,12 @@ int main() {
     check(open.outside.address == 0xa05f7480 && open.outside.width == 4 && !open.outside.writing, "with its address");
     check(!throws([&] { open.serviceWrite(id(Service::Timer), 4, 0xa05f6910, 0); }), "so does a site of another service");
     check(open.outsideContract == 2 && open.outside.address == 0xa05f6910 && open.outside.writing, "counted too");
+    // A null pointer of the game: the console has its boot ROM there, which answers reads and ignores writes, and goes on.
+    check(!throws([&] { if (open.read32(4) || open.read16(0x8c) || open.read8(0xa0000001)) throw std::runtime_error("not zero"); }),
+          "a read through a null pointer gives zero and the game goes on");
+    check(!throws([&] { open.write32(4, 7); }) && open.read32(4) == 0, "a write there changes nothing");
+    check(open.outsideContract == 7 && open.outside.address == 4 && !open.outside.writing, "and the log keeps them");
+    check(throws([&] { (void)open.read32(2); }), "a misaligned access is still an error, as on the console");
     // The game's own exit (back to the console menu) is told apart from an unknown system call.
     const auto exits = [](uint32_t function) {
         ib::boot::BootBus b;

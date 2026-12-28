@@ -10,7 +10,7 @@
 | IB17.2 Linha PC SETTINGS na tela OPTIONS | feita (24/12/2026) |
 | IB17.3 Imagem larga | feita (24/12/2026) |
 | IB17.4 Suavização, filtro, sombra e níveis | feita (24/12/2026) |
-| IB17.5 Texturas em alta definição | pendente |
+| IB17.5 Texturas em alta definição | feita (27/12/2026) |
 | IB17.6 60 imagens por segundo nas duas edições | pendente |
 | IB17.7 Câmera e controles modernos | pendente |
 | IB17.8 Filmes, músicas e legendas | pendente |

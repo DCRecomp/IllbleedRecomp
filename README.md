@@ -43,7 +43,7 @@ O instalador pergunta qual edição você quer. O jogo é o mesmo nas duas, e os
 - **Remastered:** começa com a imagem melhorada.
 
 Tudo pode ser ligado ou desligado no menu do jogo, nas duas. Para trocar de edição, instale de novo na mesma pasta: os
-saves e as suas configurações ficam.
+saves e as suas configurações ficam. As pastas `bugs` e `mods` são apagadas; copie-as antes se quiser guardá-las.
 
 ## Configurações dentro do jogo
 
