@@ -338,16 +338,20 @@ if(TARGET ib_game_image)
 endif()
 # IB15.5 validation tools, built on request: the native sites tables (ib15_probe) and the block
 # counts and traces of the SDK functions replaced by C++. ib_dev_shots: pictures and RAM along a route.
+# ib_dev_scenes: opens a scene, a room or a story event that no route reaches.
 if(TARGET ib_game_image_sites)
     add_executable(ib15_probe EXCLUDE_FROM_ALL ib15_probe.cpp)
     target_link_libraries(ib15_probe PRIVATE ib_game_image_sites ib_boot_image_sites ib_sound_driver ib_legacy_hybrid)
-    foreach(_tool ib15_fncount ib15_fntrace ib15_g2trace ib_dev_shots)
+    foreach(_tool ib15_fncount ib15_fntrace ib15_g2trace ib_dev_shots ib_dev_scenes)
         add_executable(${_tool} EXCLUDE_FROM_ALL ${_tool}.cpp)
         target_link_libraries(${_tool} PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid)
     endforeach()
+    target_link_libraries(ib_dev_scenes PRIVATE ib_native_files)
     if(TARGET ib_native_vulkan)
         target_link_libraries(ib_dev_shots PRIVATE ib_native_vulkan ib_native_controls)
         target_compile_definitions(ib_dev_shots PRIVATE IB_HAS_VULKAN)
+        target_link_libraries(ib_dev_scenes PRIVATE ib_native_vulkan)
+        target_compile_definitions(ib_dev_scenes PRIVATE IB_HAS_VULKAN)
         # IB17.4: draws a list saved by ib_dev_shots again, with each quality given.
         add_executable(ib_dev_quality EXCLUDE_FROM_ALL ib_dev_quality.cpp)
         target_link_libraries(ib_dev_quality PRIVATE ib_native_vulkan)
