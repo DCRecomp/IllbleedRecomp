@@ -25,7 +25,7 @@ std::string reason(DWORD error) {
     case ERROR_WINHTTP_CONNECTION_ERROR: return "the connection was interrupted";
     case ERROR_WINHTTP_TIMEOUT: return "the server took too long to answer";
     case ERROR_WINHTTP_SECURE_FAILURE:
-        return "the server's security certificate was refused by Windows; check the date of this PC, and any program or proxy that inspects secure connections";
+        return "Windows refused the server's certificate or its type of secure connection; check the date of this PC, and any program or proxy that inspects secure connections";
     case ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED: return "the server or the proxy asks for a certificate of this PC";
     case ERROR_WINHTTP_REDIRECT_FAILED: return "too many redirects";
     default: return "Windows network error " + std::to_string(error);

@@ -137,11 +137,11 @@ void online(const fs::path& dir) {
         check(expected.empty() ? error.empty() : has(error, expected), std::string(what) + ": " + error);
         check(fs::exists(file) == expected.empty(), std::string(what) + ": file on the disk");
     };
-    report("expired certificate", "https://expired.badssl.com/", 1 << 20, "certificate was refused");
-    report("certificate of another name", "https://wrong.host.badssl.com/", 1 << 20, "certificate was refused");
-    report("self-signed certificate", "https://self-signed.badssl.com/", 1 << 20, "certificate was refused");
-    report("unknown authority", "https://untrusted-root.badssl.com/", 1 << 20, "certificate was refused");
-    report("TLS 1.0 only", "https://tls-v1-0.badssl.com:1010/", 1 << 20, " ");
+    report("expired certificate", "https://expired.badssl.com/", 1 << 20, "Windows refused the server's certificate");
+    report("certificate of another name", "https://wrong.host.badssl.com/", 1 << 20, "Windows refused the server's certificate");
+    report("self-signed certificate", "https://self-signed.badssl.com/", 1 << 20, "Windows refused the server's certificate");
+    report("unknown authority", "https://untrusted-root.badssl.com/", 1 << 20, "Windows refused the server's certificate");
+    report("TLS 1.0 only", "https://tls-v1-0.badssl.com:1010/", 1 << 20, "its type of secure connection");
     report("good certificate", "https://badssl.com/", 1 << 20, "");
     report("missing file", "https://github.com/ninja-build/ninja/releases/download/v1.12.1/none.zip", 1 << 20, "HTTP status 404");
     const Piece& ninja = kPieces[2];
