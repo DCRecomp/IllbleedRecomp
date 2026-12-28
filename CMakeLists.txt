@@ -7,11 +7,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC)
   # __cplusplus real e fontes em UTF-8
-  add_compile_options(/Zc:__cplusplus /utf-8)
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/Zc:__cplusplus>" "$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
 endif()
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 include(CTest)
+include(ib_windows_program)
 
 # C++ gerado pelo ib-recomp a partir do executavel do usuario (privado, generated/).
 # Vazio: nao compila o jogo nem os testes que dependem dele.
@@ -101,6 +102,7 @@ if(IB_GENERATED_DIR)
   if(WIN32)
     add_executable(Illbleed WIN32 app/illbleed_main.cpp app/settings_menu.cpp app/bug_recorder.cpp app/campaign_window.cpp)
     target_link_libraries(Illbleed PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_product_runtime ib_native_controls ib_native_files ib_native_diagnostics ib_campaign ib_native_textures user32 gdi32 advapi32 shell32 comctl32)
+    ib_windows_program(Illbleed "Illbleed Recompiled")
     target_compile_definitions(Illbleed PRIVATE IB_VERSION_TEXT="${IB_VERSION}") # VERSION.txt: 0.<etapa>.<correcao>
     if(WIN32 AND NOT MSVC)
       # MinGW (portable compiler): wWinMain is the entry point; the runtime is linked statically.

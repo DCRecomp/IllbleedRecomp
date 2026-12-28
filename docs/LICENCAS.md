@@ -5,4 +5,4 @@ Inventário das licenças de tudo o que é compilado, distribuído ou baixado pe
 
 | Componente | Licença | Onde entra | Obrigações |
 |---|---|---|---|
-| Illbleed Recompiled | MIT | todo o produto | `LICENSE` no pacote |
+| Illbleed Recompiled | MIT | todo o produto, com o ícone (`app/res/illbleed.ico`, desenho próprio feito por `tools/dev/make_icon.py`) | `LICENSE` no pacote |

@@ -80,6 +80,7 @@ public:
         cls.lpfnWndProc = proc;
         cls.hInstance = instance_;
         cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        cls.hIcon = LoadIconW(instance_, MAKEINTRESOURCEW(1)); // app/res/program.rc.in
         cls.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
         cls.lpszClassName = L"IllbleedCampanha";
         RegisterClassW(&cls);

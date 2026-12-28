@@ -357,13 +357,10 @@ Result build(const Request& input, const Callbacks& cb) {
         fs::create_directories(work);
         logFile.open(work / L"builder.log", std::ios::app);
         recoverInstallation(out / L"Illbleed", log);
-        const fs::path kit = req.kitDir.empty() ? (fs::exists(exeDir() / L"kit" / L"CMakeLists.txt")
-                                                       ? exeDir() / L"kit" : fs::path(widen(IB_SOURCE_DIR)))
-                                                : req.kitDir;
+        // Only the package's own folder or what the command line names: no folder of the PC that built the program.
+        const fs::path kit = req.kitDir.empty() ? exeDir() / L"kit" : req.kitDir;
         if (!fs::exists(kit / L"CMakeLists.txt")) throw Failure("source kit not found: " + text(kit));
-        const fs::path recomp = req.recomp.empty()
-            ? (fs::exists(exeDir() / L"ib-recomp.exe") ? exeDir() / L"ib-recomp.exe" : fs::path(widen(IB_RECOMP_PATH)))
-            : req.recomp;
+        const fs::path recomp = req.recomp.empty() ? exeDir() / L"ib-recomp.exe" : req.recomp;
         if (!fs::exists(recomp)) throw Failure("ib-recomp.exe not found");
         log("disc: " + text(req.disc));
         log("kit: " + text(kit));
@@ -374,7 +371,7 @@ Result build(const Request& input, const Callbacks& cb) {
             // Zig, CMake and Ninja from the user cache (downloaded once, checked by SHA-256).
             const auto tools = portable::prepare(portable::defaultFolder(), log, [&](const std::vector<std::wstring>& args) {
                 return run(args, nullptr, work, log);
-            });
+            }, cancelled);
             tc.cmake = tools.cmake;
             tc.ninja = tools.ninja;
             tc.toolchainFile = tools.toolchainFile;

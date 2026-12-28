@@ -50,7 +50,13 @@ bool ready(const std::filesystem::path& folder);
 // `run` executes a command line and returns its exit code. Throws
 // std::runtime_error with a message for the user.
 Tools prepare(const std::filesystem::path& folder, const std::function<void(const std::string&)>& log,
-              const std::function<int(const std::vector<std::wstring>&)>& run);
+              const std::function<int(const std::vector<std::wstring>&)>& run, const std::function<bool()>& cancelled = {});
+
+// Leaves `piece` in `downloads`: kept when the file there already has the right SHA-256, else downloaded to
+// "<file>.part", checked and only then renamed. `get` writes the piece to the path it is given; `prepare` passes
+// downloadHttps. Throws std::runtime_error with a message for the user.
+using Get = std::function<void(const Piece& piece, const std::filesystem::path& to)>;
+void fetch(const Piece& piece, const std::filesystem::path& downloads, const std::function<void(const std::string&)>& log, const Get& get);
 
 // SHA-256 of a file in lowercase hex (empty when it cannot be read).
 std::string fileSha256(const std::filesystem::path& file);

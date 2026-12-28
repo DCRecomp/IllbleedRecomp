@@ -1,0 +1,34 @@
+// Made by cmake/ib_windows_program.cmake from app/res/program.rc.in.
+#pragma code_page(65001)
+
+1 ICON "@IB_PROGRAM_ICON@"
+1 24 "@IB_PROGRAM_MANIFEST@"
+
+1 VERSIONINFO
+FILEVERSION @IB_PROGRAM_NUMBERS@
+PRODUCTVERSION @IB_PROGRAM_NUMBERS@
+FILEFLAGSMASK 0x3F
+FILEFLAGS 0x0
+FILEOS 0x40004
+FILETYPE 0x1
+FILESUBTYPE 0x0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "DCRecomp"
+            VALUE "FileDescription", "@IB_PROGRAM_DESCRIPTION@"
+            VALUE "FileVersion", "@IB_VERSION@"
+            VALUE "InternalName", "@IB_PROGRAM_FILE@"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Illbleed Recompiled, MIT License"
+            VALUE "OriginalFilename", "@IB_PROGRAM_FILE@"
+            VALUE "ProductName", "Illbleed Recompiled"
+            VALUE "ProductVersion", "@IB_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

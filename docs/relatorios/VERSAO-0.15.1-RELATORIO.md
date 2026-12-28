@@ -1,6 +1,7 @@
 # Versão 0.15.1: recompilar sem perder arquivos do jogador
 
-**Situação: preparada, não publicada.** A última versão pública é a 0.15.0. Base: `main` em `c378067`, com o PR 26.
+**Situação: publicada como pré-lançamento em 28/12/2026**
+([v0.15.1](https://github.com/DCRecomp/IllbleedRecomp/releases/tag/v0.15.1)). Base: `main` em `c378067`, com o PR 26.
 Testes feitos em 27 e 28/12/2026, num PC só (Ryzen 7 9700X, RTX 5080).
 
 ### 1. Objetivo e escopo
@@ -71,7 +72,7 @@ com datas e atributos.
 
 - `install_package`: 13 situações, entre elas arquivo em uso, falha em cada passo da troca, volta impossível, interrupção
   no meio, pasta `mods` que é um atalho para outro lugar e instalação nova, que não cria pastas a mais.
-- `ctest` completo no commit final, sem teste pulado: o resultado fica na descrição do PR.
+- `ctest` completo no commit do pacote: 99 de 99, sem teste pulado.
 
 ### 6. Riscos e limitações
 
@@ -91,9 +92,11 @@ Instalações, arquivos de jogador de teste, imagens e registros ficam em `tmp/r
 - [x] Sem segunda cópia das pastas grandes, e sem momento em que elas existam só num lugar que será apagado.
 - [x] O jogo anterior volta sozinho depois de uma falha.
 - [x] Pacote de teste visível depois de atualizar.
-- [ ] `ctest` completo, pacote e instalações limpas deste commit: resultado na descrição do PR.
-- [ ] Publicação: depende do aceite do PR.
+- [x] `ctest` completo (99 de 99 em 548 s), pacote e instalações limpas (Visual Studio em 141 s, compilador portátil em 215 s).
+- [x] Publicada em 28/12/2026: tag `v0.15.1` em `c5ec296`, 8.557.709 bytes, SHA-256
+  `60fca326715d4af22924af774669303218bc6f29521dc33073bb636dd935db32`.
 
 ### 9. Próximos passos
 
-Publicar a 0.15.1 depois do aceite. Depois, IB17.6 a IB17.9.
+Correção 0.15.2: a Recomp Store reteve a 0.15.1 por 4 marcações de antivírus
+([relatório](VERSAO-0.15.2-RELATORIO.md)). Depois, IB17.6 a IB17.9.

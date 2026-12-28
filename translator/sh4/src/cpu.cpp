@@ -9,7 +9,7 @@
 // Fontes de verdade (duas evidencias independentes nos pontos sensiveis):
 //   - oraculo SLEIGH SuperH4 (SuperH4.sinc lido totalmente; inclusive a
 //     nota "fmov so olha FPSCR_SZ");
-//   - referencia MIT C:\Source\recomp-BStinger\runtime\cpu\sh4_ops.h.
+//   - referencia MIT recomp-BStinger, runtime/cpu/sh4_ops.h.
 //   - manual Renesas SH-4 para onde os dois divergem (documentado).
 #include "sh4/cpu.hpp"
 #include "sh4/fpu_ops.hpp"

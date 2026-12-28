@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "portable_compiler.hpp"
 
+#include "https_download.hpp"
 #include "util/hash.h"
 
 #include <windows.h>
-#include <urlmon.h>
 
 #include <fstream>
 #include <stdexcept>
@@ -12,8 +12,6 @@
 namespace ib::builder::portable {
 namespace fs = std::filesystem;
 namespace {
-
-std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
 
 void write(const fs::path& p, const std::string& text) {
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
@@ -97,8 +95,26 @@ bool ready(const fs::path& folder) {
            fs::exists(folder / "ninja.exe") && fs::exists(folder / "ib-toolchain.cmake");
 }
 
+void fetch(const Piece& piece, const fs::path& downloads, const std::function<void(const std::string&)>& log, const Get& get) {
+    const fs::path file = downloads / piece.file;
+    if (fileSha256(file) == piece.sha256) return;
+    log(std::string("downloading ") + piece.name + " (" + std::to_string(piece.bytes / (1024 * 1024)) + " MB) from " + piece.url);
+    const fs::path part = fs::path(file).concat(L".part");
+    fs::remove(part);
+    try {
+        get(piece, part);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(std::string("download failed: ") + piece.name + " (" + e.what() + ")");
+    }
+    if (fileSha256(part) != piece.sha256) {
+        fs::remove(part);
+        throw std::runtime_error(std::string("the download of ") + piece.name + " does not match its published SHA-256");
+    }
+    fs::rename(part, file);
+}
+
 Tools prepare(const fs::path& folder, const std::function<void(const std::string&)>& log,
-              const std::function<int(const std::vector<std::wstring>&)>& run) {
+              const std::function<int(const std::vector<std::wstring>&)>& run, const std::function<bool()>& cancelled) {
     const Tools tools{folder / "cmake" / "bin" / "cmake.exe", folder / "ninja.exe", folder / "ib-toolchain.cmake"};
     Lock lock;
     if (ready(folder)) {
@@ -108,21 +124,15 @@ Tools prepare(const fs::path& folder, const std::function<void(const std::string
     const fs::path downloads = fs::path(folder).concat(L".downloads");
     const fs::path building = fs::path(folder).concat(L".new");
     fs::create_directories(downloads);
-    for (const Piece& piece : kPieces) {
-        const fs::path file = downloads / piece.file;
-        if (fileSha256(file) == piece.sha256) continue;
-        log(std::string("downloading ") + piece.name + " (" + std::to_string(piece.bytes / (1024 * 1024)) + " MB) from " + piece.url);
-        const fs::path part = fs::path(file).concat(L".part");
-        fs::remove(part);
-        const HRESULT hr = URLDownloadToFileW(nullptr, widen(piece.url).c_str(), part.wstring().c_str(), 0, nullptr);
-        if (FAILED(hr)) throw std::runtime_error(std::string("download failed: ") + piece.name + " (check the internet connection)");
-        const std::string got = fileSha256(part);
-        if (got != piece.sha256) {
-            fs::remove(part);
-            throw std::runtime_error(std::string("the download of ") + piece.name + " does not match its published SHA-256");
-        }
-        fs::rename(part, file);
-    }
+    for (const Piece& piece : kPieces)
+        fetch(piece, downloads, log, [&](const Piece& p, const fs::path& to) {
+            uint64_t next = p.bytes / 4;
+            downloadHttps(p.url, to, p.bytes, cancelled, [&](uint64_t received) {
+                if (received < next) return;
+                log(std::string(p.name) + ": " + std::to_string(received * 100 / p.bytes) + "%");
+                next = received + p.bytes / 4;
+            });
+        });
     fs::remove_all(building);
     fs::create_directories(building / "bin");
     wchar_t system[MAX_PATH];
