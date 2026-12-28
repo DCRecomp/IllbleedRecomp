@@ -4,10 +4,13 @@
 // does not depend on the graphics card or on the speed of the computer.
 //   ib15_rate measure ROUTE GDI FLASH SECONDS CYCLES IDLE
 //   ib15_rate check   ROUTE GDI FLASH SECONDS FIRST_SECOND MINIMUM
+//   ib15_rate waits   ROUTE GDI FLASH SECONDS
 // `check` runs twice: with the product's cost per block every second from FIRST_SECOND on must show
 // MINIMUM pictures; with the old cost of 20 cycles some must not (negative case). The exception is a
 // loading pause of the game itself: a second that read the disc and in which the game did not read the
 // controller at every field.
+// `waits` plays the route with every pass of the wait loop run and with the idle ones only counted: after each second
+// the memories, the processor, the clock and the number of blocks must be equal.
 #include "compiled_inputs.hpp"
 #include "ib/port/providers.hpp"
 #include "legacy/disc/gdi_disc.hpp"
@@ -62,7 +65,30 @@ struct NoPicture final : ib::native::render::Backend {
 };
 struct Second { unsigned pictures = 0; uint32_t polls = 0; uint64_t sectors = 0; };
 
-std::vector<Second> measure(const Route& route, const char* gdi, const char* flash, uint64_t seconds, unsigned cycles, unsigned idle) {
+struct Waits { bool skip = true; uint64_t skipped = 0; std::vector<uint64_t> states; }; // one state for each second
+
+uint64_t stateOf(ib::boot::HybridMachine& m) {
+    uint64_t h = 1469598103934665603ull;
+    const auto mix = [&](const void* data, size_t bytes) {
+        uint64_t v = 0;
+        const auto* p = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < bytes; i += sizeof v) {
+            v = 0;
+            std::memcpy(&v, p + i, std::min(sizeof v, bytes - i));
+            h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+            h ^= h >> 29;
+        }
+    };
+    m.bus.finishRender();
+    for (const auto* memory : {&m.bus.ram, &m.bus.soundRam, &m.bus.vram}) mix(memory->data(), memory->size());
+    const auto& s = m.state;
+    mix(s.r, sizeof s.r);
+    mix(s.fr, sizeof s.fr);
+    for (const uint64_t v : {uint64_t(s.pc), uint64_t(s.pr), uint64_t(s.sr), uint64_t(s.t()), uint64_t(s.macl), uint64_t(s.mach), m.bus.cycles(), m.blocks}) mix(&v, sizeof v);
+    return h;
+}
+
+std::vector<Second> measure(const Route& route, const char* gdi, const char* flash, uint64_t seconds, unsigned cycles, unsigned idle, Waits* waits = nullptr) {
     ib::legacy::GdiDisc tracks(gdi);
     CountingDisc disc(tracks);
     ib::boot::HybridMachine::Inputs in;
@@ -73,6 +99,7 @@ std::vector<Second> measure(const Route& route, const char* gdi, const char* fla
     in.blockCycles = cycles;
     in.idleCycles = idle;
     ib::boot::HybridMachine m(withCompiledCode(in));
+    if (waits) m.skipFlagWaits = waits->skip;
     NoPicture none;
     m.bus.renderBackend = &none;
     uint32_t polls = 0;
@@ -111,13 +138,16 @@ std::vector<Second> measure(const Route& route, const char* gdi, const char* fla
         }
         out.back().polls = polls - polls0;
         out.back().sectors = disc.sectors - sectors0;
+        if (waits) waits->states.push_back(stateOf(m));
         if (s + 1 < seconds) out.emplace_back();
     }
     std::string text = "cycles=" + std::to_string(cycles) + " idle=" + std::to_string(idle) + " second:pictures/polls/sectors";
     for (size_t s = 0; s < out.size(); ++s)
         text += " " + std::to_string(s) + ":" + std::to_string(out[s].pictures) + "/" + std::to_string(out[s].polls) + "/" +
                 std::to_string(out[s].sectors);
-    std::printf("%s\nblocks=%llu idle_passes=%llu wall=%.1f s\n", text.c_str(), (unsigned long long)m.blocks, (unsigned long long)m.idlePasses,
+    if (waits) waits->skipped = m.skippedPasses;
+    std::printf("%s\nblocks=%llu idle_passes=%llu skipped=%llu wall=%.1f s\n", text.c_str(), (unsigned long long)m.blocks, (unsigned long long)m.idlePasses,
+                (unsigned long long)m.skippedPasses,
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
     std::fflush(stdout);
     return out;
@@ -132,9 +162,10 @@ unsigned slow(const std::vector<Second>& seconds, size_t first, unsigned minimum
 
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
-    if (!((mode == "measure" && argc == 8) || (mode == "check" && argc == 8))) {
+    if (!((mode == "measure" && argc == 8) || (mode == "check" && argc == 8) || (mode == "waits" && argc == 6))) {
         std::cerr << "usage: ib15_rate measure ROUTE GDI FLASH SECONDS CYCLES IDLE\n"
-                     "       ib15_rate check ROUTE GDI FLASH SECONDS FIRST_SECOND MINIMUM\n";
+                     "       ib15_rate check ROUTE GDI FLASH SECONDS FIRST_SECOND MINIMUM\n"
+                     "       ib15_rate waits ROUTE GDI FLASH SECONDS\n";
         return 2;
     }
     try {
@@ -143,6 +174,18 @@ int main(int argc, char** argv) {
         if (mode == "measure") {
             measure(route, argv[3], argv[4], seconds, unsigned(std::stoul(argv[6])), unsigned(std::stoul(argv[7])));
             return 0;
+        }
+        if (mode == "waits") {
+            using ib::boot::HybridMachine;
+            Waits all{.skip = false}, some;
+            auto slowRun = std::async(std::launch::async, [&] { measure(route, argv[3], argv[4], seconds, HybridMachine::kBlockCycles, HybridMachine::kIdleCycles, &all); });
+            measure(route, argv[3], argv[4], seconds, HybridMachine::kBlockCycles, HybridMachine::kIdleCycles, &some);
+            slowRun.get();
+            size_t same = 0;
+            while (same < seconds && all.states[same] == some.states[same]) ++same;
+            const bool ok = same == seconds && some.skipped && !all.skipped;
+            std::printf("equal seconds: %zu of %llu\nwaits %s\n", same, (unsigned long long)seconds, ok ? "ok" : "FAILED");
+            return ok ? 0 : 1;
         }
         const size_t first = std::stoull(argv[6]);
         const unsigned minimum = unsigned(std::stoul(argv[7]));

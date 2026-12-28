@@ -54,6 +54,9 @@ public:
     // nothing else is ready (the frame is done, it waits for the next field). IB15.5b.
     static constexpr uint32_t kIdlePass = 0x0c1005f8;
     static constexpr unsigned kIdleCycles = 12000; // 60 microseconds, about one video line
+    // USA edition: a loop of one block that reads a flag in memory until the interrupt of a field sets it. A scene
+    // that the game makes at 30 pictures a second spends half of its time there, a hundred thousand passes a field.
+    static constexpr uint32_t kFlagWait = 0x0c05e67e;
 
     struct Inputs {
         // start.regs, start.ram and start.pvr at the game entry; empty to boot
@@ -130,6 +133,10 @@ public:
     hh::sh4::Sh4State state;
     uint64_t blocks = 0, interpreted = 0;
     uint64_t idlePasses = 0;
+    // The passes of kFlagWait that cannot see another value (no device works before them) are counted in `blocks` and
+    // in the clock without running: the game ends every one of them in the same state. With onBlock or bus.onAccess, each one runs.
+    bool skipFlagWaits = true;
+    uint64_t skippedPasses = 0;
     std::set<uint32_t> interpretedPcs;
     // Blocks run from the compiled bootstrap and from code copied to RAM.
     uint64_t bootstrapBlocks = 0, copiedBlocks = 0;
@@ -141,6 +148,7 @@ private:
     // Advances the clock without running game code, device event by device event, until an
     // interrupt takes the processor.
     void idle(unsigned cycles);
+    void skipFlagWait(uint32_t pc);
     std::array<uint32_t, 16> recent_{};
     CompiledImage bootstrap_;
     bool bootstrapChecked_ = false, entered_ = false;

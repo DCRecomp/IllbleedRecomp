@@ -99,7 +99,9 @@ void HybridMachine::step() {
     ++blocks;
     if (state.pc == 0xac010000u) entered_ = true; // the game entry: the bootstrap is over
     if (onBlock) onBlock(state.pc);
-    const bool idlePass = (state.pc & 0x1fffffffu) == kIdlePass;
+    const bool idlePass = (state.pc & 0x1fffffffu) == kIdlePass, flagWait = (state.pc & 0x1fffffffu) == kFlagWait;
+    const uint32_t started = state.pc;
+    const auto field = bus.fields;
     const auto base = (state.pc & 0xe0000000u) | 0x0c010000u;
     outsideSteps_ = 1;
     const uint32_t word = ((state.pc & 0x1fffffffu) - 0x0c010000u) / 2;
@@ -130,6 +132,23 @@ void HybridMachine::step() {
         ++idlePasses;
         idle(idleCycles_);
     }
+    // Not in the pass that ends a field: who drives the machine looks at it there.
+    if (flagWait && state.pc == started && bus.fields == field && skipFlagWaits && !onBlock && !bus.onAccess) skipFlagWait(started);
+}
+
+void HybridMachine::skipFlagWait(uint32_t pc) {
+    // The flag is in main memory, and still zero: after the last pass, a device can have changed it.
+    if ((state.r[14] & 0x1fffffffu) >> 26 != 3 || state.r[14] >= 0xe0000000u || bus.read16(state.r[14])) return;
+    const uint64_t now = bus.cycles(), due = bus.deviceDeadline();
+    const uint64_t quiet = std::min(due > now ? due - now : 0, firmware.quietCycles());
+    if (quiet <= blockCycles_) return;
+    const uint64_t passes = std::min<uint64_t>((quiet - 1) / blockCycles_, 1u << 20);
+    const auto cycles = unsigned(passes * blockCycles_);
+    bus.tick(state, cycles); // before both deadlines: only the clocks move
+    firmware.advance(bus, cycles);
+    for (uint64_t i = 0; i < std::min<uint64_t>(passes, recent_.size()); ++i) recent_[(blocks + i) % recent_.size()] = pc;
+    blocks += passes;
+    skippedPasses += passes;
 }
 
 void HybridMachine::idle(unsigned cycles) {

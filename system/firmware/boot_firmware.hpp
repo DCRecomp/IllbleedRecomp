@@ -38,6 +38,8 @@ public:
         clock_ += cycles;
         if (remaining_ && clock_ >= due_) finishReads(bus);
     }
+    // Cycles that advance() can take before it has something to do.
+    uint64_t quietCycles() const { return !remaining_ ? UINT64_MAX : due_ > clock_ ? due_ - clock_ : 0; }
 
 private:
     std::unique_ptr<port::DiscSource> ownedDisc_;
