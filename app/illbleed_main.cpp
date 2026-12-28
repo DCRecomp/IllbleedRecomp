@@ -236,6 +236,7 @@ void useQuality(ib::boot::BootBus& bus, const ib::native::GameSettings& settings
     bus.renderSamples = unsigned(settings.smoothing);
     bus.renderAnisotropy = unsigned(settings.textureFilter);
     bus.renderContact = settings.contactShadow;
+    bus.renderMiddle = settings.sixty;
 }
 uint32_t sideOf(const ib::native::GameSettings& settings) {
     return settings.shape == ib::native::GameSettings::Shape::Wide ? ib::pvr::kWideSide : 0;

@@ -15,7 +15,8 @@
 // else up to N units from the way in each five seconds, to meet what waits there. IB_PICTURE_EVERY=N saves a picture (640x480 RGBA) each N fields.
 // IB_EDITION=original|remastered draws every picture as that edition starts with it, on the graphics card (IB_SOFTWARE=1: without
 // it), and says how long the fields took, how many different pictures there were and how loud the sound was; the saved pictures
-// are the ones of the window, and their size is in the name. Measure with nothing else running.
+// are the ones of the window, and their size is in the name. IB_SIXTY=0|1 changes what the edition does with the pictures between
+// two of the game, and IB_RATES=1 lists the different pictures of each second. Measure with nothing else running.
 // usage: ib_dev_scenes GDI OUTPUT_DIR TARGET FIELDS SEED [EVENT...]
 #include "compiled_inputs.hpp"
 #include "legacy/disc/gdi_disc.hpp"
@@ -182,6 +183,8 @@ int main(int argc, char** argv) {
         m.bus.renderAnisotropy = unsigned(look.textureFilter);
         m.bus.renderContact = look.contactShadow;
         m.bus.renderSide = look.shape == native::GameSettings::Shape::Wide ? pvr::kWideSide : 0;
+        const char* sixty = std::getenv("IB_SIXTY");
+        m.bus.renderMiddle = sixty ? *sixty == '1' : look.sixty;
         m.aica.audio = &sound;
     }
     std::vector<double> times;
@@ -353,13 +356,19 @@ int main(int argc, char** argv) {
         }
         std::vector<uint64_t> rate;
         for (size_t i = 60; i < pictures.size(); i += 60) rate.push_back(pictures[i] - pictures[i - 60]);
+        if (std::getenv("IB_RATES")) {
+            std::printf("rates");
+            for (const auto r : rate) std::printf(" %llu", (unsigned long long)r);
+            std::printf("\n");
+        }
+        const auto full = std::count_if(rate.begin(), rate.end(), [](uint64_t r) { return r >= 57; });
         std::sort(rate.begin(), rate.end());
         std::sort(times.begin(), times.end());
-        std::printf("LOOK %s renderer=%s mean=%.2f p50=%.2f p99=%.2f max=%.2f late=%zu worst_second=%.2f slow_seconds=%zu pictures_per_second=%llu/%llu/%llu "
+        std::printf("LOOK %s renderer=%s mean=%.2f p50=%.2f p99=%.2f max=%.2f late=%zu worst_second=%.2f slow_seconds=%zu pictures_per_second=%llu/%llu/%llu at_60=%lld/%zu between=%llu "
                     "shown=%llu wide=%llu large=%llu sound_db=%.1f sound_seconds=%llu silent=%llu clipped=%llu\n",
                     edition, watched.name(), sum / double(times.size()), times[times.size() / 2], times[times.size() * 99 / 100], times.back(), late, worst, slowSeconds,
                     (unsigned long long)(rate.empty() ? 0 : rate.front()), (unsigned long long)(rate.empty() ? 0 : rate[rate.size() / 2]),
-                    (unsigned long long)(rate.empty() ? 0 : rate.back()), (unsigned long long)sink.shown, (unsigned long long)sink.wide, (unsigned long long)sink.large,
+                    (unsigned long long)(rate.empty() ? 0 : rate.back()), (long long)full, rate.size(), (unsigned long long)m.bus.middles, (unsigned long long)sink.shown, (unsigned long long)sink.wide, (unsigned long long)sink.large,
                     sound.samples && sound.sum > 0 ? 10 * std::log10(sound.sum / double(sound.samples) / (32768.0 * 32768.0)) : -99.0,
                     (unsigned long long)sound.seconds, (unsigned long long)sound.silent, (unsigned long long)sound.clipped);
     }

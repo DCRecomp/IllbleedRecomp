@@ -32,6 +32,7 @@ void testFile() {
     s.windowHeight = 1200;
     s.deadZone = 35;
     s.optionsLine = true;
+    s.sixty = true;
     GameSettings back;
     check(back.parse(s.text()) && back == s, "text() and parse() round trip");
     for (auto shape : {GameSettings::Shape::Fill, GameSettings::Shape::Original, GameSettings::Shape::Wide}) {
@@ -46,9 +47,9 @@ void testFile() {
 
     GameSettings bad;
     std::string problems;
-    check(!bad.parse("[tela]\nproporcao = \"21:9\"\ntamanho = \"800x600\"\n[controles]\nzona_morta = x\n", &problems), "bad values are reported");
+    check(!bad.parse("[tela]\nquadros_60 = 120\nproporcao = \"21:9\"\ntamanho = \"800x600\"\n[controles]\nzona_morta = x\n", &problems), "bad values are reported");
     check(bad == GameSettings{}, "bad values change nothing");
-    for (const char* key : {"tela/proporcao: 21:9", "tela/tamanho: 800x600", "controles/zona_morta: x"})
+    for (const char* key : {"tela/quadros_60: 120", "tela/proporcao: 21:9", "tela/tamanho: 800x600", "controles/zona_morta: x"})
         check(problems.find(key) != std::string::npos, std::string("reported: ") + key);
     check(bad.parse("[controles]\nzona_morta = 0\n") && bad.deadZone == 5, "dead zone lower limit");
     check(bad.parse("[controles]\nzona_morta = 100\n") && bad.deadZone == 60, "dead zone upper limit");
@@ -114,6 +115,16 @@ void testEditions() {
     const auto better = GameSettings::defaults(Edition::Remastered);
     check(better.scale == 2 && better.windowHeight == 960, "the Remastered edition starts with a sharper picture");
     check(better.optionsLine && !GameSettings{}.optionsLine, "the OPTIONS line starts on only in the Remastered edition");
+    check(better.sixty && !GameSettings{}.sixty, "60 pictures per second start on only in the Remastered edition");
+    // A Remastered installation from before the 60 pictures per second gets them, and the player's choice stays.
+    for (const char* chosen : {"", "quadros_60 = false\n", "quadros_60 = true\n"}) {
+        auto s = better;
+        auto o = GameSettings::defaults(Edition::Original);
+        const std::string file = std::string("[tela]\nvsync = true\n") + chosen;
+        check(s.parse(file) && o.parse(file), "a file with or without the choice");
+        check(s.sixty == (std::string(chosen) != "quadros_60 = false\n") && o.sixty == (std::string(chosen) == "quadros_60 = true\n"),
+              "the choice of the player, else the one of the edition");
+    }
     // Changing the edition changes nothing that is already in the player's file.
     GameSettings mine;
     mine.volume = 30;
@@ -282,11 +293,25 @@ void testMenu() {
             f.menu.press(MenuKey::Right);
             check(f.value(row) == L"Vulkan only", "shown as Vulkan only");
         };
-        for (const wchar_t* row : {L"VSync", L"Picture scaling", L"PC SETTINGS in the OPTIONS menu"}) none(row);
+        for (const wchar_t* row : {L"60 frames per second", L"VSync", L"Picture scaling", L"PC SETTINGS in the OPTIONS menu"}) none(row);
         check(f.value(L"Picture quality") == L"Vulkan only  >", "and the quality page too");
         f.enter(L"Picture quality");
         for (const wchar_t* row : {L"Quality", L"Internal resolution", L"Edge smoothing", L"Texture sharpness at an angle", L"Contact shadow"}) none(row);
         check(f.settings == before && !f.menu.takeSettingsChange(), "nothing changed without Vulkan");
+    }
+    {   // 60 pictures per second: on and off in both editions, and nothing else moves with it.
+        for (const Edition e : {Edition::Original, Edition::Remastered}) {
+            Fixture f;
+            f.settings = GameSettings::defaults(e);
+            const GameSettings before = f.settings;
+            f.enter(L"Video");
+            f.go(L"60 frames per second");
+            check(f.value(L"60 frames per second") == (before.sixty ? L"on" : L"off"), "the start of the edition");
+            f.menu.press(MenuKey::Confirm);
+            check(f.settings.sixty != before.sixty && f.menu.takeSettingsChange(), "one press changes it");
+            f.menu.press(MenuKey::Left);
+            check(f.settings == before && f.menu.takeSettingsChange(), "and another changes it back");
+        }
     }
     {   // Picture quality: the levels, and each part on its own.
         Fixture f;

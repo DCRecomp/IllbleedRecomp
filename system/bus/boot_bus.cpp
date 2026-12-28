@@ -550,7 +550,7 @@ void BootBus::keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stat
         return;
     }
     dropHigh(first, last);
-    if (rgba.empty()) return;
+    if (rgba.empty() && !renderKept_) return;
     // The place of a discarded picture, or of the oldest one.
     auto& kept = *std::min_element(high_.begin(), high_.end(), [](const KeptHigh& a, const KeptHigh& b) {
         return a.valid != b.valid ? !a.valid : a.frame.serial < b.frame.serial;
@@ -562,9 +562,63 @@ void BootBus::keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stat
     kept.frame.side = stats.side;
     kept.frame.address = first;
     kept.frame.serial = ++highSerial_;
+    kept.id = renderKept_ ? kept.frame.serial : 0;
+    kept.middleFrom = 0;
+    if (renderKept_) lastPicture_ = kept.id;
+    if (std::exchange(middle_.drawn, false)) {
+        kept.middleFrom = middle_.from;
+        kept.middle.rgba.swap(middle_.high);
+        kept.middle.width = (middle_.stats.width + 2 * middle_.stats.side) * middle_.stats.highScale;
+        kept.middle.height = middle_.stats.height * middle_.stats.highScale;
+        kept.middle.scale = middle_.stats.highScale;
+        kept.middle.side = middle_.stats.side;
+        kept.middle.address = first;
+        kept.middle.serial = ++highSerial_;
+        if (kept.middle.rgba.empty()) {
+            if (middleVram_.size() != vram.size()) middleVram_.assign(vram.size(), 0);
+            pvr::writeFrame(regs, middleVram_, middle_.pixels, middle_.stats);
+        }
+        ++middles;
+        middleSeconds += middle_.seconds;
+    }
     kept.first = first;
     kept.last = last;
     kept.valid = true;
+}
+
+void BootBus::prepareMiddle(const std::shared_ptr<const pvr::DisplayList>& list, const pvr::RegisterRead& regs) {
+    middle_.before.reset();
+    middle_.drawn = false;
+    const uint32_t clip = regs(pvr + 0x13c); // TA_GLOB_TILE_CLIP
+    renderScreen_ = (clip & 63) == 19 && ((clip >> 16) & 15) == 14 && !(regs(pvr + 0x060) & 0x01000000u); // 640x480, FB_W_SOF1
+    renderKept_ = renderScreen_ && renderMiddle.load() && renderBackend;
+    if (!renderKept_) {
+        if (renderScreen_) lastList_.reset();
+        return;
+    }
+    const uint64_t took = fields - lastListField_;
+    if (lastList_ && lastPicture_ && took >= 2 && took <= 4) {
+        middle_.before = lastList_;
+        middle_.from = lastPicture_;
+    }
+    lastList_ = list;
+    lastListField_ = fields;
+    lastPicture_ = 0; // until this render ends
+}
+
+void BootBus::drawMiddle(const pvr::DisplayList& list, const pvr::RegisterRead& regs, const std::vector<uint8_t>& memory,
+                         const pvr::RenderStats& real, const native::render::Quality& quality, const pvr::RenderEdit& edit,
+                         uint32_t side) {
+    if (!middle_.before || real.fallbacks) return;
+    const auto started = std::chrono::steady_clock::now();
+    if (const auto between = pvr::middleOf(*middle_.before, list)) {
+        middle_.stats = pvr::renderPixels(*between, regs, memory, renderBackend, middle_.pixels, quality, &middle_.high, edit, side,
+                                          renderTextures);
+        // The same kind of picture as the game's, or none.
+        middle_.drawn = !middle_.stats.fallbacks && middle_.stats.highScale == real.highScale && middle_.stats.side == real.side;
+    }
+    middle_.before.reset();
+    middle_.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 }
 
 void BootBus::finishRender(unsigned reason) {
@@ -607,17 +661,19 @@ void BootBus::copyVram() {
 
 void BootBus::startRender() {
     finishRender(1);
-    auto list = ta_.take();
+    const auto list = std::make_shared<const pvr::DisplayList>(ta_.take());
     ta_.init();
-    if (onDisplayList) onDisplayList(list);
+    if (onDisplayList) onDisplayList(*list);
     pvr::RenderEdit edit = editRender ? editRender() : pvr::RenderEdit{};
     schedule(4096 + 450000, evRenderDone);
     if (!asyncRender) {
         const auto started = std::chrono::steady_clock::now();
         const auto read = [this](uint32_t r) { return holly(r); };
         std::vector<uint32_t> pixels, high;
-        const auto stats = pvr::renderPixels(list, read, vram, renderBackend, pixels, renderQuality(), &high, edit,
+        prepareMiddle(list, read);
+        const auto stats = pvr::renderPixels(*list, read, vram, renderBackend, pixels, renderQuality(), &high, edit,
                                              renderSide.load(), renderTextures);
+        drawMiddle(*list, read, vram, stats, renderQuality(), edit, renderSide.load());
         pvr::writeFrame(read, vram, pixels, stats);
         std::fill(vramDirty_.begin(), vramDirty_.end(), uint8_t(1));
         keepHigh(high, stats, read);
@@ -640,11 +696,13 @@ void BootBus::startRender() {
     renderAnywhere_ = !pvr::frameWriteRange(regs, size, renderFirst_, renderLast_);
     renderJobQuality_ = renderQuality();
     renderJobSide_ = renderSide.load();
+    prepareMiddle(list, regs);
     renderPending_ = true;
-    renderJob_ = std::async(std::launch::async, [this, regs, list = std::move(list), edit = std::move(edit)] {
+    renderJob_ = std::async(std::launch::async, [this, regs, list, edit = std::move(edit)] {
         const auto started = std::chrono::steady_clock::now();
-        renderStats_ = pvr::renderPixels(list, regs, renderVram_, renderBackend, renderPixels_, renderJobQuality_,
+        renderStats_ = pvr::renderPixels(*list, regs, renderVram_, renderBackend, renderPixels_, renderJobQuality_,
                                          &renderHigh_, edit, renderJobSide_, renderTextures);
+        drawMiddle(*list, regs, renderVram_, renderStats_, renderJobQuality_, edit, renderJobSide_);
         renderJobSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     });
 }
@@ -834,6 +892,19 @@ void BootBus::runDevices(unsigned n) {
     }
 }
 
+// Whether a display with these registers reads VRAM in [first, last).
+bool BootBus::shows(const std::array<uint32_t, 0x800>& regs, uint32_t first, uint32_t last) {
+    constexpr uint32_t longest = 640 * 480 * 4;
+    for (const uint32_t r : {regs[0x050 / 4], regs[0x054 / 4]}) { // FB_R_SOF1, FB_R_SOF2
+        const uint32_t from = r & 0x7fffff;
+        const uint32_t size = regs[0x05c / 4]; // FB_R_SIZE: words shown per line and to the next one, lines
+        const uint64_t line = uint64_t(((size & 0x3ff) + 1) + ((size >> 20) & 0x3ff)) * 4;
+        const uint64_t to = from + std::min<uint64_t>(line * (((size >> 10) & 0x3ff) + 1), longest);
+        if (from < last && to > first) return true;
+    }
+    return false;
+}
+
 void BootBus::startField() {
     fieldStart_ += fieldCycles;
     ++fieldIndex_;
@@ -847,7 +918,10 @@ void BootBus::startField() {
     if (displayPending_) finishRender(2); // at most one field late
     std::array<uint32_t, 0x800> regs;
     for (uint32_t i = 0; i < regs.size(); ++i) regs[i] = holly(pvr + 4 * i);
-    if (renderPending_) {
+    // With the pictures in between, each field is reported at its start: two reported together would lose one.
+    const bool atOnce = renderMiddle.load();
+    if (atOnce && renderPending_ && (renderAnywhere_ || shows(regs, renderFirst_, renderLast_))) finishRender(2);
+    if (renderPending_ && !atOnce) {
         displayPending_ = true;
         displayOdd_ = odd;
         displayPendingField_ = fields;

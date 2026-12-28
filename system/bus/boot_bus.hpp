@@ -4,6 +4,7 @@
 #include "ib/event_queue.hpp"
 #include "ib/port/port.hpp"
 #include "system/maple/vmu.hpp"
+#include "system/pvr/middle_picture.hpp"
 #include "system/pvr/pvr_render.hpp"
 #include "system/pvr/pvr_ta.hpp"
 #include "sh4/cpu.hpp"
@@ -82,6 +83,12 @@ public:
     // Columns added on each side of the picture (IB17.3, pvr::kWideSide for 16:9; 0: the console's 4:3). Only the
     // picture for the window changes; VRAM gets the 4:3 one.
     std::atomic<uint32_t> renderSide{0};
+    // The pictures between two of the game (IB17.6): when the game takes two to four fields for a picture of the
+    // screen, the render also draws the one at the middle of the way from the picture before. It never goes to VRAM.
+    // Only with a backend. The field then waits for a render only when it shows that render's picture.
+    std::atomic<bool> renderMiddle{false};
+    uint64_t middles = 0;     // drawn
+    double middleSeconds = 0; // host time spent on them
     struct HighFrame {
         std::vector<uint32_t> rgba;
         uint32_t width = 0, height = 0, scale = 1, side = 0, address = 0;
@@ -89,10 +96,18 @@ public:
     };
     // The large picture when the display reads from `address` (FB_R_SOF1), or nullptr.
     const HighFrame* highFrameAt(uint32_t address) const {
-        for (const auto& k : high_)
-            if (k.valid && k.frame.address == (address & 0x7fffff)) return &k.frame;
-        return nullptr;
+        const auto* k = keptAt(address);
+        return k && !k->frame.rgba.empty() ? &k->frame : nullptr;
     }
+    // With renderMiddle: what identifies the picture there (0 when it is not known), the picture that the one between
+    // them comes from (0 without one), that picture when it is a large one, and the memory it is in otherwise.
+    uint64_t pictureAt(uint32_t address) const { const auto* k = keptAt(address); return k ? k->id : 0; }
+    uint64_t middleFrom(uint32_t address) const { const auto* k = keptAt(address); return k ? k->middleFrom : 0; }
+    const HighFrame* middleAt(uint32_t address) const {
+        const auto* k = keptAt(address);
+        return k && k->middleFrom && !k->middle.rgba.empty() ? &k->middle : nullptr;
+    }
+    const std::vector<uint8_t>& middleVram() const { return middleVram_; }
     void finishRender(unsigned reason = 0);
     // Native timer service (IB15, the SDK's timer functions): channel 0 counting down from
     // 0xffffffff at the CPU clock / 256, as the SDK sets it up.
@@ -272,12 +287,34 @@ private:
     native::render::Quality renderJobQuality_;
     uint32_t renderJobSide_ = 0;
     struct KeptHigh {
-        HighFrame frame;
+        HighFrame frame, middle;
+        uint64_t id = 0, middleFrom = 0;
         bool valid = false;
         uint32_t first = 0, last = 0;
     };
     std::array<KeptHigh, 3> high_;
     uint64_t highSerial_ = 0;
+    const KeptHigh* keptAt(uint32_t address) const {
+        for (const auto& k : high_)
+            if (k.valid && k.frame.address == (address & 0x7fffff)) return &k;
+        return nullptr;
+    }
+    // The picture between the last one and the one that starts now.
+    struct Middle {
+        std::shared_ptr<const pvr::DisplayList> before; // without it: none is drawn
+        uint64_t from = 0;
+        bool drawn = false;
+        std::vector<uint32_t> pixels, high;
+        pvr::RenderStats stats;
+        double seconds = 0;
+    } middle_;
+    std::vector<uint8_t> middleVram_; // the console-size ones, where the game's own are in VRAM
+    std::shared_ptr<const pvr::DisplayList> lastList_; // of the last picture of the screen
+    uint64_t lastListField_ = 0, lastPicture_ = 0;
+    bool renderScreen_ = false, renderKept_ = false;
+    void prepareMiddle(const std::shared_ptr<const pvr::DisplayList>& list, const pvr::RegisterRead& regs);
+    void drawMiddle(const pvr::DisplayList& list, const pvr::RegisterRead& regs, const std::vector<uint8_t>& memory,
+                    const pvr::RenderStats& real, const native::render::Quality& quality, const pvr::RenderEdit& edit, uint32_t side);
     void dropHigh(uint32_t first, uint32_t last) {
         for (auto& k : high_) k.valid = k.valid && (last <= k.first || first >= k.last);
     }
@@ -286,6 +323,7 @@ private:
     bool displayPending_ = false, displayOdd_ = false;
     uint64_t displayPendingField_ = 0;
     std::array<uint32_t, 0x800> displayRegs_{};
+    static bool shows(const std::array<uint32_t, 0x800>& regs, uint32_t first, uint32_t last);
     void showDisplay(uint64_t field, bool odd, const std::array<uint32_t, 0x800>& regs);
     pvr::RenderStats renderStats_;
     double renderJobSeconds_ = 0;
