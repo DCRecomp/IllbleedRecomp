@@ -51,13 +51,16 @@ Recompiler anterior ao 0.15.1 ainda apaga `mods`, `bugs` e `logs`: use o novo.
 Aperte **Esc**, **F1**, **F10** ou o botão **Back** do controle. O jogo pausa e abre um menu com:
 
 - **Vídeo:** tela cheia, janela ou janela sem bordas, tamanho da janela, proporção (4:3, 16:9 com mais cenário
-  dos lados, ou esticada), VSync, resolução interna de 1x a 4x.
+  dos lados, ou esticada), 60 quadros por segundo, VSync, resolução interna de 1x a 4x.
 - **Som:** volume e mudo.
 - **Controles:** teclas e botões, A/B e X/Y trocados, zona morta do analógico.
 - **Procurar versão nova na internet:** ligado ou desligado (veja abaixo).
 - **Sair para a área de trabalho.**
 
 Na Remastered, a tela OPTIONS do próprio jogo também tem a linha **PC SETTINGS**, que abre este menu.
+
+**60 quadros por segundo** vale onde o jogo desenha 30, como o menu principal e várias cenas. Vem ligado na Remastered e
+desligado na Original. A velocidade do jogo não muda. Se o PC não acompanha, a opção entra em pausa sozinha.
 
 As mudanças valem na hora e ficam salvas; só a troca do renderizador espera o próximo início. **Alt+Enter** alterna a
 tela cheia. As opções de vídeo, o som e a zona morta também aparecem no RecompLauncher.
@@ -153,7 +156,7 @@ code to C++ and compiles it on your PC from **your own disc** (USA, GDI or CHD).
 and saves. Everything the game runs is C++, with no interpreter; the full campaign has not been checked yet.
 Download the package from [Releases](../../releases).
 **Settings:** press **Esc**, **F1**, **F10** or the gamepad's **Back** button in the game: display mode, window size,
-aspect ratio, VSync, internal resolution, volume, key and button bindings, stick dead zone and quit to desktop.
+aspect ratio, 60 frames per second, VSync, internal resolution, volume, key and button bindings, stick dead zone and quit to desktop.
 **Version:** the main menu shows the version of the game, and a line when there is a newer one. At the start the game
 reads the public list of releases of this repository on GitHub; it sends nothing about you or the PC and installs nothing.
 Turn it off in the settings. It never does this inside RecompLauncher.
