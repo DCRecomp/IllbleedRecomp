@@ -1,4 +1,4 @@
-add_library(ib_native_files STATIC local_file.cpp save_file.cpp save_store.cpp game_settings.cpp)
+add_library(ib_native_files STATIC local_file.cpp save_file.cpp save_store.cpp game_settings.cpp toml_text.cpp language_packs.cpp)
 if(WIN32)
     target_link_libraries(ib_native_files PRIVATE shell32 ole32)
 endif()

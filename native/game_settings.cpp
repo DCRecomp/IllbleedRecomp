@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "ib/game_settings.hpp"
+#include "ib/toml_text.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <fstream>
-#include <map>
 #include <sstream>
 
 #ifdef _WIN32
@@ -14,36 +13,6 @@
 
 namespace ib::native {
 namespace {
-
-std::string trim(std::string s) {
-    const auto keep = [](unsigned char c) { return !std::isspace(c); };
-    s.erase(s.begin(), std::find_if(s.begin(), s.end(), keep));
-    s.erase(std::find_if(s.rbegin(), s.rend(), keep).base(), s.end());
-    return s;
-}
-
-// "section/key" -> raw value (strings without their quotes).
-std::map<std::string, std::string> readToml(const std::string& text) {
-    std::map<std::string, std::string> values;
-    std::istringstream in(text);
-    std::string line, section;
-    while (std::getline(in, line)) {
-        bool quoted = false;
-        for (size_t i = 0; i < line.size(); ++i) { // comments outside strings
-            if (line[i] == '"') quoted = !quoted;
-            else if (line[i] == '#' && !quoted) { line.resize(i); break; }
-        }
-        line = trim(line);
-        if (line.empty()) continue;
-        if (line.front() == '[' && line.back() == ']') { section = trim(line.substr(1, line.size() - 2)); continue; }
-        const size_t eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
-        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
-        values[section.empty() ? key : section + "/" + key] = value;
-    }
-    return values;
-}
 
 bool readBool(const std::string& v, bool& out) {
     if (v == "true") { out = true; return true; }
@@ -106,6 +75,7 @@ void GameSettings::usePictureOf(Edition edition) {
     s.volume = volume;
     s.deadZone = deadZone;
     s.searchVersion = searchVersion;
+    s.language = language;
     *this = s;
 }
 
@@ -205,6 +175,10 @@ bool GameSettings::parse(const std::string& text, std::string* problems) {
         }
     }
     flag("versao/procurar", searchVersion);
+    if (auto v = get("idioma/jogo")) {
+        if (const auto known = languageOf(*v)) language = *known;
+        else bad += "idioma/jogo: " + *v + "\n";
+    }
     if (problems) *problems = bad;
     return bad.empty();
 }
@@ -247,7 +221,11 @@ std::string GameSettings::text() const {
         << "zona_morta = " << deadZone << "\n\n"
         << "[versao]\n"
         << "# ao abrir, ver no GitHub se ha versao nova e avisar no menu principal (nunca dentro do RecompLauncher)\n"
-        << "procurar = " << (searchVersion ? "true" : "false") << "\n";
+        << "procurar = " << (searchVersion ? "true" : "false") << "\n\n"
+        << "[idioma]\n"
+        << "# textos do jogo: en (ingles, o do disco), pt-BR, es, fr, ru, ja ou zh-CN; sem o pacote do idioma em idiomas\\,\n"
+        << "# o jogo fica em ingles\n"
+        << "jogo = \"" << languageInfo(language).tag << "\"\n";
     return out.str();
 }
 

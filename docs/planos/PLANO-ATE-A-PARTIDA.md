@@ -179,7 +179,7 @@ avisos) são nossos e ficam no repositório.
 
 | ID | Entrega | Portão |
 |---|---|---|
-| L0 | Formato do pacote, recuo para o inglês e escolha do idioma no menu, no instalador e na configuração | pacote ausente, errado ou de outra edição não impede o jogo de abrir |
+| L0 (feita, em revisão) | Formato do pacote, recuo para o inglês e escolha do idioma no menu, no instalador e na configuração | pacote ausente, errado ou de outra edição não impede o jogo de abrir |
 | L1 | Mapa dos textos: mensagens, eventos, itens, menus, telas de save, textos dentro de imagens, créditos e filmes | inventário com contagem e origem; o que não puder ser trocado é listado com motivo |
 | L2 | Letras: acentos, cirílico, japonês e chinês, com fonte de licença livre | medidas e quebras de linha; nenhum texto sai da caixa |
 | L3 | Português do Brasil completo | todas as telas da rota vistas; códigos especiais preservados |

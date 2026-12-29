@@ -3,8 +3,9 @@
 // Player settings of the installed game (configuracoes.toml next to
 // Illbleed.exe), written by the in-game menu and by the RecompLauncher
 // settings page, and the saves location of the installation
-// (instalacao.toml, written by the Builder). A small TOML subset: [section]
-// headers and key = value lines with strings, integers and booleans.
+// (instalacao.toml, written by the Builder). The format is in toml_text.hpp.
+#include "ib/language_packs.hpp"
+
 #include <filesystem>
 #include <string>
 
@@ -51,9 +52,11 @@ struct GameSettings {
     int deadZone = 24;       // analog stick, % of the travel that is ignored: 5..60
     // [versao]
     bool searchVersion = true; // ask GitHub for a newer version when the game opens; never inside RecompLauncher
+    // [idioma]
+    Language language = Language::English; // of the game's texts; without its pack, English
 
     static GameSettings defaults(Edition edition);
-    // The picture as the edition starts with it; window mode, renderer, sound and controls stay.
+    // The picture as the edition starts with it; window mode, renderer, sound, controls and language stay.
     void usePictureOf(Edition edition);
 
     // The four values above chosen together (IB17.4). Custom: any other combination.

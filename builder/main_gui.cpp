@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Illbleed-Recompiler.exe: the screen of the Builder (same pipeline as
-// ib-builder). Fields: language, disc image, install folder, edition, portable mode
+// ib-builder). Fields: language, disc image, install folder, edition, game language, portable mode
 // (saves next to the game) and the portable compiler; buttons Recompile,
 // Cancel, Open folder, Play and Help. Progress by translated step names;
 // failures as plain messages, with the technical detail in builder.log.
 // Keys: Enter recompiles, Esc cancels or closes, F1 opens the help.
-// Command line (tests): --idioma pt-BR|en-US, --disc FILE, --out FOLDER, --edicao original|remastered, --portatil, --auto,
+// Command line (tests): --idioma pt-BR|en-US, --disc FILE, --out FOLDER, --edicao original|remastered,
+// --idioma-jogo TAG (of the game's texts), --portatil, --auto,
 // --kit DIR, --recomp EXE (outside the package folder).
 #include "builder_core.hpp"
 
@@ -15,6 +16,7 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -43,6 +45,13 @@ const std::map<std::string, Entry> kText = {
     {"edition.remastered", {L"Remastered: imagem melhor já ligada", L"Remastered: better picture already on"}},
     {"edition.note", {L"O jogo e os saves são os mesmos nas duas. Tudo pode ser mudado no menu do jogo.",
                       L"The game and the saves are the same in both. Everything can be changed in the game's menu."}},
+    {"game", {L"Idioma do jogo", L"Game language"}},
+    {"game.unreviewed", {L" (não revisada por falante nativo)", L" (not reviewed by a native speaker)"}},
+    {"game.missing", {L" (sem o pacote: em inglês)", L" (no pack: in English)"}},
+    {"game.none", {L"Este pacote ainda não traz outros idiomas: o jogo fica em inglês.",
+                   L"This package has no other languages yet: the game is in English."}},
+    {"game.note", {L"Esta versão ainda mostra o jogo em inglês. Os saves servem em qualquer idioma.",
+                   L"This version still shows the game in English. Saves work in any language."}},
     {"browse", {L"Procurar...", L"Browse..."}},
     {"portable", {L"Modo portátil: saves na pasta do jogo", L"Portable mode: saves in the game folder"}},
     {"saves.portable", {L"Os saves ficam em: ", L"Saves go to: "}},
@@ -89,8 +98,8 @@ const std::map<std::string, Entry> kText = {
     {"err.detail", {L"\n\nDetalhes para diagnóstico: ", L"\n\nDetails for diagnosis: "}},
     {"need.disc", {L"Escolha a imagem do disco.", L"Choose the disc image."}},
     {"need.folder", {L"Escolha a pasta de instalação.", L"Choose the install folder."}},
-    {"existing", {L"Já existe uma instalação nesta pasta. Ela será substituída; os saves, os controles, as configurações, os pacotes de texturas (mods), as gravações do F5 (bugs) e os logs são mantidos. Continuar?",
-                  L"There is an installation in this folder. It will be replaced; saves, controls, settings, texture packs (mods), F5 recordings (bugs) and logs are kept. Continue?"}},
+    {"existing", {L"Já existe uma instalação nesta pasta. Ela será substituída; os saves, os controles, as configurações, os pacotes de texturas (mods) e de idioma, as gravações do F5 (bugs) e os logs são mantidos. Continuar?",
+                  L"There is an installation in this folder. It will be replaced; saves, controls, settings, texture packs (mods), language packs, F5 recordings (bugs) and logs are kept. Continue?"}},
     {"helptext", {L"1. Escolha a imagem do SEU disco de Illbleed (edição USA, .gdi ou .chd).\n"
                   L"2. Escolha a pasta de instalação. O jogo fica em <pasta>\\Illbleed.\n"
                   L"3. Clique em Recompilar. O programa confere a edição, traduz o jogo para C++, compila, testa e instala.\n\n"
@@ -152,12 +161,13 @@ bool visualStudioPresent() {
 constexpr UINT kLogMessage = WM_APP + 1, kProgressMessage = WM_APP + 2, kDoneMessage = WM_APP + 3;
 enum Id {
     IdLanguage = 100, IdDisc, IdDiscBrowse, IdFolder, IdFolderBrowse, IdPortable, IdCompiler, IdRecompile, IdCancel,
-    IdOpen, IdPlay, IdHelp, IdEdition
+    IdOpen, IdPlay, IdHelp, IdEdition, IdGame
 };
 HWND window, intro, languageLabel, language, discLabel, disc, discBrowse, folderLabel, folder, folderBrowse, editionLabel, edition,
-    editionNote, portable, savesNote, compiler, compilerNote, stepLabel, progress, recompile, cancelButton, openButton, playButton, helpButton,
+    editionNote, gameLabel, game, gameNote, portable, savesNote, compiler, compilerNote, stepLabel, progress, recompile, cancelButton, openButton, playButton, helpButton,
     detailsLabel, logBox;
 HFONT font;
+std::vector<ib::native::Language> gameLanguages; // the lines of the game language list
 std::mutex pendingMutex;
 std::vector<std::wstring> pendingLines;
 std::atomic<bool> cancelFlag{false};
@@ -196,6 +206,7 @@ void updateNotes() {
     EnableWindow(recompile, !running);
     EnableWindow(cancelButton, running);
     for (HWND h : {language, disc, discBrowse, folder, folderBrowse, edition, portable, compiler}) EnableWindow(h, !running);
+    EnableWindow(game, !running && gameLanguages.size() > 1);
 }
 
 void fillEditions() {
@@ -212,6 +223,38 @@ void showInstalledEdition() {
     SendMessageW(edition, CB_SETCURSEL, remastered ? 1 : 0, 0);
 }
 
+ib::native::Language chosenLanguage() {
+    const LRESULT row = SendMessageW(game, CB_GETCURSEL, 0, 0);
+    return row >= 0 && size_t(row) < gameLanguages.size() ? gameLanguages[size_t(row)] : ib::native::Language::English;
+}
+
+// English, the packs of the kit and of the installation, and the choice when its pack is not there.
+void fillLanguages(ib::native::Language chosen) {
+    using ib::native::Language;
+    const auto packs = ib::builder::languagePacksFor(argKit, installedExe().empty() ? fs::path() : installedExe().parent_path());
+    gameLanguages.clear();
+    SendMessageW(game, CB_RESETCONTENT, 0, 0);
+    for (const auto& info : ib::native::languages()) {
+        const auto pack = std::find_if(packs.begin(), packs.end(), [&](const auto& p) { return p.language == info.language; });
+        if (pack == packs.end() && info.language != Language::English && info.language != chosen) continue;
+        std::wstring name = lang == Lang::Pt ? info.pt : info.en;
+        if (info.language != Language::English) name += pack == packs.end() ? T("game.missing") : pack->reviewed ? L"" : T("game.unreviewed");
+        gameLanguages.push_back(info.language);
+        SendMessageW(game, CB_ADDSTRING, 0, LPARAM(name.c_str()));
+        if (info.language == chosen) SendMessageW(game, CB_SETCURSEL, gameLanguages.size() - 1, 0);
+    }
+    SetWindowTextW(gameNote, T(packs.empty() ? "game.none" : "game.note").c_str());
+    EnableWindow(game, !running && gameLanguages.size() > 1);
+}
+
+// Over an installation, the list starts with its language.
+void showInstalledLanguage() {
+    if (installedExe().empty() || !fs::exists(installedExe())) return fillLanguages(chosenLanguage());
+    ib::native::GameSettings now;
+    now.load(installedExe().parent_path() / L"configuracoes.toml");
+    fillLanguages(now.language);
+}
+
 void retranslate() {
     SetWindowTextW(window, T("title").c_str());
     SetWindowTextW(intro, T("intro").c_str());
@@ -221,6 +264,8 @@ void retranslate() {
     SetWindowTextW(editionLabel, T("edition").c_str());
     SetWindowTextW(editionNote, T("edition.note").c_str());
     fillEditions();
+    SetWindowTextW(gameLabel, T("game").c_str());
+    fillLanguages(chosenLanguage());
     SetWindowTextW(discBrowse, T("browse").c_str());
     SetWindowTextW(folderBrowse, T("browse").c_str());
     SetWindowTextW(portable, T("portable").c_str());
@@ -295,6 +340,7 @@ void startBuild() {
                                                                             : ib::builder::Request::Saves::Documents;
     request.edition = SendMessageW(edition, CB_GETCURSEL, 0, 0) == 1 ? ib::builder::Request::Edition::Remastered
                                                                      : ib::builder::Request::Edition::Original;
+    request.language = chosenLanguage();
     request.portableCompiler = SendMessageW(compiler, BM_GETCHECK, 0, 0) == BST_CHECKED;
     request.cancel = &cancelFlag;
     request.kitDir = argKit;
@@ -340,6 +386,9 @@ void layout(int w, int h) {
     MoveWindow(editionLabel, m, y + 4, labelW, 20, TRUE);
     MoveWindow(edition, m + labelW, y, w - 3 * m - labelW - browseW, 200, TRUE); y += row + 2;
     MoveWindow(editionNote, m + labelW, y, w - 2 * m - labelW, 20, TRUE); y += 28;
+    MoveWindow(gameLabel, m, y + 4, labelW, 20, TRUE);
+    MoveWindow(game, m + labelW, y, w - 3 * m - labelW - browseW, 220, TRUE); y += row + 2;
+    MoveWindow(gameNote, m + labelW, y, w - 2 * m - labelW, 20, TRUE); y += 28;
     MoveWindow(portable, m, y, w - 2 * m, 22, TRUE); y += 22;
     MoveWindow(savesNote, m + 18, y, w - 2 * m - 18, 20, TRUE); y += 26;
     MoveWindow(compiler, m, y, w - 2 * m, 22, TRUE); y += 22;
@@ -374,7 +423,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (auto p = pick(true, T("folder")); !p.empty()) { SetWindowTextW(folder, p.c_str()); updateNotes(); }
             return 0;
         case IdFolder:
-            if (HIWORD(wParam) == EN_CHANGE) { updateNotes(); showInstalledEdition(); }
+            if (HIWORD(wParam) == EN_CHANGE) { updateNotes(); showInstalledEdition(); showInstalledLanguage(); }
             return 0;
         case IdPortable:
             updateNotes();
@@ -434,7 +483,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         layout(LOWORD(lParam), HIWORD(lParam));
         return 0;
     case WM_GETMINMAXINFO:
-        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {700, 620};
+        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {700, 676};
         return 0;
     case WM_CLOSE:
         if (running) { cancelFlag = true; return 0; } // closes after the cancel completes
@@ -463,7 +512,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     // Language: saved choice, else the Windows UI language (Portuguese -> pt-BR), else English.
     std::wstring code = prefs.count(L"language") ? prefs[L"language"] : L"";
     if (code.empty()) code = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE ? L"pt-BR" : L"en-US";
-    std::wstring argDisc, argFolder, argEdition;
+    std::wstring argDisc, argFolder, argEdition, argLanguage;
     bool argPortable = false;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -473,6 +522,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         else if (a == L"--disc" && i + 1 < argc) argDisc = argv[++i];
         else if (a == L"--out" && i + 1 < argc) argFolder = argv[++i];
         else if (a == L"--edicao" && i + 1 < argc) argEdition = argv[++i];
+        else if (a == L"--idioma-jogo" && i + 1 < argc) argLanguage = argv[++i];
         else if (a == L"--kit" && i + 1 < argc) argKit = argv[++i];
         else if (a == L"--recomp" && i + 1 < argc) argRecomp = argv[++i];
         else if (a == L"--portatil") argPortable = true;
@@ -493,7 +543,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     cls.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1)); // app/res/program.rc.in
     RegisterClassW(&cls);
     window = CreateWindowW(cls.lpszClassName, L"Illbleed Recompiler", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                           760, 700, nullptr, nullptr, instance, nullptr);
+                           760, 756, nullptr, nullptr, instance, nullptr);
     intro = control(L"STATIC", 0);
     languageLabel = control(L"STATIC", 0);
     language = control(L"COMBOBOX", CBS_DROPDOWNLIST | WS_TABSTOP, IdLanguage);
@@ -509,6 +559,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     editionLabel = control(L"STATIC", 0);
     edition = control(L"COMBOBOX", CBS_DROPDOWNLIST | WS_TABSTOP, IdEdition);
     editionNote = control(L"STATIC", 0);
+    gameLabel = control(L"STATIC", 0);
+    game = control(L"COMBOBOX", CBS_DROPDOWNLIST | WS_TABSTOP, IdGame);
+    gameNote = control(L"STATIC", 0);
     portable = control(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, IdPortable);
     savesNote = control(L"STATIC", 0);
     compiler = control(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, IdCompiler);
@@ -541,6 +594,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SendMessageW(compiler, BM_SETCHECK, compilerDefault ? BST_CHECKED : BST_UNCHECKED, 0);
     retranslate();
     showInstalledEdition();
+    showInstalledLanguage();
+    if (!argLanguage.empty()) {
+        std::string tag;
+        for (wchar_t c : argLanguage) tag += c < 128 ? char(c) : '?';
+        if (const auto asked = ib::native::languageOf(tag)) fillLanguages(*asked);
+    }
     if (!argEdition.empty()) SendMessageW(edition, CB_SETCURSEL, argEdition == L"remastered" ? 1 : 0, 0);
     ShowWindow(window, show);
     RECT area;

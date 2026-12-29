@@ -8,6 +8,11 @@ add_executable(ib_native_files_tests unit/native_files.cpp)
 target_link_libraries(ib_native_files_tests PRIVATE ib_native_files)
 add_test(NAME native_files COMMAND ib_native_files_tests)
 
+# IB17-L0: language packs, with invented texts.
+add_executable(ib_language_packs_tests unit/language_packs.cpp)
+target_link_libraries(ib_language_packs_tests PRIVATE ib_native_files)
+add_test(NAME language_packs COMMAND ib_language_packs_tests "${CMAKE_CURRENT_BINARY_DIR}/language-packs")
+
 add_executable(ib_native_events_tests unit/native_events.cpp)
 target_link_libraries(ib_native_events_tests PRIVATE ib_native_events)
 add_test(NAME native_events COMMAND ib_native_events_tests)

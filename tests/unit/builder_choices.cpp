@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -40,6 +41,42 @@ int main(int argc, char** argv) {
     check(nothing, {true, Edition::Remastered}, "updating keeps the edition");
     check(portable, {false, Edition::Remastered}, "changing the saves keeps the edition");
     check(original, {true, Edition::Original}, "back to Original keeps the saves");
+
+    // IB17-L0: the packs of the kit and of the installation, and the language written in the player's settings.
+    using ib::native::Language;
+    const auto expect = [&](bool ok, const char* what) { if (!ok) { std::cerr << "FAIL: " << what << '\n'; ++failures; } };
+    const fs::path kit = folder / "kit", game = folder / "jogo", stage = folder / "pacote";
+    for (const auto& f : {kit, game, stage}) { fs::remove_all(f); fs::create_directories(f); }
+    const auto pack = [](const fs::path& where, const std::string& tag, const std::string& version, const std::string& disc = "T46001N V1.002") {
+        fs::create_directories(where / tag);
+        std::ofstream(where / tag / "idioma.toml") << "formato = 1\nidioma = \"" << tag << "\"\njogo = \"" << disc << "\"\nversao = \"" << version << "\"\n";
+        std::ofstream(where / tag / "textos.tsv") << "# inventado\n";
+        std::ofstream(where / tag / "rascunho.txt") << "fica na pasta de quem traduz";
+    };
+    expect(ib::builder::languagePacksFor(kit, game).empty(), "no packs: English only");
+    std::vector<std::string> lines;
+    const auto log = [&](const std::string& l) { lines.push_back(l); };
+    ib::builder::copyLanguagePacks(kit, stage, log);
+    expect(lines.empty() && fs::is_empty(stage), "a kit without packs changes nothing in the package");
+    pack(kit / "mods-padrao", "fr", "2");
+    pack(kit / "mods-padrao", "es", "2", "OUTRO");
+    pack(game / "idiomas", "fr", "1");
+    pack(game / "idiomas", "pt-BR", "1");
+    const auto packs = ib::builder::languagePacksFor(kit, game);
+    expect(packs.size() == 2 && packs[0].language == Language::Portuguese && packs[1].language == Language::French && packs[1].version == "2",
+           "the kit's pack comes before the installed one");
+    ib::builder::copyLanguagePacks(kit, stage, log);
+    expect(fs::exists(stage / "idiomas" / "fr" / "textos.tsv") && !fs::exists(stage / "idiomas" / "fr" / "rascunho.txt") && !fs::exists(stage / "idiomas" / "es"),
+           "only the files of a usable pack go into the package");
+    expect(lines.size() == 2 && lines[0].starts_with("warning: ") && lines[1] == "language pack: fr (not reviewed by a native speaker)", "and the log says so");
+
+    const auto settings = [&] { std::ifstream in(game / "configuracoes.toml", std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+    expect(ib::builder::chooseLanguage(game, Language::French) && settings() == "[idioma]\njogo = \"fr\"\n", "a new installation gets only that value");
+    std::ofstream(game / "configuracoes.toml", std::ios::binary | std::ios::trunc) << "# meu\n[audio]\nvolume = 40\n[idioma]\njogo = \"en\"\n";
+    expect(ib::builder::chooseLanguage(game, Language::Chinese) && settings() == "# meu\n[audio]\nvolume = 40\n[idioma]\njogo = \"zh-CN\"\n",
+           "over the player's settings, one line changes");
+    expect(!fs::exists(game / "configuracoes.toml.new") && !ib::builder::chooseLanguage(folder / "nao existe", Language::French), "nothing is left behind; a failure is told");
+    for (const auto& f : {kit, game, stage}) fs::remove_all(f);
     if (!failures) std::cout << "builder choices ok\n";
     return failures ? 1 : 0;
 }

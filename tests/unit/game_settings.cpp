@@ -72,6 +72,21 @@ void testVersion() {
     check(!back.parse("[versao]\nprocurar = talvez\n", &problems) && !back.searchVersion && problems == "versao/procurar: talvez\n", "a bad value is reported");
 }
 
+void testLanguage() {
+    GameSettings s, back;
+    check(s.language == Language::English && GameSettings::defaults(Edition::Remastered).language == Language::English, "the game starts in English");
+    check(back.parse("[tela]\nvsync = true\n") && back.language == Language::English, "a file from before the key is English");
+    for (const auto& l : languages()) {
+        s.language = l.language;
+        check(back.parse(s.text()) && back == s, std::string("round trip: ") + l.tag);
+    }
+    s.usePictureOf(Edition::Remastered);
+    check(s.language == Language::Chinese, "the picture of the edition does not change the language");
+    std::string problems;
+    check(!back.parse("[idioma]\njogo = \"klingon\"\n", &problems) && problems == "idioma/jogo: klingon\n", "an unknown language is reported");
+    check(!GameSettings{}.parse("[idioma]\njogo = \n"), "and so is an empty one");
+}
+
 void testQuality() {
     using Q = GameSettings::Quality;
     GameSettings s, back;
@@ -250,6 +265,39 @@ void testMenu() {
         f.menu.press(MenuKey::Right);
         check(!f.settings.searchVersion && f.value(row) == L"done by the launcher" && !f.menu.takeSettingsChange(), "no effect in the launcher");
     }
+    {   // The game's language: English and the packs that are there.
+        Fixture f;
+        const wchar_t* const row = L"Game language";
+        f.go(row);
+        const auto plain = f.menu.hint();
+        check(f.value(row) == L"English (no other one installed)", "without packs the game is in English");
+        f.menu.press(MenuKey::Right);
+        f.menu.press(MenuKey::Confirm);
+        check(f.settings.language == Language::English && !f.menu.takeSettingsChange(), "and there is nothing to choose");
+        SettingsMenu::Support support;
+        support.languages = {{Language::Portuguese, "1", false, {}}, {Language::Japanese, "1", true, {}}};
+        f.menu.setSupport(support);
+        check(f.value(row) == L"English" && f.menu.hint() == plain, "English needs no mark");
+        f.menu.press(MenuKey::Right);
+        check(f.settings.language == Language::Portuguese && f.value(row) == L"Brazilian Portuguese (not reviewed)" && f.menu.takeSettingsChange(), "a pack");
+        check(f.menu.hint().find(L"not reviewed by a native speaker.\n") != std::wstring::npos, "the mark in full below");
+        f.menu.press(MenuKey::Down);
+        check(f.menu.hint() == plain, "only on its row");
+        f.menu.press(MenuKey::Up);
+        f.menu.press(MenuKey::Right);
+        check(f.settings.language == Language::Japanese && f.value(row) == L"Japanese" && f.menu.hint().find(L"reviewed") == std::wstring::npos, "a reviewed one");
+        f.menu.press(MenuKey::Right);
+        check(f.settings.language == Language::English, "around to English");
+        f.menu.press(MenuKey::Left);
+        check(f.settings.language == Language::Japanese, "and back");
+        support.languageRefused = true;
+        f.menu.setSupport(support);
+        check(f.value(row) == L"Japanese (unusable pack: in English)", "a pack for another disc");
+        f.settings.language = Language::Russian;
+        check(f.value(row) == L"Russian (no pack: in English)" && f.menu.hint() == plain, "the choice stays without its pack");
+        f.menu.press(MenuKey::Left);
+        check(f.settings.language == Language::English, "and the next one is English");
+    }
     {   // Quit asks first, and "no" is the default answer.
         Fixture f;
         f.enter(L"Quit to desktop");
@@ -424,6 +472,7 @@ void testMenu() {
 int main() {
     testFile();
     testVersion();
+    testLanguage();
     testQuality();
     testEditions();
     testArea();
