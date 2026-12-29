@@ -1,23 +1,16 @@
 #version 450
 // IB17.4, contact shadow: how much of the space near a surface is taken by what stands on it or beside it, from
-// the depth of the opaque drawings. Output: light that stays (1 = all) and 1/w, for the blur of the next step.
-#ifdef IB_SAMPLES
-layout(set = 0, binding = 0) uniform sampler2DMS depthMap; // the first sample is enough
-#else
-layout(set = 0, binding = 0) uniform sampler2D depthMap;
-#endif
-layout(push_constant) uniform Contact { vec2 size; float focal; float radius; float strength; float unused; } contact;
+// the small copy of the depth of the opaque drawings. Output: light that stays (1 = all) and 1/w, for the next step.
+layout(set = 0, binding = 0) uniform sampler2D nearMap;
+layout(push_constant) uniform Contact { vec2 size; float focal; float radius; float strength; float fog; int spacing; } contact;
 layout(location = 0) out vec2 result;
 
 const int kSteps = 16;
 
-float nearness(ivec2 p) {
-    const float d = texelFetch(depthMap, clamp(p, ivec2(0), ivec2(contact.size) - 1), 0).r;
-    return d / max(1.0 - d, 1e-7);
-}
-vec3 position(ivec2 p) {
+float nearness(ivec2 p) { return texelFetch(nearMap, clamp(p, ivec2(0), textureSize(nearMap, 0) - 1), 0).r; }
+vec3 position(ivec2 p) { // where the pixel of the picture that this point holds is
     const float w = 1.0 / max(nearness(p), 1e-7);
-    return vec3((vec2(p) + 0.5 - contact.size * 0.5) / contact.focal * w, w);
+    return vec3((vec2(p * contact.spacing) + 0.5 - contact.size * 0.5) / contact.focal * w, w);
 }
 vec3 slope(vec3 before, vec3 here, vec3 after) { // the side that belongs to the same surface
     const vec3 a = here - before, b = after - here;
@@ -39,13 +32,13 @@ void main() {
     if (dot(across, across) == 0.0) return;
     vec3 normal = normalize(across);
     if (dot(normal, here) > 0.0) normal = -normal; // towards the camera
-    // The pattern turns from pixel to pixel in blocks of 4x4, which the next step averages.
+    // The pattern turns from point to point in blocks of 4x4, which the next step averages.
     const float turn = float((p.x & 3) * 4 + (p.y & 3)) * (6.2831853 / 16.0);
     float taken = 0.0;
     for (int i = 0; i < kSteps; ++i) {
         const float angle = float(i) * 2.3999632 + turn;
         const float far = reach * sqrt((float(i) + 0.5) / float(kSteps));
-        const vec3 v = position(p + ivec2(round(vec2(cos(angle), sin(angle)) * max(far, 1.0)))) - here;
+        const vec3 v = position(p + ivec2(round(vec2(cos(angle), sin(angle)) * max(far / float(contact.spacing), 1.0)))) - here;
         const float d2 = dot(v, v), r2 = contact.radius * contact.radius;
         if (d2 >= r2 || d2 == 0.0) continue; // another object, far behind or in front
         taken += max(dot(normal, v) * inversesqrt(d2) - 0.15, 0.0) * (1.0 - d2 / r2);

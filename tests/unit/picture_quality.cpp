@@ -52,6 +52,14 @@ RenderList room(bool box) {
     }
     return l;
 }
+// A 2D screen: panels one over the other, each at one depth.
+RenderList panels() {
+    RenderList l;
+    backdrop(l);
+    quad(l, solid(), flat(100, 100, .5f, kFloor), flat(500, 100, .5f, kFloor), flat(500, 400, .5f, kFloor), flat(100, 400, .5f, kFloor));
+    quad(l, solid(), flat(200, 200, .52f, kBox), flat(300, 200, .52f, kBox), flat(300, 300, .52f, kBox), flat(200, 300, .52f, kBox));
+    return l;
+}
 int light(uint32_t p) { return int((p & 255) + (p >> 8 & 255) + (p >> 16 & 255)); }
 
 VulkanBackend card;
@@ -145,12 +153,7 @@ void testContact() {
     const auto empty = room(false);
     check(draw(empty, {}).native == draw(empty, on).native, "a floor with nothing on it is the same");
 
-    // A 2D screen: panels one over the other, each at one depth.
-    RenderList panels;
-    backdrop(panels);
-    quad(panels, solid(), flat(100, 100, .5f, kFloor), flat(500, 100, .5f, kFloor), flat(500, 400, .5f, kFloor), flat(100, 400, .5f, kFloor));
-    quad(panels, solid(), flat(200, 200, .52f, kBox), flat(300, 200, .52f, kBox), flat(300, 300, .52f, kBox), flat(200, 300, .52f, kBox));
-    check(draw(panels, {}).native == draw(panels, on).native, "a 2D screen gets no shadow");
+    check(draw(panels(), {}).native == draw(panels(), on).native, "a 2D screen gets no shadow");
 
     // What is transparent comes after: the shadow stays under it.
     auto bar = l;
@@ -171,6 +174,46 @@ void testContact() {
     fog.frame.fogTable.fill(0xffff);
     for (auto& d : fog.draws) if (d.first) d.state.fog = 0;
     check(at(draw(fog, on).native, foot) == at(draw(fog, {}).native, foot), "nor does it come through the fog");
+}
+
+// With a larger picture the shadow has fewer points than the picture has pixels: it must be about the same shadow, and stay
+// within the edges of what it is on.
+void testContactLarge() {
+    const auto l = room(true), empty = room(false);
+    const auto foot = seen({0, 3, 11.8f}, 0), side = seen({1, 1.5f, 12}, 0);
+    const auto taken = [&](const Quality& q, const Vertex& v) { // how much light the shadow takes, of a small area
+        Quality off = q;
+        off.contact = false;
+        const auto with = draw(l, q).native, without = draw(l, off).native;
+        double a = 0, b = 0;
+        for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 2; ++x) {
+                const size_t i = size_t(int(v.y) + y) * 640 + size_t(int(v.x) + x);
+                a += light(with[i]);
+                b += light(without[i]);
+            }
+        return 1 - a / b;
+    };
+    const double console = taken({1, 1, 1, true}, foot);
+    for (const Quality& q : {Quality{2, 1, 1, true}, Quality{2, 4, 16, true}, Quality{3, 4, 16, true}, Quality{4, 1, 1, true}}) {
+        if (q.samples > card.maxSamples()) continue;
+        const std::string name = std::to_string(q.scale) + "x with " + std::to_string(q.samples) + " samples: ";
+        Quality off = q;
+        off.contact = false;
+        const double now = taken(q, foot);
+        // Softer or stronger by up to a fifth: its points are averaged over more or less of the floor.
+        check(std::abs(now - console) < console / 5, name + "the shadow at the foot is as with the console's size: " + std::to_string(console) + " and " + std::to_string(now));
+        const auto with = draw(l, q).high, without = draw(l, off).high;
+        size_t brighter = 0, leaked = 0;
+        for (size_t i = 0; i < with.size(); ++i) brighter += light(with[i]) > light(without[i]);
+        check(!brighter, name + "no point gets brighter");
+        // Across the side of the box, above what the floor darkens: the floor seen beside it is far behind.
+        const size_t width = size_t(640) * q.scale, row = size_t(side.y * float(q.scale)) * width, edge = size_t(side.x * float(q.scale));
+        for (size_t x = edge - 40; x < edge + 40; ++x) leaked += with[row + x] != without[row + x];
+        check(!leaked && with[row + edge - 40] != with[row + edge + 40], name + "nothing leaks over the edge of the box");
+        check(draw(empty, q).high == draw(empty, off).high, name + "a floor with nothing on it is the same");
+        check(draw(panels(), q).high == draw(panels(), off).high, name + "a 2D screen gets no shadow");
+    }
 }
 
 void testOthers() {
@@ -199,6 +242,7 @@ int main() {
     testSmoothing();
     testFilter();
     testContact();
+    testContactLarge();
     testOthers();
     std::cout << (failures ? "FAILED\n" : "picture quality ok\n");
     return failures ? 1 : 0;

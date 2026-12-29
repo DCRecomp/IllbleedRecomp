@@ -4,9 +4,11 @@ set(IB_SPIRV
     "pvr_frag|kPvrFrag|pvr.frag|"
     "pvr_samples_frag|kPvrSamplesFrag|pvr.frag|IB_SAMPLES"
     "screen_vert|kScreenVert|screen.vert|"
+    "contact_depth_frag|kContactDepthFrag|contact_depth.frag|"
+    "contact_depth_samples_frag|kContactDepthSamplesFrag|contact_depth.frag|IB_SAMPLES"
     "contact_frag|kContactFrag|contact.frag|"
-    "contact_samples_frag|kContactSamplesFrag|contact.frag|IB_SAMPLES"
-    "contact_blend_frag|kContactBlendFrag|contact_blend.frag|")
+    "contact_blend_frag|kContactBlendFrag|contact_blend.frag|"
+    "contact_blend_samples_frag|kContactBlendSamplesFrag|contact_blend.frag|IB_SAMPLES")
 
 # Splits an entry into _name, _array, _file and _flags (for glslc).
 macro(ib_spirv_entry entry)
