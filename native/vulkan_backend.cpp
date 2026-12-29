@@ -2,8 +2,10 @@
 #include "ib/vulkan_backend.hpp"
 
 #include "contact_blend_frag_spv.h"
+#include "contact_blend_samples_frag_spv.h"
+#include "contact_depth_frag_spv.h"
+#include "contact_depth_samples_frag_spv.h"
 #include "contact_frag_spv.h"
-#include "contact_samples_frag_spv.h"
 #include "pvr_frag_spv.h"
 #include "pvr_samples_frag_spv.h"
 #include "pvr_vert_spv.h"
@@ -23,14 +25,17 @@
 namespace ib::native::render {
 namespace {
 constexpr VkFormat kColor = VK_FORMAT_R8G8B8A8_UNORM, kDepth = VK_FORMAT_D32_SFLOAT, kTexel = VK_FORMAT_B8G8R8A8_UNORM,
-                   kShade = VK_FORMAT_R16G16_SFLOAT;
+                   kNear = VK_FORMAT_R32_SFLOAT, kShade = VK_FORMAT_R16G16_SFLOAT;
 
 struct PackedVertex { float x, y, z, u, v; uint32_t base, offset; };
 struct PushConstants { float width, height; uint32_t flags; float alphaRef; };
-// The contact shadow (contact.frag, contact_blend.frag). Focal: distance from the eye to the picture in pixels of
-// the console's picture, estimated from the game's drawings. Radius: how far the shadow reaches, in game units.
-struct ContactConstants { float width, height, focal, radius, strength, fog; };
+// The contact shadow (contact_depth.frag, contact.frag, contact_blend.frag). Focal: distance from the eye to the
+// picture in pixels of the console's picture, estimated from the game's drawings. Radius: how far the shadow reaches,
+// in game units.
+// Spacing: with a larger picture the shadow has one point for each 2x2 pixels, as it is soft and costs the most.
+struct ContactConstants { float width, height, focal, radius, strength, fog; int32_t spacing; };
 constexpr float kFocal = 405, kContactRadius = 1.2f, kContactStrength = 1;
+constexpr uint32_t contactSpacing(unsigned scale) { return scale > 1 ? 2 : 1; }
 constexpr uint32_t kPushBytes = std::max(sizeof(PushConstants), sizeof(ContactConstants));
 struct FrameUniforms {
     float fogColorTable[4], fogColorVertex[4];
@@ -74,7 +79,9 @@ struct VulkanBackend::State {
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkShaderModule vertex = VK_NULL_HANDLE, fragment = VK_NULL_HANDLE, fragmentSamples = VK_NULL_HANDLE;
-    VkShaderModule screen = VK_NULL_HANDLE, contact = VK_NULL_HANDLE, contactSamples = VK_NULL_HANDLE, contactBlend = VK_NULL_HANDLE;
+    VkShaderModule screen = VK_NULL_HANDLE, contact = VK_NULL_HANDLE;
+    VkShaderModule contactDepth = VK_NULL_HANDLE, contactDepthSamples = VK_NULL_HANDLE; // these two read the depth of the drawing
+    VkShaderModule contactBlend = VK_NULL_HANDLE, contactBlendSamples = VK_NULL_HANDLE;
     unsigned maxSamples = 1, maxAnisotropy = 1;
     std::map<int, VkPipeline> pipelines;
     std::array<VkSampler, 18> samplers{};
@@ -82,7 +89,7 @@ struct VulkanBackend::State {
     unsigned clearAnisotropy = 1, clearSamples = 1;
     Image color, depth;    // one sample per pixel; depth has the samples of the drawing
     Image colorSamples;    // with smoothing: the drawing, averaged into color at the end
-    Image shade;           // contact shadow before it is averaged
+    Image nearMap, shade;  // contact shadow: the small copy of the depth, and the light before it is averaged
     unsigned targetSamples = 1;
     bool targetContact = false;
     uint32_t width = 0, height = 0;
@@ -134,7 +141,7 @@ struct VulkanBackend::State {
         for (auto& [k, p] : pipelines) vkDestroyPipeline(device, p, nullptr);
         for (auto smp : samplers) if (smp) vkDestroySampler(device, smp, nullptr);
         for (auto smp : clearSamplers) if (smp) vkDestroySampler(device, smp, nullptr);
-        for (auto m : {vertex, fragment, fragmentSamples, screen, contact, contactSamples, contactBlend})
+        for (auto m : {vertex, fragment, fragmentSamples, screen, contact, contactDepth, contactDepthSamples, contactBlend, contactBlendSamples})
             if (m) vkDestroyShaderModule(device, m, nullptr);
         if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
         if (setLayout) vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
@@ -214,7 +221,7 @@ struct VulkanBackend::State {
         if (img.memory) vkFreeMemory(device, img.memory, nullptr);
         img = {};
     }
-    void freeTarget() { destroy(color); destroy(depth); destroy(colorSamples); destroy(shade); }
+    void freeTarget() { destroy(color); destroy(depth); destroy(colorSamples); destroy(nearMap); destroy(shade); }
 
     bool init() {
         tried = true;
@@ -285,11 +292,12 @@ struct VulkanBackend::State {
         if (vkAllocateCommandBuffers(device, &ci, &commands) != VK_SUCCESS) return fail(VulkanProblem::NoResources);
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         if (vkCreateFence(device, &fi, nullptr, &fence) != VK_SUCCESS) return fail(VulkanProblem::NoResources);
-        VkDescriptorSetLayoutBinding bindings[2]{};
+        VkDescriptorSetLayoutBinding bindings[3]{};
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         bindings[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        bindings[2] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}; // contact_blend.frag only
         VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        dl.bindingCount = 2;
+        dl.bindingCount = 3;
         dl.pBindings = bindings;
         if (vkCreateDescriptorSetLayout(device, &dl, nullptr, &setLayout) != VK_SUCCESS) return fail(VulkanProblem::NoResources);
         VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes};
@@ -307,10 +315,12 @@ struct VulkanBackend::State {
         };
         if (!module(kPvrVert, sizeof(kPvrVert), vertex) || !module(kPvrFrag, sizeof(kPvrFrag), fragment) ||
             !module(kScreenVert, sizeof(kScreenVert), screen) || !module(kContactFrag, sizeof(kContactFrag), contact) ||
+            !module(kContactDepthFrag, sizeof(kContactDepthFrag), contactDepth) ||
             !module(kContactBlendFrag, sizeof(kContactBlendFrag), contactBlend))
             return fail(VulkanProblem::NoResources);
         if (maxSamples > 1 && (!module(kPvrSamplesFrag, sizeof(kPvrSamplesFrag), fragmentSamples) ||
-                               !module(kContactSamplesFrag, sizeof(kContactSamplesFrag), contactSamples)))
+                               !module(kContactDepthSamplesFrag, sizeof(kContactDepthSamplesFrag), contactDepthSamples) ||
+                               !module(kContactBlendSamplesFrag, sizeof(kContactBlendSamplesFrag), contactBlendSamples)))
             maxSamples = 1;
         for (int filter = 0; filter < 2; ++filter)
             for (int wrap = 0; wrap < 9; ++wrap)
@@ -349,21 +359,23 @@ struct VulkanBackend::State {
         return true;
     }
 
-    // The drawings of the game, and the two steps of the contact shadow over the whole picture.
-    enum class Step { Draw, Contact, ContactBlend };
+    // The drawings of the game, and the three steps of the contact shadow over the whole picture.
+    enum class Step { Draw, ContactDepth, Contact, ContactBlend };
     VkPipeline pipeline(bool blend, uint8_t src, uint8_t dst, unsigned samples) {
         return pipeline(Step::Draw, blend, src, dst, samples);
     }
     VkPipeline pipeline(Step step, bool blend, uint8_t src, uint8_t dst, unsigned samples) {
         const int key = (int(step) * 16 + int(samples)) * 128 + (blend ? 1 + src * 8 + dst : 0);
         if (auto it = pipelines.find(key); it != pipelines.end()) return it->second;
-        const bool draws = step == Step::Draw, shades = step == Step::Contact;
+        const bool draws = step == Step::Draw, onPicture = draws || step == Step::ContactBlend, many = samples > 1;
+        const VkShaderModule painter = draws ? (many ? fragmentSamples : fragment)
+                                       : step == Step::ContactDepth ? (many ? contactDepthSamples : contactDepth)
+                                       : step == Step::ContactBlend ? (many ? contactBlendSamples : contactBlend) : contact;
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
                      draws ? vertex : screen, "main", nullptr};
         stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-                     draws ? (samples > 1 ? fragmentSamples : fragment) : shades ? (samples > 1 ? contactSamples : contact) : contactBlend,
-                     "main", nullptr};
+                     painter, "main", nullptr};
         VkVertexInputBindingDescription binding{0, sizeof(PackedVertex), VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription attrs[5] = {
             {0, 0, VK_FORMAT_R32G32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32_SFLOAT, 8}, {2, 0, VK_FORMAT_R32G32_SFLOAT, 12},
@@ -382,10 +394,10 @@ struct VulkanBackend::State {
         rs.cullMode = VK_CULL_MODE_NONE; // culling is resolved in the command list
         rs.lineWidth = 1;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-        // The step that reads the depth writes one value per pixel, whatever the samples it reads.
-        ms.rasterizationSamples = shades ? VK_SAMPLE_COUNT_1_BIT : VkSampleCountFlagBits(samples);
+        // The first steps of the shadow write one value per point, whatever the samples of the picture.
+        ms.rasterizationSamples = onPicture ? VkSampleCountFlagBits(samples) : VK_SAMPLE_COUNT_1_BIT;
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-        ds.depthTestEnable = VK_TRUE;
+        ds.depthTestEnable = draws;
         VkPipelineColorBlendAttachmentState att{};
         att.colorWriteMask = 0xf;
         if (blend) {
@@ -404,8 +416,8 @@ struct VulkanBackend::State {
         dy.pDynamicStates = dyn;
         VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
         ri.colorAttachmentCount = 1;
-        ri.pColorAttachmentFormats = shades ? &kShade : &kColor;
-        ri.depthAttachmentFormat = shades ? VK_FORMAT_UNDEFINED : kDepth;
+        ri.pColorAttachmentFormats = onPicture ? &kColor : step == Step::ContactDepth ? &kNear : &kShade;
+        ri.depthAttachmentFormat = draws ? kDepth : VK_FORMAT_UNDEFINED;
         VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gp.pNext = &ri;
         gp.stageCount = 2;
@@ -441,12 +453,14 @@ struct VulkanBackend::State {
         targetSamples = samples;
         targetContact = contactShadow;
         const uint32_t W = w * scale, H = h * scale;
+        const uint32_t each = contactSpacing(scale), across = (W + each - 1) / each, down = (H + each - 1) / each;
+        constexpr VkImageUsageFlags drawnAndRead = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         const VkImageUsageFlags read = contactShadow ? VK_IMAGE_USAGE_SAMPLED_BIT : 0;
         if (!makeImage(color, W, H, 1, kColor, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT) ||
             !makeImage(depth, W, H, 1, kDepth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | read, VK_IMAGE_ASPECT_DEPTH_BIT, samples) ||
             (samples > 1 && !makeImage(colorSamples, W, H, 1, kColor, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT, samples)) ||
-            (contactShadow && !makeImage(shade, W, H, 1, kShade, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                                         VK_IMAGE_ASPECT_COLOR_BIT)) ||
+            (contactShadow && (!makeImage(nearMap, across, down, 1, kNear, drawnAndRead, VK_IMAGE_ASPECT_COLOR_BIT) ||
+                               !makeImage(shade, across, down, 1, kShade, drawnAndRead, VK_IMAGE_ASPECT_COLOR_BIT))) ||
             !makeBuffer(readback, VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
             freeTarget(); // half made: the next picture starts again
             return false;
@@ -617,12 +631,12 @@ bool VulkanBackend::draw(const RenderList& list, const Quality& quality, std::ve
     }
     s.uploads += uploads.size();
 
-    const uint32_t sets = uint32_t(list.draws.size()) + 2; // two for the contact shadow
+    const uint32_t sets = uint32_t(list.draws.size()) + 3; // three for the contact shadow
     if (s.poolSets < sets) {
         if (s.descriptorPool) vkDestroyDescriptorPool(s.device, s.descriptorPool, nullptr);
         s.descriptorPool = VK_NULL_HANDLE;
         s.poolSets = std::max(sets * 2, 256u);
-        VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, s.poolSets},
+        VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, s.poolSets * 2},
                                          {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, s.poolSets}};
         VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         dp.maxSets = s.poolSets;
@@ -663,14 +677,21 @@ bool VulkanBackend::draw(const RenderList& list, const Quality& quality, std::ve
         describe(descriptorSets[i], st.linear && quality.anisotropy > 1 ? s.clearSamplers[wrap] : s.samplers[size_t(filter) * 9 + wrap],
                  images[tex]->view);
     }
-    VkPipeline shadePipe = VK_NULL_HANDLE, shadeBlendPipe = VK_NULL_HANDLE;
-    const VkDescriptorSet depthSet = descriptorSets[list.draws.size()], shadeSet = descriptorSets[list.draws.size() + 1];
+    VkPipeline nearPipe = VK_NULL_HANDLE, shadePipe = VK_NULL_HANDLE, shadeBlendPipe = VK_NULL_HANDLE;
+    const VkDescriptorSet *const contactSets = &descriptorSets[list.draws.size()];
+    const VkDescriptorSet depthSet = contactSets[0], nearSet = contactSets[1], shadeSet = contactSets[2];
     if (contact) {
-        shadePipe = s.pipeline(State::Step::Contact, false, 0, 0, samples);
+        nearPipe = s.pipeline(State::Step::ContactDepth, false, 0, 0, samples);
+        shadePipe = s.pipeline(State::Step::Contact, false, 0, 0, 1);
         shadeBlendPipe = s.pipeline(State::Step::ContactBlend, true, 0, 2, samples); // the picture times the light
-        if (!shadePipe || !shadeBlendPipe) return false;
+        if (!nearPipe || !shadePipe || !shadeBlendPipe) return false;
         describe(depthSet, s.samplers[0], s.depth.view);
+        describe(nearSet, s.samplers[0], s.nearMap.view);
         describe(shadeSet, s.samplers[0], s.shade.view);
+        const VkDescriptorImageInfo full{s.samplers[0], s.depth.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, shadeSet, 2, 0, 1,
+                                         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &full, nullptr, nullptr};
+        vkUpdateDescriptorSets(s.device, 1, &write, 0, nullptr);
     }
 
     VkCommandBuffer cmd = s.commands;
@@ -733,52 +754,67 @@ bool VulkanBackend::draw(const RenderList& list, const Quality& quality, std::ve
     static const VkCompareOp ops[8] = {VK_COMPARE_OP_NEVER, VK_COMPARE_OP_LESS, VK_COMPARE_OP_EQUAL, VK_COMPARE_OP_LESS_OR_EQUAL,
                                        VK_COMPARE_OP_GREATER, VK_COMPARE_OP_NOT_EQUAL, VK_COMPARE_OP_GREATER_OR_EQUAL, VK_COMPARE_OP_ALWAYS};
     VkPipeline bound = VK_NULL_HANDLE;
-    // Between the solid drawings and the translucent ones: the light that reaches each point, from the depth, and
-    // then the picture times that light.
+    // Between the solid drawings and the translucent ones: a small copy of the depth, the light that reaches each of
+    // its points, and then the picture times that light.
     const auto castContact = [&] {
         constexpr VkPipelineStageFlags depthStages = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-        ContactConstants cc{float(W), float(H), kFocal * float(scale), kContactRadius, kContactStrength, 0};
+        const uint32_t each = contactSpacing(scale);
+        ContactConstants cc{float(W), float(H), kFocal * float(scale), kContactRadius, kContactStrength, 0, int32_t(each)};
         for (size_t i = 0; i < solid; ++i) if (list.draws[i].state.fog == 0) cc.fog = 1;
-        const auto whole = [&](VkPipeline pipe, VkDescriptorSet set) {
+        const auto whole = [&](VkPipeline pipe, VkDescriptorSet set, const VkRenderingInfo& on) {
+            const VkViewport view{0, 0, float(on.renderArea.extent.width), float(on.renderArea.extent.height), 0, 1};
+            vkCmdBeginRendering(cmd, &on);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            vkCmdSetViewport(cmd, 0, 1, &view);
+            vkCmdSetScissor(cmd, 0, 1, &on.renderArea);
             vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_ALWAYS);
             vkCmdSetDepthWriteEnable(cmd, VK_FALSE);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 1, &set, 0, nullptr);
             vkCmdPushConstants(cmd, s.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof cc, &cc);
             vkCmdDraw(cmd, 3, 1, 0, 0);
+            vkCmdEndRendering(cmd);
+        };
+        const auto step = [&](VkPipeline pipe, VkDescriptorSet set, const Image& to) { // into an image that the next step reads
+            barrier(cmd, to.image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+            VkRenderingAttachmentInfo la{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            la.imageView = to.view;
+            la.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            la.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            la.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo linfo = rinfo;
+            linfo.renderArea.extent = {(W + each - 1) / each, (H + each - 1) / each};
+            linfo.pColorAttachments = &la;
+            linfo.pDepthAttachment = nullptr;
+            whole(pipe, set, linfo);
+            barrier(cmd, to.image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        };
+        const auto afterDrawing = [&] { // what was drawn so far is under what comes next
+            barrier(cmd, samples > 1 ? s.colorSamples.image : s.color.image, VK_IMAGE_ASPECT_COLOR_BIT, 1,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
         };
         vkCmdEndRendering(cmd);
         barrier(cmd, s.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depthStages, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-        barrier(cmd, s.shade.image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-        VkRenderingAttachmentInfo la{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        la.imageView = s.shade.view;
-        la.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        la.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        la.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        VkRenderingInfo linfo = rinfo;
-        linfo.pColorAttachments = &la;
-        linfo.pDepthAttachment = nullptr;
-        vkCmdBeginRendering(cmd, &linfo);
-        whole(shadePipe, depthSet);
-        vkCmdEndRendering(cmd);
-        barrier(cmd, s.shade.image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        step(nearPipe, depthSet, s.nearMap);
+        step(shadePipe, nearSet, s.shade);
+        afterDrawing();
+        ca.loadOp = da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        VkRenderingInfo picture = rinfo;
+        picture.pDepthAttachment = nullptr; // it is read
+        whole(shadeBlendPipe, shadeSet, picture);
+        afterDrawing();
         barrier(cmd, s.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, depthStages,
                 VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-        const VkImage drawn = samples > 1 ? s.colorSamples.image : s.color.image;
-        barrier(cmd, drawn, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-        ca.loadOp = da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         da.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         average();
-        vkCmdBeginRendering(cmd, &rinfo);
-        whole(shadeBlendPipe, shadeSet);
+        vkCmdBeginRendering(cmd, &rinfo); // with the view of the whole picture, as the last step left it
         bound = VK_NULL_HANDLE;
     };
     for (size_t i = 0; i < list.draws.size(); ++i) {

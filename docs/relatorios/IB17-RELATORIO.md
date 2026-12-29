@@ -335,6 +335,47 @@ As listas e imagens de comparação ficam em `tmp/rel170/`.
 
 IB17.5: pacotes de texturas em alta definição.
 
+### 10. Sombra de contato mais leve (29/12/2026)
+
+Na placa integrada, a sombra custava quase tanto quanto o resto da imagem. Agora ela é feita em três passos:
+
+1. `contact_depth.frag` copia a profundidade para uma imagem pequena, com um ponto a cada 2x2 pixels (em `1x`, um por
+   pixel). Ler essa cópia é bem mais barato que ler a profundidade grande e suavizada.
+2. `contact.frag` calcula a sombra só nesses pontos, com as mesmas 16 leituras de antes.
+3. `contact_blend.frag` amplia a sombra: cada pixel usa só os pontos vizinhos que estão na mesma superfície, pela
+   profundidade em tamanho cheio (até 5% de diferença). Assim a sombra não passa da borda dos objetos. Pixels em que a
+   cor não mudaria são pulados.
+
+Jogo na placa integrada (AMD Radeon do Ryzen 7 9700X), janela de 1920x1080, entrada do parque, sombra ligada:
+
+| Configuração | Campos por segundo | Placa por imagem | Desenho por imagem |
+|---|---|---|---|
+| `2x`, `4x`, `16x`, antes | 32,1 | 26,9 a 27,1 ms | 29,5 a 29,6 ms |
+| `2x`, `4x`, `16x`, depois | **59,9 a 60,1** | 14,2 a 14,4 ms | 15,4 a 15,7 ms |
+| Alta (`3x`, `4x`, `16x`), antes | 19,0 a 19,4 | 48,3 a 49,3 ms | 50,2 a 51,2 ms |
+| Alta (`3x`, `4x`, `16x`), depois | 25,5 a 28,8 | 30,8 a 34,6 ms | 33,1 a 37,4 ms |
+
+O limite para 60 é 16,7 ms, então em `2x` a folga é de cerca de 1 ms. As medições não foram limpas: outro projeto
+compilava ao mesmo tempo (antes e depois), sem usar essa placa. Nas linhas de `2x`, a opção de 60 imagens por
+segundo estava desligada; ligada, o resultado depois foi o mesmo (60,0; placa 14,4 ms). Na Alta, estava ligada.
+
+Só o desenho da imagem, em lista gravada do parque (`p001900.list`, melhor de 20, mesma placa):
+
+| Qualidade | Sem sombra | Com sombra, antes | Com sombra, depois |
+|---|---|---|---|
+| `1x` | não medido à parte | 1,8 a 1,9 ms | 2,0 ms |
+| `2x`, `4x`, `16x` | 9,5 ms | 16,4 ms | 11,3 a 11,6 ms |
+| `3x`, `4x`, `16x` | 20,0 ms | 38,5 ms | 24,5 ms |
+
+- **Desligada, nada muda:** 10 imagens de cada edição iguais byte a byte (Original `1x`; Remastered `2x`, `4x`,
+  `16x`, em 16:9). O padrão, os níveis e as opções salvas não foram tocados.
+- **Ligada, muda pouco:** diferença máxima de 13 em 255 no parque em `2x`, 12 em `3x` e 25 na entrada de uma fase, em
+  até 0,0074% dos pixels acima de 10. Em `1x`, no máximo 1. Menus e telas 2D ficam iguais.
+- **Teste novo:** `testContactLarge` confere `2x`, `3x` e `4x`: força parecida com a de `1x` (até um quinto de diferença),
+  nenhum ponto mais claro, nada além da borda da caixa, chão vazio e tela 2D iguais.
+- **Limites:** em `2x`, a sombra bem no pé do objeto fica cerca de 15% mais suave. Em `1x`, o passo a mais custa perto de
+  0,15 ms. Fases avançadas, chefes e outras placas integradas não foram vistos.
+
 ## IB17.5: pacotes de texturas em alta definição
 
 ### 1. Objetivo e escopo
