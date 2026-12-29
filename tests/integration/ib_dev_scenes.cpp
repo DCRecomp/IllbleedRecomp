@@ -12,10 +12,12 @@
 //           fN, gN    starts story file N of the place, with its .EVE file or without one
 // The run ends after FIELDS fields, or later, when the events are over.
 // IB_ACTIVE=1 presses buttons during the events too. IB_WALK=1 walks further and leaves the menus alone. IB_WARP=N puts the player somewhere
-// else up to N units from the way in each five seconds, to meet what waits there. IB_PICTURE_EVERY=N saves a picture (640x480 RGBA) each N fields.
+// else up to N units from the way in each five seconds, to meet what waits there. IB_PICTURE_EVERY=N saves a picture (640x480 RGBA) each N fields,
+// and with IB_PICTURE_RUN=R that one and the next, R fields in a row.
 // IB_EDITION=original|remastered draws every picture as that edition starts with it, on the graphics card (IB_SOFTWARE=1: without
 // it), and says how long the fields took, how many different pictures there were and how loud the sound was; the saved pictures
-// are the ones of the window, and their size is in the name. Measure with nothing else running.
+// are the ones of the window, and their size is in the name. IB_SIXTY=0|1 changes what the edition does with the pictures between
+// two of the game, and IB_RATES=1 lists the different pictures of each second and why some are fewer. Measure with nothing else running.
 // IB_QUALITY=SCALE,SAMPLES,ANISOTROPY,CONTACT changes the quality of that edition, as the settings of the game do (4,8,16,1: the highest).
 // IB_EVERY_PASS=1 runs every pass of the loop in which the game waits for a field, instead of only counting the idle ones.
 // usage: ib_dev_scenes GDI OUTPUT_DIR TARGET FIELDS SEED [EVENT...]
@@ -46,6 +48,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -66,15 +69,37 @@ struct Sink final : port::FrameSink {
     unsigned waited = 0;
     bool sized = false;
     uint64_t wide = 0, large = 0, shown = 0;
+    uint64_t run = 0; // with it, the pictures saved are these many fields in a row, the first one numbered `number`
+    uint64_t number = 0, left = 0;
+    bool looks = false;
+    uint64_t picture = 0; // what the last one looks like, with looks
+    double lookMs = 0;    // the time that this takes
+    void save(const std::string& name, const port::FrameView& f) {
+        std::ofstream o(out / (name + ".rgba"), std::ios::binary | std::ios::trunc);
+        o.write(reinterpret_cast<const char*>(f.rgba.data()), std::streamsize(f.rgba.size() * 4));
+    }
     void present(const port::FrameView& f) override {
+        const auto started = std::chrono::steady_clock::now();
+        if (looks) {
+            uint64_t h = f.rgba.empty() ? 0 : 1;
+            for (size_t i = 0; i + 1 < f.rgba.size(); i += 2)
+                h = (std::rotl(h, 27) ^ (uint64_t(f.rgba[i]) << 32 | f.rgba[i + 1])) * 0x9E3779B97F4A7C15ull;
+            picture = h;
+        }
+        if (left && !f.rgba.empty()) {
+            char name[64];
+            std::snprintf(name, sizeof name, "%06llu_%dx%d", (unsigned long long)number++, f.width, f.height);
+            save(name, f);
+            --left;
+        }
+        lookMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         shown += !f.rgba.empty();
         wide += f.wide;
         large += f.height > 480;
         if (wanted.empty() || f.rgba.empty() || ++waited < 6) return; // the ones before were left black
         waited = 0;
         if (sized) wanted += "_" + std::to_string(f.width) + "x" + std::to_string(f.height);
-        std::ofstream o(out / (wanted + ".rgba"), std::ios::binary | std::ios::trunc);
-        o.write(reinterpret_cast<const char*>(f.rgba.data()), std::streamsize(f.rgba.size() * 4));
+        save(wanted, f);
         wanted.clear();
     }
 };
@@ -88,34 +113,6 @@ struct Draws final : native::render::Backend {
         if (!sink.wanted.empty()) return false; // the software model draws it
         p.assign(size_t(l.frame.width) * l.frame.height, 0xff000000u);
         return true;
-    }
-};
-// The renderer of the player, looked at: how many pictures had another list of drawings than the one before.
-struct Watched final : native::render::Backend {
-    native::render::Backend* inner = nullptr; // null: the software model draws
-    std::atomic<uint64_t> drawn{0}, different{0};
-    uint64_t last = 0;
-    const char* name() const override { return inner ? inner->name() : "software"; }
-    void look(const native::render::RenderList& l) {
-        uint64_t h = 1469598103934665603ull;
-        const auto mix = [&](uint64_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; };
-        for (const auto& v : l.vertices) {
-            uint32_t w[sizeof v / 4];
-            std::memcpy(w, &v, sizeof w);
-            for (const auto x : w) mix(x);
-        }
-        for (const auto& d : l.draws) { mix(d.count); mix(d.state.texture >= 0 ? l.textures[size_t(d.state.texture)]->key : 1); }
-        different += h != last;
-        last = h;
-        ++drawn;
-    }
-    bool render(const native::render::RenderList& l, std::vector<uint32_t>& p) override {
-        look(l);
-        return inner && inner->render(l, p);
-    }
-    bool renderHigh(const native::render::RenderList& l, const native::render::Quality& q, std::vector<uint32_t>& p, std::vector<uint32_t>& high) override {
-        look(l);
-        return inner && inner->renderHigh(l, q, p, high);
     }
 };
 struct Listening final : port::AudioSink {
@@ -164,17 +161,17 @@ int main(int argc, char** argv) {
     Draws draws(sink);
     m.bus.renderBackend = &draws;
     const char* edition = std::getenv("IB_EDITION");
-    Watched watched;
     Listening sound;
 #ifdef IB_HAS_VULKAN
     native::render::VulkanBackend card3d;
 #endif
+    native::render::Backend* shownBy = nullptr; // the player's; null: by software
     if (edition) { // as the game does with the settings that the edition starts with
         auto look = native::GameSettings::defaults(!std::strcmp(edition, "remastered") ? native::Edition::Remastered : native::Edition::Original);
 #ifdef IB_HAS_VULKAN
         if (!std::getenv("IB_SOFTWARE")) {
             if (!card3d.available()) { std::cerr << "no Vulkan 1.3 card\n"; return 2; }
-            watched.inner = &card3d;
+            shownBy = &card3d;
         }
 #endif
         if (const char* q = std::getenv("IB_QUALITY")) {
@@ -182,18 +179,24 @@ int main(int argc, char** argv) {
             if (std::sscanf(q, "%d,%d,%d,%d", &look.scale, &look.smoothing, &look.textureFilter, &contact) != 4) { std::cerr << "invalid IB_QUALITY\n"; return 2; }
             look.contactShadow = contact != 0;
         }
-        sink.sized = true;
-        m.bus.renderBackend = &watched;
+        sink.sized = sink.looks = true;
+        m.bus.renderBackend = shownBy;
         m.bus.asyncRender = true;
         m.bus.renderScale = unsigned(look.scale);
         m.bus.renderSamples = unsigned(look.smoothing);
         m.bus.renderAnisotropy = unsigned(look.textureFilter);
         m.bus.renderContact = look.contactShadow;
         m.bus.renderSide = look.shape == native::GameSettings::Shape::Wide ? pvr::kWideSide : 0;
+        const char* sixty = std::getenv("IB_SIXTY");
+        m.bus.renderMiddle = sixty ? *sixty == '1' : look.sixty;
         m.aica.audio = &sound;
     }
+    if (const char* run = std::getenv("IB_PICTURE_RUN")) sink.run = std::stoull(run);
     std::vector<double> times;
+    uint64_t different = 0, seen = 0;
     std::vector<uint64_t> pictures; // different ones by then, at each field
+    struct Why { std::array<uint64_t, 6> took{}; uint64_t between = 0, refused = 0; };
+    std::vector<Why> whys; // the same for the pictures in between
     m.bus.vmu = &card;
     m.attachFrames(sink);
     m.ran.resize(image::wordCount);
@@ -296,6 +299,7 @@ int main(int argc, char** argv) {
         while ((!opened && field < 4000) || (opened && (field < opened + last || ((next < events.size() || inEvent) && field < opened + last + 50000)))) {
             ++field;
             const auto fieldStart = std::chrono::steady_clock::now();
+            sink.lookMs = 0;
             const bool waiting = !events.empty() && next < events.size();
             for (const uint64_t stop = m.bus.fields + 1; m.bus.fields < stop;) {
                 playing = playing || (m.state.pc == kFramePart);
@@ -308,8 +312,10 @@ int main(int argc, char** argv) {
                 m.step();
             }
             if (opened && edition) {
-                times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fieldStart).count());
-                pictures.push_back(watched.different);
+                times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fieldStart).count() - sink.lookMs);
+                different += sink.picture != std::exchange(seen, sink.picture);
+                pictures.push_back(different);
+                whys.push_back({m.bus.pictureFields, m.bus.middles, m.bus.middlesRefused});
             }
             if (!opened && go()) {
                 opened = field;
@@ -337,8 +343,10 @@ int main(int argc, char** argv) {
             if (opened) {
                 if (scenes[word(kScene)]++ == 0) std::printf("scene %u at field %llu room %x\n", word(kScene), (unsigned long long)field, word(kRoom));
                 ++rooms[word(kRoom)];
-                if (every && (field - opened) % every == 0) sink.wanted = target.substr(target.find(':') + 1) + "_" + std::to_string(field - opened);
-                if (const uint64_t now = draws.drawn + watched.drawn; now != drawnBefore) { drawnBefore = now; lastDraw = field; }
+                if (every && sink.run) {
+                    if ((field - opened) % every == 0) { sink.number = field - opened; sink.left = sink.run; }
+                } else if (every && (field - opened) % every == 0) sink.wanted = target.substr(target.find(':') + 1) + "_" + std::to_string(field - opened);
+                if (const uint64_t now = m.bus.renders; now != drawnBefore) { drawnBefore = now; lastDraw = field; }
                 if (field > lastDraw + 1800) throw std::runtime_error("nothing drawn for 30 seconds");
             }
         }
@@ -368,13 +376,27 @@ int main(int argc, char** argv) {
         }
         std::vector<uint64_t> rate;
         for (size_t i = 60; i < pictures.size(); i += 60) rate.push_back(pictures[i] - pictures[i - 60]);
+        if (std::getenv("IB_RATES")) {
+            std::printf("rates");
+            for (const auto r : rate) std::printf(" %llu", (unsigned long long)r);
+            std::printf("\n");
+            for (size_t s = 0; s < rate.size() && m.bus.renderMiddle; ++s) { // of the seconds below 57, why
+                if (rate[s] >= 57) continue;
+                const auto &a = whys[60 * s], &b = whys[60 * (s + 1)];
+                std::printf("why second=%zu pictures=%llu between=%llu too_different=%llu of_1_field=%llu of_2=%llu of_3=%llu of_4=%llu of_5=%llu longer=%llu\n", s, (unsigned long long)rate[s],
+                            (unsigned long long)(b.between - a.between), (unsigned long long)(b.refused - a.refused), (unsigned long long)(b.took[1] - a.took[1]),
+                            (unsigned long long)(b.took[2] - a.took[2]), (unsigned long long)(b.took[3] - a.took[3]), (unsigned long long)(b.took[4] - a.took[4]),
+                            (unsigned long long)(b.took[5] - a.took[5]), (unsigned long long)(b.took[0] - a.took[0]));
+            }
+        }
+        const auto full = std::count_if(rate.begin(), rate.end(), [](uint64_t r) { return r >= 57; });
         std::sort(rate.begin(), rate.end());
         std::sort(times.begin(), times.end());
-        std::printf("LOOK %s renderer=%s mean=%.2f p50=%.2f p99=%.2f max=%.2f late=%zu worst_second=%.2f slow_seconds=%zu pictures_per_second=%llu/%llu/%llu "
+        std::printf("LOOK %s renderer=%s mean=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f late=%zu worst_second=%.2f slow_seconds=%zu pictures_per_second=%llu/%llu/%llu at_60=%lld/%zu between=%llu "
                     "shown=%llu wide=%llu large=%llu sound_db=%.1f sound_seconds=%llu silent=%llu clipped=%llu\n",
-                    edition, watched.name(), sum / double(times.size()), times[times.size() / 2], times[times.size() * 99 / 100], times.back(), late, worst, slowSeconds,
+                    edition, shownBy ? shownBy->name() : "software", sum / double(times.size()), times[times.size() / 2], times[times.size() * 95 / 100], times[times.size() * 99 / 100], times.back(), late, worst, slowSeconds,
                     (unsigned long long)(rate.empty() ? 0 : rate.front()), (unsigned long long)(rate.empty() ? 0 : rate[rate.size() / 2]),
-                    (unsigned long long)(rate.empty() ? 0 : rate.back()), (unsigned long long)sink.shown, (unsigned long long)sink.wide, (unsigned long long)sink.large,
+                    (unsigned long long)(rate.empty() ? 0 : rate.back()), (long long)full, rate.size(), (unsigned long long)m.bus.middles, (unsigned long long)sink.shown, (unsigned long long)sink.wide, (unsigned long long)sink.large,
                     sound.samples && sound.sum > 0 ? 10 * std::log10(sound.sum / double(sound.samples) / (32768.0 * 32768.0)) : -99.0,
                     (unsigned long long)sound.seconds, (unsigned long long)sound.silent, (unsigned long long)sound.clipped);
         const double n = double(times.size());
@@ -385,7 +407,7 @@ int main(int argc, char** argv) {
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
     std::printf("RESULT %s opened=%llu fields=%llu drawn=%llu events=%u finished=%u refused=%u left=%zu files=%zu blocks=%zu interpreted=%llu copied=%llu seconds=%.0f %s\n",
-                target.c_str(), (unsigned long long)opened, (unsigned long long)(opened ? field - opened : 0), (unsigned long long)(draws.drawn + watched.drawn), started,
+                target.c_str(), (unsigned long long)opened, (unsigned long long)(opened ? field - opened : 0), (unsigned long long)m.bus.renders, started,
                 finished, refused, events.size() - next, files.size(), ran, (unsigned long long)m.interpreted, (unsigned long long)m.copiedBlocks, seconds,
                 error.empty() ? "ok" : ("ERROR " + error).c_str());
     return error.empty() ? 0 : 1;

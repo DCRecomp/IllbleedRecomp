@@ -94,3 +94,8 @@ Trabalho já concluído: <investigações e testes executados antes da pausa>
 - **V1** desenvolvimento: build incremental, unitários e testes diretamente afetados.
 - **V2** fechamento de subsistema: V1 + integração dirigida + comparação com referência/oráculo + casos negativos.
 - **V3** marco crítico: regressão integral retomável + campanha aplicável + inspeção do pacote.
+
+Rode só os testes que fazem sentido para a alteração (regra do mantenedor, 28/12/2026): `ctest -R` com os nomes ligados
+ao que mudou. Não repita o que já passou com o mesmo código, e documento ou número de versão não pede a suíte do jogo. O
+que afeta quase tudo (núcleo, tempo, compilação) pode pedir uma escolha ampla, com o motivo. O PR e o relatório dizem o
+que rodou, por que e o que não rodou.

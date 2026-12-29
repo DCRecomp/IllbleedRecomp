@@ -60,7 +60,7 @@ public:
     using Clock = std::chrono::steady_clock;
     // Counters of the machine at the end of a field.
     struct Counters {
-        uint64_t field = 0, renders = 0, underruns = 0, dropped = 0;
+        uint64_t field = 0, renders = 0, between = 0, underruns = 0, dropped = 0;
         double renderWaitSeconds = 0, renderSeconds = 0, soundSeconds = 0, cardSeconds = 0, copySeconds = 0;
         double audioQueueMs = 0;
         port::PadState pad;

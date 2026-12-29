@@ -93,6 +93,7 @@ GameSettings GameSettings::defaults(Edition edition) {
         s.windowHeight = 960;
         s.optionsLine = true;
         s.shape = Shape::Wide;
+        s.sixty = true;
     }
     return s;
 }
@@ -153,6 +154,7 @@ bool GameSettings::parse(const std::string& text, std::string* problems) {
     flag("tela/vsync", vsync);
     flag("tela/suave", smooth);
     flag("tela/linha_opcoes", optionsLine);
+    flag("tela/quadros_60", sixty);
     if (auto v = get("tela/proporcao")) {
         if (*v == "4:3") shape = Shape::Original;
         else if (*v == "16:9") shape = Shape::Wide;
@@ -221,6 +223,8 @@ std::string GameSettings::text() const {
         << "proporcao = \"" << (shape == Shape::Fill ? "preencher" : shape == Shape::Wide ? "16:9" : "4:3") << "\"\n"
         << "# linha PC SETTINGS na tela OPTIONS do jogo (so com Vulkan)\n"
         << "linha_opcoes = " << (optionsLine ? "true" : "false") << "\n"
+        << "# 60 quadros por segundo tambem onde o jogo desenha 30; a velocidade do jogo nao muda\n"
+        << "quadros_60 = " << (sixty ? "true" : "false") << "\n"
         << "# tamanho da janela: 640x480, 960x720, 1280x960, 1600x1200 ou 1920x1440 (em 16:9, a mesma altura e mais larga)\n"
         << "tamanho = \"" << windowSizeText(windowHeight) << "\"\n\n"
         << "[render]\n"

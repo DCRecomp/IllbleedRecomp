@@ -131,13 +131,15 @@ jogo, comparando a lista de desenho de cada quadro com a anterior. Ela não depe
 | Situação | Imagens por segundo | O que falta |
 |---|---|---|
 | Animação de abertura do título | 60 | nada |
-| Título parado e menu principal | 30 | quadros intermediários |
+| Título parado e menu principal | 30 | nada: 60 desde a IB17.6 |
 | Tela OPTIONS | 60 | nada |
-| Cena da escola, feita com os modelos do jogo | 30 | quadros intermediários |
+| Cena da escola, feita com os modelos do jogo | 30 | nada: 60 desde a IB17.6 |
 | Parque, trechos leves | 60 | nada |
 | Parque, trechos pesados | 60 desde a IB15.5b (antes, 30 a 58); 46 a 50 em duas pausas de carga do próprio jogo | nada |
 | Telas de estado, personagem e itens | 60 desenhadas; menos imagens diferentes quando a tela está parada | nada |
-| Mapa, monitor de horror, mensagens, fases, combates, chefes e as outras cenas | **não medido** | rotas próprias, até a IB16.3 |
+| Exploração das 6 fases | 60 | nada |
+| Casa e combate (`HB03A`) e três cenas de história | 24 a 31 | nada: 48 a 60 desde a IB17.6; menos só com a imagem parada ou em cortes |
+| Mapa, monitor de horror, mensagens, chefes e as outras casas e cenas | **não medido** | a partida gravada da IB16 |
 
 - **Os 30 do título, do menu e das cenas são do próprio jogo.** Continuaram iguais com o custo de processador
   reduzido a um quarto e o desenho quase imediato. Só quadros intermediários resolvem.
@@ -151,7 +153,7 @@ jogo, comparando a lista de desenho de cada quadro com a anterior. Ela não depe
 - Corte de câmera, teletransporte, interface, partículas e transparências têm tratamento próprio. Na dúvida, aparece o
   quadro original. No estudo, cerca de 90% dos triângulos tiveram par no quadro vizinho, com mínimo de 43%.
 - A imagem do meio só existe depois que o quadro seguinte fica pronto. O atraso esperado no controle é de um campo
-  (16,7 ms) nos trechos de 30. O valor real é medido.
+  (16,7 ms) nos trechos de 30. Medido na IB17.6: nenhum campo a mais, porque a imagem do meio ocupa a espera do desenho.
 - Entram depois da troca da parte gráfica, para não refazer o trabalho.
 
 **Prova**, feita nas duas edições

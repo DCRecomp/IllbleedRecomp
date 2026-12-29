@@ -3,6 +3,7 @@
 
 #include "ib/port/providers.hpp"
 #include "system/firmware/disc_boot.hpp"
+#include "system/machine/picture_flow.hpp"
 #include "system/pvr/pvr_render.hpp"
 #include "sh4/image.hpp"
 #include "sh4/ops.hpp"
@@ -10,6 +11,7 @@
 #include <chrono>
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <span>
 #include <sstream>
@@ -256,27 +258,53 @@ std::string HybridMachine::describe(const std::exception& error) const {
 }
 
 void HybridMachine::attachFrames(port::FrameSink& sink) {
-    bus.onDisplay = [this, &sink, pixels = std::vector<uint32_t>()](bool odd, const pvr::RegisterRead& regs) mutable {
-        int w = 0, h = 0;
-        const bool visible = pvr::readFramebuffer(regs, bus.vram, odd, pixels, w, h);
-        port::FrameView view;
-        view.field = bus.displayField;
-        if (visible) { view.width = w; view.height = h; view.rgba = pixels; }
-        // Internal resolution: the field shows the frame just rendered in high resolution.
-        if (visible) {
-            if (const auto* high = bus.highFrameAt(regs(0x005f8050))) { // FB_R_SOF1
-                view.width = int(high->width);
-                view.height = int(high->height);
-                // Only the lines that the console shows: the display ends before the picture does (478 of 480). One
-                // field of an interlaced picture has half of them, and there the large picture is shown whole.
-                const int shown = h * int(high->scale);
-                if (shown < view.height && 2 * shown > view.height) view.height = shown;
-                view.rgba = std::span(high->rgba).first(size_t(view.width) * size_t(view.height));
-                view.content = high->serial;
-                view.wide = high->side != 0;
+    struct Fields {
+        std::vector<uint32_t> pixels;
+        std::array<uint32_t, 0x800> before{}; // the registers of the display in the field before
+        PictureFlow flow;
+        bool between = false;
+    };
+    bus.onDisplay = [this, &sink, state = Fields{}](bool odd, const pvr::RegisterRead& now) mutable {
+        constexpr uint32_t base = 0x005f8000, FB_R_SOF1 = 0x005f8050;
+        const pvr::RegisterRead before = [&](uint32_t r) {
+            const uint32_t i = (r - base) / 4;
+            return i < state.before.size() ? state.before[i] : 0u;
+        };
+        // The pictures between two of the game (IB17.6): this field may show one of them, or the picture before.
+        const bool between = bus.renderMiddle.load();
+        if (between != state.between) state.flow = {};
+        state.between = between;
+        auto show = PictureFlow::Show::Now;
+        if (between) {
+            const uint64_t shown = state.flow.picture();
+            show = state.flow.field(bus.pictureAt(now(FB_R_SOF1)), bus.middleFrom(now(FB_R_SOF1)));
+            if (show == PictureFlow::Show::Previous && bus.pictureAt(before(FB_R_SOF1)) != shown) {
+                show = PictureFlow::Show::Now; // the game already drew over it
+                state.flow.caughtUp();
             }
         }
+        const bool middle = show == PictureFlow::Show::Middle;
+        const auto& regs = show == PictureFlow::Show::Previous ? before : now;
+        const auto* high = middle ? bus.middleAt(regs(FB_R_SOF1)) : bus.highFrameAt(regs(FB_R_SOF1));
+        int w = 0, h = 0;
+        const bool visible = pvr::readFramebuffer(regs, middle && !high ? bus.middleVram() : bus.vram, odd, state.pixels, w, h);
+        port::FrameView view;
+        view.field = bus.displayField;
+        if (visible) { view.width = w; view.height = h; view.rgba = state.pixels; }
+        // Internal resolution: the field shows the frame just rendered in high resolution.
+        if (visible && high) {
+            view.width = int(high->width);
+            view.height = int(high->height);
+            // Only the lines that the console shows: the display ends before the picture does (478 of 480). One
+            // field of an interlaced picture has half of them, and there the large picture is shown whole.
+            const int lines = h * int(high->scale);
+            if (lines < view.height && 2 * lines > view.height) view.height = lines;
+            view.rgba = std::span(high->rgba).first(size_t(view.width) * size_t(view.height));
+            view.content = high->serial;
+            view.wide = high->side != 0;
+        }
         sink.present(view);
+        if (between) for (uint32_t i = 0; i < state.before.size(); ++i) state.before[i] = now(base + 4 * i);
     };
 }
 

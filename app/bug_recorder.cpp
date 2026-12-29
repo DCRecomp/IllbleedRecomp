@@ -355,6 +355,7 @@ void BugRecorder::slept(Clock::time_point deadline, const Counters& after, const
     s.sleepUs = us(now) - us(presented_);
     s.oversleepUs = deadline > presented_ ? std::max<int64_t>(0, us(now) - us(deadline)) : 0;
     s.renders = uint32_t(after.renders - before_.renders);
+    s.between = uint32_t(after.between - before_.between);
     s.audioQueueMs = float(after.audioQueueMs);
     s.underruns = uint32_t(after.underruns - before_.underruns);
     s.droppedFrames = uint32_t(after.dropped - before_.dropped);

@@ -82,6 +82,10 @@ add_test(NAME legacy_devices COMMAND ib_legacy_devices_tests)
 add_executable(ib_wide_picture_tests unit/wide_picture.cpp)
 target_link_libraries(ib_wide_picture_tests PRIVATE ib_legacy_boot)
 add_test(NAME wide_picture COMMAND ib_wide_picture_tests)
+# IB17.6: the picture between two of the game.
+add_executable(ib_middle_picture_tests unit/middle_picture.cpp)
+target_link_libraries(ib_middle_picture_tests PRIVATE ib_legacy_boot)
+add_test(NAME middle_picture COMMAND ib_middle_picture_tests)
 
 add_executable(ib_software_picture_tests unit/software_picture.cpp)
 target_link_libraries(ib_software_picture_tests PRIVATE ib_legacy_boot)

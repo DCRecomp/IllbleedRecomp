@@ -78,6 +78,7 @@ void PlayMeter::add(const FieldSample& s) {
     slow_ += s.workUs() > DiagnosticRecording::kFieldUs;
     slowest_ = std::max(slowest_, s.workUs());
     pictures_ += s.renders;
+    between_ += s.between;
     menu_ = menu_ || s.afterPause;
     sum_.emulationUs += s.emulationUs;
     sum_.soundUs += s.soundUs;
@@ -95,9 +96,9 @@ std::string PlayMeter::line(double seconds) {
     const uint64_t f = fields_, p = pictures_;
     char text[480];
     std::snprintf(text, sizeof text,
-                  " pictures_per_s=%.1f work_ms=%.2f slowest_ms=%.2f slow_fields=%llu/%llu emulation_ms=%.2f sound_ms=%.2f"
+                  " pictures_per_s=%.1f between_per_s=%.1f work_ms=%.2f slowest_ms=%.2f slow_fields=%llu/%llu emulation_ms=%.2f sound_ms=%.2f"
                   " wait_drawing_ms=%.2f disc_ms=%.2f display_ms=%.2f other_ms=%.2f drawing_ms=%.2f card_ms=%.2f copy_ms=%.2f menu=%d",
-                  seconds > 0 ? double(p) / seconds : 0.0, each(sum_.workUs(), f), double(slowest_) / 1000.0,
+                  seconds > 0 ? double(p) / seconds : 0.0, seconds > 0 ? double(between_) / seconds : 0.0, each(sum_.workUs(), f), double(slowest_) / 1000.0,
                   static_cast<unsigned long long>(slow_), static_cast<unsigned long long>(f), each(sum_.emulationUs, f), each(sum_.soundUs, f),
                   each(sum_.renderWaitUs, f), each(sum_.discUs, f), each(sum_.presentUs, f), each(sum_.otherUs, f), each(sum_.renderUs, p),
                   each(sum_.cardUs, p), each(sum_.copyUs, p), int(menu_));

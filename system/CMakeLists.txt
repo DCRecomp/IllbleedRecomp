@@ -11,6 +11,7 @@ add_library(ib_system STATIC
     pvr/pvr_ta.cpp
     pvr/pvr_render.cpp
     pvr/wide_picture.cpp
+    pvr/middle_picture.cpp
     aica/arm7.cpp
     aica/aica.cpp aica/aica_voice.cpp)
 target_include_directories(ib_system PUBLIC "${PROJECT_SOURCE_DIR}")

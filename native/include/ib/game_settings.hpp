@@ -36,6 +36,7 @@ struct GameSettings {
     bool smooth = true;      // linear scaling of the picture
     Shape shape = Shape::Original;
     bool optionsLine = false; // "PC SETTINGS" in the game's OPTIONS screen (IB17.2), Vulkan only
+    bool sixty = false;      // a picture between two of the game where it draws 30 per second (IB17.6)
     int windowHeight = 480;  // picture height of the window modes, one of kWindowHeights (the width follows the shape)
     // [render]
     bool vulkan = true;      // Vulkan when available, software otherwise

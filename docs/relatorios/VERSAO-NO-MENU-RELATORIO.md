@@ -1,6 +1,6 @@
 # Versão no menu principal e aviso de jogo desatualizado
 
-**Situação: PR para revisão, sem versão nova.** Base: `main` em `fd4ebd0` (0.15.3), 28/12/2026.
+**Situação: PR para revisão, sem versão nova.** Base: `main` em `ae625e1` (0.15.3 mais os 60 FPS do PR 32), 28/12/2026.
 
 ### 1. Objetivo e escopo
 
@@ -48,7 +48,9 @@ baixar ou instalar versões, e a tela do próprio launcher.
 
 ### 5. Testes executados
 
-Só o que esta mudança toca. **A suíte completa não rodou.**
+Só o que esta mudança toca. **A suíte completa não rodou.** Depois de juntar os 60 FPS, rodaram de novo `version_notice`, `version_menu`,
+`game_settings`, `middle_picture`, `play_log` e, na janela real, os casos normal, com cada aviso e com a opção desligada. O compilador portátil, a tela
+cheia e o desenho por software foram conferidos antes dessa junção.
 
 | O que rodou | Por quê | Resultado |
 |---|---|---|
@@ -81,11 +83,11 @@ Em 640x480, em 1707x960 e em tela cheia de 1080 linhas, os textos cabem sem toca
 
 ### 6. Riscos e limitações
 
+- O GitHub responde a 60 consultas por hora para cada endereço de internet. Passado o limite, nada aparece até a hora seguinte. Isso aconteceu de
+  verdade nos testes, e o jogo seguiu normal.
 - O ROG Ally não foi acessado. A tela cheia de 1080 linhas daqui tem a mesma altura, mas é um monitor maior.
 - Um jogo já compilado antes desta mudança não ganha o aviso: ele só existe a partir da primeira versão que o tiver.
 - Se o Builder não estiver na pasta do jogo nem nas duas acima, o aviso local não aparece.
-- O PR 32 (60 FPS) mexe em `app/illbleed_main.cpp`, `app/settings_menu.*`, `native/game_settings.*` e `STATUS.md`: o segundo a entrar precisa
-  juntar as duas mudanças.
 
 ### 7. Dados privados não versionados
 

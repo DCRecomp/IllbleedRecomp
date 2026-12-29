@@ -28,6 +28,7 @@ public:
         native::Edition edition = native::Edition::Original; // whose defaults the Video page restores
         int samples = 8, anisotropy = 16; // the most that the card has; 1: it has none
         bool launcher = false; // RecompLauncher looks for new versions, not the game
+        bool sixtyPaused = false; // the pictures between two of the game wait: this PC did not keep up (BetweenPace)
     };
     void setSupport(const Support& support) { support_ = support; }
 
