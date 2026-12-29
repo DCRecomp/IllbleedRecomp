@@ -24,16 +24,30 @@ native::ReportLines systemInfo();
 
 class RecordingNotice {
 public:
+    // Where it stays over the picture and how it looks; the size of the text follows the window.
+    struct Look {
+        enum class Corner { TopLeft, TopRight, BottomRight } corner = Corner::TopLeft;
+        int lines = 24; // lines of text that fit in the height of the picture
+        BYTE opacity = 225;
+        COLORREF color = RGB(245, 245, 245);
+    };
+    RecordingNotice() = default;
+    explicit RecordingNotice(const Look& look) : look_(look) {}
     ~RecordingNotice();
     void attach(HWND game, HINSTANCE instance);
     // seconds = 0: until the next show() or hide().
     void show(const std::wstring& text, bool recording, double seconds = 0);
     void hide();
+    // Until told otherwise, "" for none; may be called every field.
+    void keep(const std::wstring& text);
+    bool shown() const { return !text_.empty(); }
     void update(); // follows the game window and ends timed notices
 
 private:
     static LRESULT CALLBACK proc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam);
     void place();
+    int height() const; // of a line of text
+    Look look_;
     HWND game_ = nullptr, window_ = nullptr;
     std::wstring text_;
     bool recording_ = false, timed_ = false;
@@ -65,6 +79,7 @@ public:
     std::string period(double seconds) { return meter_.line(seconds); }
     // A short text over the game; never replaces the one of a recording.
     void notice(const std::wstring& text, double seconds) { if (!recording_.active()) notice_.show(text, false, seconds); }
+    bool noticeShown() const { return notice_.shown(); }
     void endNotice() { if (!recording_.active()) notice_.hide(); }
     void toggle(const native::Picture& picture); // F5
     // Ends a recording in progress when the game closes or stops with an error.

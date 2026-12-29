@@ -120,6 +120,12 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
         list.push_back({L(L"Vídeo", L"Video"), L">", nullptr, go(Page::Video)});
         list.push_back({L(L"Som", L"Sound"), L">", nullptr, go(Page::Sound)});
         list.push_back({L(L"Controles", L"Controls"), L">", nullptr, go(Page::Controls)});
+        list.push_back({L(L"Procurar versão nova na internet", L"Look for a new version online"),
+                        support_.launcher ? L(L"feito pelo launcher", L"done by the launcher") : onOff(settings_.searchVersion), [self](int) {
+                            if (self->support_.launcher) return;
+                            self->settings_.searchVersion = !self->settings_.searchVersion;
+                            self->settingsDirty_ = true;
+                        }});
         list.push_back({L(L"Voltar ao jogo", L"Return to game"), L"", nullptr, [self] { self->close(); }});
         list.push_back({L(L"Sair para a área de trabalho", L"Quit to desktop"), L">", nullptr, go(Page::Quit)});
         break;

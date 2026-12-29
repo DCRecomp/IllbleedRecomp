@@ -26,6 +26,7 @@
 #include "ib/texture_packs.hpp"
 #include "ib/picture_area.hpp"
 #include "ib/save_store.hpp"
+#include "ib/version_notice.hpp"
 #ifdef IB_HAS_SDL3
 #include "ib/sdl_audio.hpp"
 #include "ib/sdl_gamepads.hpp"
@@ -873,6 +874,27 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         if (drawingProblem == ib::native::VulkanProblem::None) recorder.notice(keysNotice, 6);
         else recorder.notice(ib::native::softwareNotice(drawingProblem, portuguese) + L"\n" + keysNotice, 15);
         startNotice = true;
+        // The version in the main menu, and a line when there is a newer one. Two small windows over that screen only:
+        // the picture and the game's memory are not touched.
+        const bool launcher = ib::native::insideLauncher();
+        const std::string builderNear = ib::native::builderVersionNear(dir);
+        ib::native::OnlineVersion online;
+        const auto searchVersion = [&] { // also when the player turns it on; once
+            if (settings.searchVersion && !launcher && !recordFolder && !online.started()) online.start();
+        };
+        searchVersion();
+        using Look = ib::app::RecordingNotice::Look;
+        ib::app::RecordingNotice versionShown({Look::Corner::BottomRight, 30, 190, RGB(215, 215, 215)});
+        ib::app::RecordingNotice warningShown({Look::Corner::TopRight, 30, 230, RGB(255, 214, 102)});
+        versionShown.attach(window, instance);
+        warningShown.attach(window, instance);
+        const std::wstring versionText = L"v" + std::wstring(std::begin(IB_VERSION_TEXT), std::end(IB_VERSION_TEXT) - 1);
+        const auto showVersion = [&](bool mainMenu) {
+            versionShown.keep(mainMenu ? versionText : std::wstring());
+            // Not together with the texts of the recording and of the start, which use the same strip.
+            warningShown.keep(!mainMenu || recorder.noticeShown() ? std::wstring()
+                                  : ib::native::versionWarning(IB_VERSION_TEXT, builderNear, settings.searchVersion ? online.newest() : "", launcher, portuguese));
+        };
 
         using clock = std::chrono::steady_clock;
         const auto field = std::chrono::nanoseconds(16683350); // 59.94 Hz
@@ -893,6 +915,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         auto applySettings = [&] {
             settings.save(settingsFile);
             if (diag) diag << "configuracoes: " << settingsText() << std::endl;
+            searchVersion();
             useQuality(m.bus, settings);
             m.bus.renderSide = sideOf(settings);
             const bool wasWide = wideWindow;
@@ -940,6 +963,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             ib::native::ReportLines d;
             d.push_back({"versao", std::string("Illbleed Recompiled ") + IB_VERSION_TEXT});
             d.push_back({"compilador", ib::native::compilerText()});
+            d.push_back({"Builder ao lado", builderNear.empty() ? "nenhum" : builderNear});
             std::string drawing = "software", shown = "GDI";
 #ifdef IB_HAS_VULKAN
             if (useVulkan) drawing = "Vulkan (" + vulkan.device() + ")";
@@ -976,6 +1000,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
 #endif
             support.windowHeight = maxWindowHeight(window);
             support.edition = installation.edition;
+            support.launcher = launcher;
             menu.setSupport(support);
             if (std::exchange(startNotice, false)) recorder.endNotice();
             menu.open();
@@ -1079,6 +1104,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         }
         std::string displayLogged; // how the pictures reach the monitor, when it changes
         size_t outsideLogged = 0;
+        bool onlineLogged = false;
         auto ended = ib::port::SessionEnd::Closed;
         // The recording ends before the saves are written: they never have what it does not know.
         auto endSession = [&](ib::port::SessionEnd reason, const std::string& text) {
@@ -1117,6 +1143,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 std::vector<uint32_t> dimmed = frameRgba;
                 int w = screenWidth, h = screenHeight;
                 if (dimmed.empty()) { w = kWidth; h = kHeight; }
+                showVersion(false);
                 ib::app::drawMenu(menu, dimmed, w, h);
                 showFrame(dimmed, w, h);
                 recorder.paused();
@@ -1132,6 +1159,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             ib::boot::runField(m);
             recorder.emulated();
             if (session) session->field(m);
+            showVersion(ib::native::mainMenuIn(m.bus.ram));
+            if (!onlineLogged && online.finished()) {
+                onlineLogged = true;
+                if (diag) diag << "versao mais nova na internet: " << (online.newest().empty() ? "sem resposta" : online.newest()) << std::endl;
+            }
             // A device access the native services do not name was served; the log keeps where.
             for (; outsideLogged < m.outsideAccesses.size(); ++outsideLogged) {
                 const auto& o = m.outsideAccesses[outsideLogged];

@@ -3,7 +3,7 @@ if(WIN32)
     add_library(ib_builder_core STATIC builder_core.cpp install_package.cpp portable_compiler.cpp https_download.cpp "${PROJECT_SOURCE_DIR}/tools/extractor/util/hash.cpp")
     target_include_directories(ib_builder_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
                                PRIVATE "${PROJECT_SOURCE_DIR}/tools/extractor")
-    target_link_libraries(ib_builder_core PUBLIC ib_system ib_legacy_disc ib_native_files PRIVATE winhttp)
+    target_link_libraries(ib_builder_core PUBLIC ib_system ib_legacy_disc ib_native_files PRIVATE ib_native_version)
     target_compile_definitions(ib_builder_core PRIVATE UNICODE _UNICODE NOMINMAX)
     add_executable(ib-builder main_cli.cpp)
     target_link_libraries(ib-builder PRIVATE ib_builder_core)

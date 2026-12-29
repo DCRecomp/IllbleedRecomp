@@ -160,6 +160,18 @@ if(WIN32)
 endif()
 add_test(NAME game_settings COMMAND ib_game_settings_tests)
 
+# The version in the main menu and the line that says when there is a newer one.
+add_executable(ib_version_notice_tests unit/version_notice.cpp)
+target_link_libraries(ib_version_notice_tests PRIVATE ib_native_version)
+if(WIN32)
+    target_compile_definitions(ib_version_notice_tests PRIVATE IB_VERSION_TEXT="${IB_VERSION}")
+    target_link_libraries(ib_version_notice_tests PRIVATE ws2_32)
+    add_test(NAME version_notice COMMAND ib_version_notice_tests "${CMAKE_CURRENT_BINARY_DIR}/version-notice" $<TARGET_FILE:ib-builder>)
+else()
+    add_test(NAME version_notice COMMAND ib_version_notice_tests "${CMAKE_CURRENT_BINARY_DIR}/version-notice")
+endif()
+set_tests_properties(version_notice PROPERTIES TIMEOUT 120)
+
 # IB17.2: the PC SETTINGS line of the game's OPTIONS screen.
 add_executable(ib_options_line_tests unit/options_line.cpp)
 target_link_libraries(ib_options_line_tests PRIVATE ib_native_controls)

@@ -108,7 +108,7 @@ void RecordingNotice::attach(HWND game, HINSTANCE instance) {
     RegisterClassW(&cls);
     window_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, kClass, L"", WS_POPUP,
                               0, 0, 10, 10, game, nullptr, instance, this);
-    if (window_) SetLayeredWindowAttributes(window_, 0, 225, LWA_ALPHA);
+    if (window_) SetLayeredWindowAttributes(window_, 0, look_.opacity, LWA_ALPHA);
 }
 
 void RecordingNotice::show(const std::wstring& text, bool recording, double seconds) {
@@ -129,6 +129,12 @@ void RecordingNotice::hide() {
     if (window_ && IsWindow(window_)) ShowWindow(window_, SW_HIDE);
 }
 
+void RecordingNotice::keep(const std::wstring& text) {
+    if (text == text_) update();
+    else if (text.empty()) hide();
+    else show(text, false);
+}
+
 void RecordingNotice::update() {
     if (text_.empty()) return;
     if (timed_ && std::chrono::steady_clock::now() >= until_) hide();
@@ -138,7 +144,7 @@ void RecordingNotice::update() {
 static HFONT noticeFont(int height) {
     return CreateFontW(height, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
 }
-static int noticeHeight(const RECT& game) { return std::clamp(int(game.bottom - game.top) / 24, 16, 48); }
+int RecordingNotice::height() const { return std::clamp(int(last_.bottom - last_.top) / look_.lines, 16, 48); }
 
 void RecordingNotice::place() {
     if (!window_ || !IsWindow(window_)) return;
@@ -149,7 +155,7 @@ void RecordingNotice::place() {
     OffsetRect(&area, origin.x, origin.y);
     if (EqualRect(&area, &last_)) return;
     last_ = area;
-    const int h = noticeHeight(area);
+    const int h = height();
     const HDC dc = GetDC(window_);
     const HFONT font = noticeFont(h);
     const HGDIOBJ old = SelectObject(dc, font);
@@ -158,8 +164,10 @@ void RecordingNotice::place() {
     SelectObject(dc, old);
     DeleteObject(font);
     ReleaseDC(window_, dc);
-    SetWindowPos(window_, nullptr, area.left + h / 2, area.top + h / 2, text.right + h + (recording_ ? h : 0), text.bottom + h / 2,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    const int width = text.right + h + (recording_ ? h : 0), tall = text.bottom + h / 2;
+    const int x = look_.corner == Look::Corner::TopLeft ? area.left + h / 2 : area.right - h / 2 - width;
+    const int y = look_.corner == Look::Corner::BottomRight ? area.bottom - h / 2 - tall : area.top + h / 2;
+    SetWindowPos(window_, nullptr, x, y, width, tall, SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(window_, nullptr, TRUE);
 }
 
@@ -175,7 +183,7 @@ LRESULT CALLBACK RecordingNotice::proc(HWND window, UINT msg, WPARAM wParam, LPA
         const HBRUSH back = CreateSolidBrush(RGB(18, 18, 18));
         FillRect(dc, &area, back);
         DeleteObject(back);
-        const int h = noticeHeight(self->last_);
+        const int h = self->height();
         if (self->recording_) {
             const HBRUSH red = CreateSolidBrush(RGB(230, 40, 40));
             const HGDIOBJ oldBrush = SelectObject(dc, red), oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -188,7 +196,7 @@ LRESULT CALLBACK RecordingNotice::proc(HWND window, UINT msg, WPARAM wParam, LPA
         const HFONT font = noticeFont(h);
         const HGDIOBJ old = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(245, 245, 245));
+        SetTextColor(dc, self->look_.color);
         area.left += h / 2 + (self->recording_ ? h : 0);
         area.top += h / 4;
         DrawTextW(dc, self->text_.c_str(), int(self->text_.size()), &area, DT_WORDBREAK | DT_NOPREFIX);
