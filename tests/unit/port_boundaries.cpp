@@ -161,6 +161,76 @@ void testFileTreeDisc() {
     check(rejected, "disc index rejects paths outside the tree");
     fs::remove_all(dir);
 }
+// IB17-L2: files with other bytes. Without any, the disc is the one of the player, sector by sector.
+void testReplacedFiles() {
+    const fs::path dir = fs::temp_directory_path() / "ib-replaced-test";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "files" / "DATA");
+    constexpr uint32_t start = 45150;
+    const auto fill = [&](const char* name, size_t bytes, char c) { std::ofstream(dir / "files" / "DATA" / name, std::ios::binary) << std::string(bytes, c); };
+    fill("A.BIN", 5000, 'a');
+    fill("B.BIN", 2048, 'b');
+    DiscIndex index;
+    index.tracks = {{1, 150, 10, true}, {3, start, 100, true}};
+    index.files = {{"DATA/A.BIN", start + 30, 5000}, {"DATA/B.BIN", start + 33, 2048}};
+    const auto put = [](uint8_t* p, uint32_t v) { for (int b = 0; b < 4; ++b) p[b] = p[7 - b] = uint8_t(v >> 8 * b); };
+    const auto record = [&](std::array<uint8_t, 2048>& sector, size_t at, const std::string& name, uint32_t fad, uint32_t size, bool folder) {
+        uint8_t* r = &sector[at];
+        r[0] = uint8_t(34 + name.size() + name.size() % 2);
+        put(r + 2, fad - 150);
+        put(r + 10, size);
+        r[25] = folder ? 2 : 0;
+        r[32] = uint8_t(name.size());
+        std::copy(name.begin(), name.end(), r + 33);
+        return at + r[0];
+    };
+    for (uint32_t s : {16u, 20u, 21u}) index.metadata[start + s].fill(0);
+    auto& volume = index.metadata[start + 16];
+    volume[0] = 1;
+    std::memcpy(&volume[1], "CD001", 5);
+    record(volume, 156, std::string(1, '\0'), start + 20, 2048, true);
+    record(index.metadata[start + 20], record(index.metadata[start + 20], 0, std::string(1, '\0'), start + 20, 2048, true), "DATA", start + 21, 2048, true);
+    const size_t second = record(index.metadata[start + 21], 0, "A.BIN;1", start + 30, 5000, false);
+    record(index.metadata[start + 21], second, "B.BIN;1", start + 33, 2048, false);
+
+    const auto whole = [&](FileTreeDisc& disc) {
+        std::vector<uint8_t> all(100 * 2048);
+        check(disc.read(start, 100, all).status == ReadStatus::Ok, "every sector of the disc");
+        return all;
+    };
+    const auto at = [&](const std::vector<uint8_t>& all, uint32_t sector) { return &all[sector * 2048]; };
+    const auto le = [](const uint8_t* p) { return uint32_t(p[0] | p[1] << 8 | p[2] << 16) | uint32_t(p[3]) << 24; };
+    FileTreeDisc disc(dir / "files", index);
+    const auto original = whole(disc);
+    disc.replace({});
+    check(whole(disc) == original && disc.replacedIdentity() == 0, "without a pack, the same bytes");
+
+    // The same number of sectors: in its place. More: in the space that nothing uses.
+    FileTreeDisc other(dir / "files", index);
+    other.replace({{"DATA/A.BIN", std::vector<uint8_t>(6000, 'x')}, {"DATA/B.BIN", std::vector<uint8_t>(2049, 'y')}});
+    const auto changed = whole(other);
+    const uint8_t* const folder = at(changed, 21);
+    const uint32_t moved = le(folder + second + 2) + 150 - start;
+    check(le(folder + 2) + 150 == start + 30 && le(folder + 10) == 6000 && folder[17] == uint8_t(6000 & 255), "a file that fits stays, with its new size");
+    check(at(changed, 30)[0] == 'x' && at(changed, 32)[6000 - 4096 - 1] == 'x' && at(changed, 32)[6000 - 4096] == 0, "its bytes, and zeros to the end");
+    check(moved >= 34 && moved + 2 <= 100 && le(folder + second + 10) == 2049 && at(changed, moved)[0] == 'y' && at(changed, moved + 1)[0] == 'y' && at(changed, moved + 1)[1] == 0,
+          "one that grew is where the folder says");
+    bool rest = true;
+    for (uint32_t s = 0; s < 100; ++s)
+        if (s != 21 && (s < 30 || s > 33) && s != moved && s != moved + 1) rest &= std::equal(at(changed, s), at(changed, s) + 2048, at(original, s));
+    check(rest, "nothing else changes");
+    FileTreeDisc again(dir / "files", index);
+    again.replace({{"DATA/B.BIN", std::vector<uint8_t>(2049, 'y')}});
+    check(other.replacedIdentity() && again.replacedIdentity() && other.replacedIdentity() != again.replacedIdentity(), "the texts have an identity");
+
+    for (const auto& [name, size] : {std::pair<const char*, size_t>{"DATA/C.BIN", 1}, {"DATA/B.BIN", 80 * 2048}}) {
+        FileTreeDisc kept(dir / "files", index);
+        bool refused = false;
+        try { kept.replace({{"DATA/A.BIN", {1}}, {name, std::vector<uint8_t>(size)}}); } catch (const std::exception&) { refused = true; }
+        check(refused && whole(kept) == original && !kept.replacedIdentity(), "all or nothing");
+    }
+    fs::remove_all(dir);
+}
 }
 
 int main() {
@@ -169,6 +239,7 @@ int main() {
         testPadFramesClockStore();
         testGdiProvider();
         testFileTreeDisc();
+        testReplacedFiles();
     } catch (const std::exception& e) {
         std::cerr << "FAIL: exception " << e.what() << '\n';
         return 1;

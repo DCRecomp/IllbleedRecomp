@@ -31,7 +31,7 @@ O código do jogo executa nativamente, sem um interpretador SH-4.
 | Gravar e reproduzir uma sessão | concluído (IB16.0) |
 | Monitor da campanha gravada, com fim do jogo, lista do que foi visto e botão para assistir | concluído (IB16.1 a IB16.4) |
 | Edições Original e Remastered no mesmo jogo | em andamento (IB17) |
-| Outros idiomas nos textos do jogo | em andamento (IB17-L); o jogo ainda está só em inglês |
+| Outros idiomas nos textos do jogo | em andamento (IB17-L); o jogo já aceita pacotes de idioma, mas nenhuma tradução foi publicada |
 | Campanha completa, remasterização, Linux | planejado (IB16–IB20) |
 
 Detalhes: `STATUS.md` (estado oficial) e `ROADMAP.md` (plano completo).
@@ -55,8 +55,8 @@ Aperte **Esc**, **F1**, **F10** ou o botão **Back** do controle. O jogo pausa e
   dos lados, ou esticada), 60 quadros por segundo, VSync, resolução interna de 1x a 4x.
 - **Som:** volume e mudo.
 - **Controles:** teclas e botões, A/B e X/Y trocados, zona morta do analógico.
-- **Idioma do jogo:** inglês ou um pacote de idioma instalado. A escolha já existe, mas nenhum pacote foi publicado e o
-  jogo ainda aparece em inglês.
+- **Idioma do jogo:** inglês ou um pacote de idioma instalado. A troca vale quando o jogo abre de novo. Nenhum
+  pacote foi publicado ainda, então o jogo aparece em inglês.
 - **Procurar versão nova na internet:** ligado ou desligado (veja abaixo).
 - **Sair para a área de trabalho.**
 

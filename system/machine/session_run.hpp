@@ -52,8 +52,10 @@ uint32_t discIdentity(port::DiscSource& disc);
 // The machine's side of a recording: header at power-on, then every poll, field and save.
 class SessionRecorder {
 public:
+    // `language` and `texts`: SessionHeader, when the disc has the texts of a pack.
     SessionRecorder(const std::filesystem::path& file, const std::string& version, uint32_t clock,
-                    const HybridMachine::Inputs& in, const HybridMachine& m, const VmuDevice& card);
+                    const HybridMachine::Inputs& in, const HybridMachine& m, const VmuDevice& card,
+                    const std::string& language = {}, uint32_t texts = 0);
     void poll(const port::PadState& state) { digest_.poll(state); writer_.poll(state); }
     void field(const HybridMachine& m) { writer_.field(digest_.field(m)); }
     // Before the card file is written: the recording never knows less than the file.

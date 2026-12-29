@@ -2,6 +2,7 @@
 #include "ib/port/file_disc.hpp"
 
 #include "ib/local_file.hpp"
+#include "ib/save_store.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -14,6 +15,7 @@ constexpr uint32_t kSector = 2048;
 constexpr uint32_t kReadAhead = 32 * kSector;
 constexpr char kMagic[8] = {'I', 'B', 'D', 'I', 'S', 'C', '0', '1'};
 
+uint32_t sectorsOf(uint64_t bytes) { return uint32_t((bytes + kSector - 1) / kSector); }
 uint32_t le32(const uint8_t* p) { return uint32_t(p[0] | p[1] << 8 | p[2] << 16 | uint32_t(p[3]) << 24); }
 
 std::array<uint8_t, 2048> readOne(DiscSource& disc, uint32_t fad) {
@@ -63,6 +65,35 @@ void walk(DiscSource& disc, DiscIndex& index, uint32_t lba, uint32_t size, const
             else index.files.push_back({path, extent + 150, length});
         }
         at += len;
+    }
+}
+
+// The directory records of the files that changed, in the directory at `lba` and the ones below it.
+void patchDirectory(DiscIndex& index, const std::map<std::string, DiscFile>& changed, uint32_t lba, uint32_t size, const std::string& prefix, int depth) {
+    if (depth > 16) throw std::runtime_error("ISO 9660 directory tree too deep");
+    for (uint32_t i = 0; i < sectorsOf(size); ++i) {
+        const auto found = index.metadata.find(lba + 150 + i);
+        if (found == index.metadata.end()) throw std::runtime_error("the disc index has no directory " + prefix);
+        auto& dir = found->second; // a record never crosses two sectors
+        for (size_t at = 0; at + 34 <= kSector && dir[at];) {
+            const size_t len = dir[at], nameLength = dir[at + 32];
+            if (len < 34 || at + len > kSector || 33 + nameLength > len) throw std::runtime_error("invalid ISO 9660 directory record");
+            uint8_t* const record = &dir[at];
+            at += len;
+            if (nameLength == 1 && record[33] < 2) continue;
+            std::string n(reinterpret_cast<const char*>(record + 33), nameLength);
+            if (auto semi = n.find(';'); semi != std::string::npos) n.resize(semi);
+            if (!n.empty() && n.back() == '.') n.pop_back();
+            const std::string path = prefix.empty() ? n : prefix + "/" + n;
+            if (record[25] & 2) { patchDirectory(index, changed, le32(record + 2), le32(record + 10), path, depth + 1); continue; }
+            const auto file = changed.find(path);
+            if (file == changed.end()) continue;
+            const auto both = [](uint8_t* p, uint32_t v) { // little-endian, then big-endian
+                for (int b = 0; b < 4; ++b) p[b] = p[7 - b] = uint8_t(v >> (8 * b));
+            };
+            both(record + 2, file->second.fad - 150);
+            both(record + 10, file->second.size);
+        }
     }
 }
 
@@ -177,6 +208,63 @@ DiscIndex loadIndex(const std::filesystem::path& path) {
 
 FileTreeDisc::FileTreeDisc(std::filesystem::path root, DiscIndex index) : root_(std::move(root)), index_(std::move(index)) {}
 
+void FileTreeDisc::replace(std::map<std::string, std::vector<uint8_t>> files) {
+    if (files.empty()) return;
+    DiscIndex index = index_;
+    const auto game = std::find_if(index.tracks.begin(), index.tracks.end(), [](const DiscTrack& t) { return t.data && t.fad >= 45150; });
+    if (game == index.tracks.end()) throw std::runtime_error("no high-density data track");
+    // The largest space between two things of the disc.
+    uint32_t space = game->fad, end = space, used = space;
+    const auto taken = [&](uint32_t from, uint32_t count) {
+        if (from > used && from - used > end - space) { space = used; end = from; }
+        used = std::max(used, from + count);
+    };
+    auto sector = index.metadata.lower_bound(game->fad);
+    for (const auto& f : index.files) {
+        for (; sector != index.metadata.end() && sector->first < f.fad; ++sector) taken(sector->first, 1);
+        if (f.fad >= game->fad) taken(f.fad, sectorsOf(f.size));
+    }
+    for (; sector != index.metadata.end(); ++sector) taken(sector->first, 1);
+    taken(game->fad + game->length, 0);
+    std::map<std::string, DiscFile> changed;
+    for (const auto& [path, bytes] : files) {
+        const auto file = std::find_if(index.files.begin(), index.files.end(), [&](const DiscFile& f) { return f.path == path; });
+        if (file == index.files.end()) throw std::runtime_error("not on the disc: " + path);
+        if (sectorsOf(bytes.size()) > sectorsOf(file->size)) {
+            if (sectorsOf(bytes.size()) > end - space) throw std::runtime_error("no space on the disc for " + path);
+            file->fad = space;
+            space += sectorsOf(bytes.size());
+        }
+        file->size = uint32_t(bytes.size());
+        changed[path] = *file;
+    }
+    std::sort(index.files.begin(), index.files.end(), [](const DiscFile& a, const DiscFile& b) { return a.fad < b.fad; });
+    // The volume descriptor names the root directory.
+    uint32_t root = 0, rootSize = 0;
+    for (uint32_t i = 16; i < 64 && !root; ++i)
+        if (const auto s = index.metadata.find(game->fad + i); s != index.metadata.end() && s->second[0] == 1 && !std::memcmp(&s->second[1], "CD001", 5)) {
+            root = le32(&s->second[156 + 2]);
+            rootSize = le32(&s->second[156 + 10]);
+        }
+    if (!root) throw std::runtime_error("no ISO 9660 primary volume descriptor");
+    patchDirectory(index, changed, root, rootSize, "", 0);
+    index_ = std::move(index);
+    for (auto& [path, bytes] : files) replaced_[path] = std::move(bytes);
+    ahead_.clear();
+    aheadFile_ = 0;
+}
+
+uint32_t FileTreeDisc::replacedIdentity() const {
+    if (replaced_.empty()) return 0;
+    std::vector<uint8_t> all;
+    for (const auto& [path, bytes] : replaced_) {
+        all.insert(all.end(), path.begin(), path.end());
+        for (int b = 0; b < 5; ++b) all.push_back(b ? uint8_t(bytes.size() >> (8 * (b - 1))) : 0);
+        all.insert(all.end(), bytes.begin(), bytes.end());
+    }
+    return native::crc32(all);
+}
+
 bool FileTreeDisc::readSector(uint32_t fad, uint8_t* out) {
     if (auto m = index_.metadata.find(fad); m != index_.metadata.end()) {
         std::copy(m->second.begin(), m->second.end(), out);
@@ -190,6 +278,11 @@ bool FileTreeDisc::readSector(uint32_t fad, uint8_t* out) {
         if (fad - file.fad < sectors) {
             const uint64_t offset = uint64_t(fad - file.fad) * kSector;
             const size_t want = size_t(std::min<uint64_t>(kSector, file.size - offset));
+            if (const auto other = replaced_.find(file.path); other != replaced_.end()) {
+                std::copy_n(other->second.begin() + ptrdiff_t(offset), want, out);
+                std::fill(out + want, out + kSector, uint8_t(0));
+                return true;
+            }
             if (aheadFile_ != file.fad || offset != aheadNext_ || offset + want > aheadOffset_ + ahead_.size()) {
                 ahead_.resize(size_t(std::min<uint64_t>(kReadAhead, file.size - offset)));
                 const auto r = native::readLocalFile(root_ / std::filesystem::u8path(file.path), offset,

@@ -15,7 +15,7 @@ jogo é incluído. Tudo vem de uma cópia local fornecida pelo usuário e da lei
 | Créditos `STAFF_FE.DAT` e `STAFF_TE.DAT` | 75 nomes e 48 cargos em cada | Sim |
 | Texturas com palavras de tela, menu ou narração | 132 imagens em 56 arquivos | Sim, com imagem nova |
 | Texturas com letras no cenário | 729 imagens | Sim, com imagem nova; opcional |
-| Palavras dentro do executável | 11 do minijogo e 4 rótulos do save | Não; exige código |
+| Palavras dentro do executável | 11 do minijogo, 4 avisos da câmera e 4 rótulos do save | Não; exige código |
 | Voz | uma trilha só, em inglês | Não nesta frente; legenda na L5 |
 | Filme `.SFD` | 1, sem legenda e sem texto a traduzir | Não precisa |
 
@@ -111,7 +111,7 @@ dessas tabelas. O estado fica em `0x8C16D658`.
 | `0x8A` | 1 | Entrada da letra: 0 direta, 1 gradual em branco, 2 gradual em amarelo, 3 rolando para cima | `0x8C01FA14`, tabela `0x8C0A8E4C` |
 | `0x8B` | 0 | Fim de um trecho inserido; volta à mensagem | `0x8C01FA24` |
 | `0x8C` | 0 | Insere o próximo trecho variável, da fila `0x8C16E150` | `0x8C01FA34`, fila em `0x8C01FE26` |
-| `0x8D` | 1 | Insere o trecho fixo de número dado, da seção 0 do `HREG` | `0x8C01FA72` |
+| `0x8D` | 1 | Insere o trecho fixo de número dado, da tabela de mensagens em uso (`0x8C16E144`); só é a seção 0 do `HREG` quando a mensagem vem do `HREG` | `0x8C01FA72` |
 | `0x8E` | 4 | Espera a quantidade de quadros dada, inteiro de 32 bits | `0x8C01FA90` |
 | `0x8F` | 0 | Letra de meia largura (avanço 15 em vez de 30) | `0x8C01FAB6` |
 | `0x90` | 0 | Desliga a centralização e fixa a posição em 70, 132 | `0x8C01FAC6` |
@@ -173,6 +173,8 @@ Procura por frases em ASCII e Shift-JIS. Fora mensagens internas de erro, o que 
 
 - 11 palavras curtas do minijogo bônus, em `0x8C0A1B80` a `0x8C0A1BCC`, desenhadas por `0x8C097AC4` com a fonte da imagem
   `YOMAKE99`.
+- 4 avisos do modo da câmera, a partir de `0x8C09FA50`, desenhados por `0x8C07F0F0` (chamada em `0x8C03DB7A`). Aparecem ao
+  entrar numa área e ao trocar o modo. Achados na L2, com o jogo aberto.
 - 4 rótulos do save que o console mostra no cartão de memória, em `0x8C09F1CC`, `0x8C09F1E0`, `0x8C09F294` e `0x8C09F2A8`.
 
 ## O que não pode ser trocado só com arquivo
@@ -182,6 +184,7 @@ Procura por frases em ASCII e Shift-JIS. Fora mensagens internas de erro, o que 
 | Voz | 669 `.AFS` e parte dos 57 `.ADX` | Só existe uma trilha, em inglês, e uma tradução de texto não a muda | Legenda na L5 |
 | Legendas de `INDA1` e `INDA2` | 9 | O código só as mostra em japonês | Mudar o teste de idioma no port |
 | Palavras do minijogo bônus | 11 | Estão dentro do executável, com espaço fixo | Trocar pelo port, ou deixar em inglês |
+| Avisos do modo da câmera | 4 | Estão dentro do executável | Trocar pelo port, na L3 |
 | Rótulos do save | 4 | Estão dentro do executável e são lidos pelo cartão de memória | Deixar como está |
 | Palavras do resultado em `FORM033.SPC` | 1 imagem | Traz letras soltas, só as que formam as duas palavras do inglês | Redesenhar a imagem e provavelmente mudar a posição das letras no port |
 | Logotipos em imagem e no filme | 12 imagens e 1 filme | São marcas | Não trocar |

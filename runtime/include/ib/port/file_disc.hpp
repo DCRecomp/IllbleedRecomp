@@ -39,6 +39,13 @@ DiscIndex loadIndex(const std::filesystem::path& path);
 class FileTreeDisc final : public DiscSource {
 public:
     FileTreeDisc(std::filesystem::path root, DiscIndex index);
+    // From now on the files at these paths have other bytes (IB17-L: the texts in another language). Only what the
+    // disc says about these files changes: a file that still fits stays where it is, and one that grew goes to the
+    // largest space of the disc that belongs to no file. Throws, with nothing changed, when a file is not on the
+    // disc or does not fit.
+    void replace(std::map<std::string, std::vector<uint8_t>> files);
+    // CRC-32 of the replaced files, with their paths; 0 when none is.
+    uint32_t replacedIdentity() const;
     std::vector<DiscTrack> tracks() const override { return index_.tracks; }
     SectorRead read(uint32_t fad, uint32_t count, std::span<uint8_t> out) override;
     std::string describe() const override { return "files:" + root_.filename().string(); }
@@ -48,6 +55,7 @@ private:
     std::filesystem::path root_;
     DiscIndex index_;
     uint64_t missing_ = 0;
+    std::map<std::string, std::vector<uint8_t>> replaced_;
     // Read-ahead: the game asks for one sector at a time, and each request would
     // otherwise open the file again. Holds bytes of the file at FAD `aheadFile_`
     // and serves only the sector that follows the last one read, so a repeated

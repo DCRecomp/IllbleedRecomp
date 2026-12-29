@@ -332,6 +332,8 @@ void copyLanguagePacks(const fs::path& kitDir, const fs::path& stage, const std:
         fs::create_directories(to, ec);
         for (const wchar_t* name : {L"idioma.toml", L"textos.tsv"})
             if (!ec) fs::copy_file(pack.dir / name, to / name, fs::copy_options::overwrite_existing, ec);
+        for (const wchar_t* name : {L"letras.bin", L"LICENCA-LETRAS.txt"}) // the letters that the game does not have
+            if (!ec && fs::exists(pack.dir / name)) fs::copy_file(pack.dir / name, to / name, fs::copy_options::overwrite_existing, ec);
         if (ec) {
             log("warning: language pack " + tag + " left out: " + ec.message());
             fs::remove_all(to, ec);

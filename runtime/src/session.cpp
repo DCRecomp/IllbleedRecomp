@@ -135,6 +135,12 @@ Session readSession(const std::filesystem::path& file) {
         try {
             if (number == 0) { if (line != kMagic) throw std::runtime_error("not a recording of this version"); }
             else if (number < 8) headerLine(s.header, number - 1, {line});
+            else if (number == 8 && line.starts_with("l ")) {
+                Line language{line.substr(2)};
+                s.header.language = language.word();
+                s.header.texts = language.crc();
+                language.done();
+            }
             else bodyLine(s, {line});
         } catch (const std::exception& error) {
             throw std::runtime_error(file.filename().string() + ", line " + std::to_string(number + 1) + ": " + error.what());
@@ -152,6 +158,7 @@ SessionWriter::SessionWriter(const std::filesystem::path& file, const SessionHea
     text_ = std::string(kMagic) + "\nversao " + h.version + "\nrelogio " + std::to_string(h.clock) + "\ntempo " +
             std::to_string(h.blockCycles) + ' ' + std::to_string(h.idleCycles) + "\ndisco " + hex(h.disc, 8) + "\nflash " +
             hex(h.flash, 8) + "\ncartao " + hex(h.card, 8) + "\njogo\n";
+    if (!h.language.empty()) text_ += "l " + h.language + ' ' + hex(h.texts, 8) + '\n';
     write();
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ib/language_packs.hpp"
+#include "ib/game_text.hpp"
 #include "ib/save_store.hpp"
 #include "ib/toml_text.hpp"
 
@@ -94,14 +95,16 @@ bool discName(std::string_view name) {
     });
 }
 
-struct Address { std::string_view file; bool message = false; uint32_t at = 0, length = 0; };
+struct Address { std::string_view file; bool message = false; uint32_t at = 0, length = 0; std::optional<uint32_t> section; };
 std::optional<Address> parse(std::string_view text) {
     const size_t mark = text.find_first_of("#@");
     if (mark == std::string_view::npos || !discName(text.substr(0, mark))) return std::nullopt;
     Address a{text.substr(0, mark), text[mark] == '#'};
     const auto rest = text.substr(mark + 1);
     if (a.message) {
-        const auto index = number(rest, 10);
+        const size_t dot = rest.find('.');
+        if (dot != std::string_view::npos && !(a.section = number(rest.substr(0, dot), 10))) return std::nullopt;
+        const auto index = number(dot == std::string_view::npos ? rest : rest.substr(dot + 1), 10);
         if (!index) return std::nullopt;
         a.at = *index;
         return a;
@@ -121,19 +124,11 @@ std::optional<std::string> bytesIn(const std::string& file, const Address& a) {
         if (a.at > file.size() || a.length > file.size() - a.at) return std::nullopt;
         return file.substr(a.at, a.length);
     }
-    const auto word = [&](size_t at) { // little-endian; the caller checked the size
-        uint32_t v = 0;
-        for (size_t i = 4; i--;) v = v << 8 | uint8_t(file[at + i]);
-        return v;
-    };
-    if (file.size() < 4) return std::nullopt;
-    const uint32_t count = word(0);
-    if (count > (file.size() - 4) / 4 || a.at >= count) return std::nullopt;
-    // Up to the next message or the end of the file, with the zeros that align it.
-    const size_t first = 4 + size_t(count) * 4, start = word(4 + size_t(a.at) * 4);
-    const size_t end = a.at + 1 < count ? word(8 + size_t(a.at) * 4) : file.size();
-    if (start < first || end <= start || end > file.size()) return std::nullopt;
-    return file.substr(start, end - start);
+    // Up to the next message or the end of the table, with the zeros that align it.
+    const auto table = messageTable(file, a.file, a.section);
+    const auto messages = table ? readMessages(std::string_view(file).substr(table->at, table->size)) : std::nullopt;
+    if (!messages || a.at >= messages->size()) return std::nullopt;
+    return std::string((*messages)[a.at]);
 }
 
 std::string u8(const fs::path& path) {
@@ -266,14 +261,14 @@ std::string messageChecksum(std::string_view bytes) {
     return out;
 }
 
-std::string languageLine(Language chosen, const LanguagePack* pack, const LanguageTexts& texts) {
+std::string languageLine(Language chosen, const LanguagePack* pack, size_t shown, size_t refused) {
     if (chosen == Language::English) return "en";
     const std::string tag = languageInfo(chosen).tag;
     if (!pack) return "en, porque nao ha pacote que sirva para " + tag;
-    const std::string counts = std::to_string(texts.texts.size()) + " textos aceitos, " + std::to_string(texts.refused) + " recusados";
-    if (texts.texts.empty()) return "en, porque o pacote de " + tag + " nao serve (" + counts + ")";
+    const std::string counts = std::to_string(shown) + " textos aceitos, " + std::to_string(refused) + " recusados";
+    if (!shown) return "en, porque o pacote de " + tag + " nao serve (" + counts + ")";
     return tag + " (pacote " + (pack->version.empty() ? "sem versao" : pack->version) + ", " +
-           (pack->reviewed ? "" : "nao ") + "revisado por falante nativo, " + counts + "); esta versao ainda mostra o jogo em ingles";
+           (pack->reviewed ? "" : "nao ") + "revisado por falante nativo, " + counts + ")";
 }
 
 } // namespace ib::native

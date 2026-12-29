@@ -378,10 +378,13 @@ std::vector<SettingsMenu::Row> SettingsMenu::rows() const {
 
 std::wstring SettingsMenu::hint() const {
     if (capturing_) return L(L"Pressione a tecla ou o botão novo (Esc cancela)", L"Press the new key or button (Esc cancels)");
-    if (page_ == Page::Main && languagePack() && items()[size_t(selected_)].label == L(L"Idioma do jogo", L"Game language")) {
-        // IB17-L0: the pack is found and checked; showing its texts is the next stages' work.
-        const std::wstring now = L(L"Esta versão ainda mostra o jogo em inglês.", L"This version still shows the game in English.");
-        return languagePack()->reviewed ? now : L(L"Tradução não revisada por falante nativo.\n", L"Translation not reviewed by a native speaker.\n") + now;
+    if (page_ == Page::Main && items()[size_t(selected_)].label == L(L"Idioma do jogo", L"Game language")) {
+        const auto* pack = support_.languageRefused ? nullptr : languagePack();
+        const bool other = (pack ? pack->language : native::Language::English) != support_.playedLanguage;
+        std::wstring text;
+        if (pack && !pack->reviewed) text = L(L"Tradução não revisada por falante nativo.", L"Translation not reviewed by a native speaker.");
+        if (other) text += (text.empty() ? L"" : L"\n") + std::wstring(L(L"O idioma novo vale quando o jogo abrir de novo.", L"The new language is for the next time the game opens."));
+        if (!text.empty()) return text;
     }
     if (page_ == Page::Quit) return L(L"O que não foi salvo no jogo será perdido.", L"Anything not saved in the game will be lost.");
     if (page_ == Page::Quality) return L(L"Mais qualidade pede mais da placa de vídeo.", L"More quality asks more of the graphics card.");

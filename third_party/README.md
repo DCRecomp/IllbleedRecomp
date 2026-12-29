@@ -19,6 +19,12 @@ Toda dependência de terceiros é registrada aqui com origem, licença, versão 
 | CMake | Kitware (GitHub releases), conferido por SHA-256 | BSD-3-Clause | 3.30.5 | configuração |
 | Ninja | ninja-build (GitHub releases), conferido por SHA-256 | Apache-2.0 | 1.12.1 | compilação |
 
+## Usadas para preparar os pacotes de idioma
+
+| Fonte | Origem | Licença | Versão | Uso |
+|---|---|---|---|---|
+| Noto Sans e Noto Sans CJK | notofonts, conferidas por SHA-256 (`third_party/fonts/noto/README.md`) | SIL OFL 1.1 | 2.015 e 2.004 | desenho das letras que o jogo não tem (IB17-L2); só os textos da licença ficam no repositório |
+
 ## Modelos de hardware
 
 O som do AICA (IB14, `system/aica/aica_voice.*`) usa dados públicos da Yamaha: tempos do envelope, ADPCM, altura
