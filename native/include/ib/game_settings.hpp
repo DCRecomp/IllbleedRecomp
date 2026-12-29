@@ -49,6 +49,8 @@ struct GameSettings {
     bool mute = false;
     // [controles]
     int deadZone = 24;       // analog stick, % of the travel that is ignored: 5..60
+    // [versao]
+    bool searchVersion = true; // ask GitHub for a newer version when the game opens; never inside RecompLauncher
 
     static GameSettings defaults(Edition edition);
     // The picture as the edition starts with it; window mode, renderer, sound and controls stay.

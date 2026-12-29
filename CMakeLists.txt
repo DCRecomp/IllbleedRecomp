@@ -101,7 +101,7 @@ if(IB_GENERATED_DIR)
   # The installed game (IB06): recompiled image on the hybrid boot.
   if(WIN32)
     add_executable(Illbleed WIN32 app/illbleed_main.cpp app/settings_menu.cpp app/bug_recorder.cpp app/campaign_window.cpp)
-    target_link_libraries(Illbleed PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_product_runtime ib_native_controls ib_native_files ib_native_diagnostics ib_campaign ib_native_textures user32 gdi32 advapi32 shell32 comctl32)
+    target_link_libraries(Illbleed PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_product_runtime ib_native_controls ib_native_files ib_native_diagnostics ib_campaign ib_native_textures ib_native_version user32 gdi32 advapi32 shell32 comctl32)
     ib_windows_program(Illbleed "Illbleed Recompiled")
     target_compile_definitions(Illbleed PRIVATE IB_VERSION_TEXT="${IB_VERSION}") # VERSION.txt: 0.<etapa>.<correcao>
     if(WIN32 AND NOT MSVC)

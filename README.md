@@ -54,12 +54,24 @@ Aperte **Esc**, **F1**, **F10** ou o botão **Back** do controle. O jogo pausa e
   dos lados, ou esticada), VSync, resolução interna de 1x a 4x.
 - **Som:** volume e mudo.
 - **Controles:** teclas e botões, A/B e X/Y trocados, zona morta do analógico.
+- **Procurar versão nova na internet:** ligado ou desligado (veja abaixo).
 - **Sair para a área de trabalho.**
 
 Na Remastered, a tela OPTIONS do próprio jogo também tem a linha **PC SETTINGS**, que abre este menu.
 
 As mudanças valem na hora e ficam salvas; só a troca do renderizador espera o próximo início. **Alt+Enter** alterna a
 tela cheia. As opções de vídeo, o som e a zona morta também aparecem no RecompLauncher.
+
+## Qual versão estou jogando?
+
+O menu principal mostra a versão do jogo no canto de baixo, à direita. Se houver uma mais nova, aparece um aviso em
+cima, que some quando você escolhe uma opção:
+
+- **"Versão X baixada, mas o jogo ainda é a Y":** o Builder na pasta do jogo já é o novo, mas o jogo foi gerado pelo
+  antigo. Gere o jogo de novo pelo Builder ou, no RecompLauncher, com a imagem do disco configurada.
+- **"Há uma versão nova":** ao abrir, o jogo lê a lista pública de versões deste repositório no GitHub. Ele não envia nada
+  sobre você ou o PC, não baixa e não instala nada. Sem internet, nada aparece. Para desligar: **Esc**, **Procurar versão
+  nova na internet**. No RecompLauncher e nas sessões gravadas, o jogo nunca faz essa consulta.
 
 ## Problema no jogo? Grave com F5
 
@@ -142,6 +154,9 @@ and saves. Everything the game runs is C++, with no interpreter; the full campai
 Download the package from [Releases](../../releases).
 **Settings:** press **Esc**, **F1**, **F10** or the gamepad's **Back** button in the game: display mode, window size,
 aspect ratio, VSync, internal resolution, volume, key and button bindings, stick dead zone and quit to desktop.
+**Version:** the main menu shows the version of the game, and a line when there is a newer one. At the start the game
+reads the public list of releases of this repository on GitHub; it sends nothing about you or the PC and installs nothing.
+Turn it off in the settings. It never does this inside RecompLauncher.
 **Found a problem?** Press **F5** in the game when it happens, play a few more seconds and press **F5** again. The game
 shows the folder of the report to send (`bugs\bug-<number>\`). Nothing is sent over the internet.
 **Slow game?** Also send the two text files of the `logs` folder, inside the game's folder: `illbleed.log` (the last time

@@ -196,6 +196,17 @@ if(TARGET ib_game_image)
                              PASS_REGULAR_EXPRESSION "options line ok" FAIL_REGULAR_EXPRESSION "FAILED")
     endif()
 endif()
+# The sign that the main menu is on the screen: only there, and reading it changes nothing.
+if(TARGET ib_game_image)
+    add_executable(version_menu version_menu.cpp)
+    target_link_libraries(version_menu PRIVATE ib_game_image ib_boot_image ib_sound_driver ib_legacy_hybrid ib_native_version)
+    if(IB_US_GDI)
+        add_test(NAME version_menu COMMAND version_menu "${PROJECT_SOURCE_DIR}/config/ib17_route_options_us.txt"
+                 "${PROJECT_SOURCE_DIR}/config/ib16_route_pilot_1_us.txt" "${IB_US_GDI}")
+        set_tests_properties(version_menu PROPERTIES TIMEOUT 900 PROCESSORS 4 ENVIRONMENT "IB_COMPILED=1"
+                             PASS_REGULAR_EXPRESSION "version menu ok" FAIL_REGULAR_EXPRESSION "FAILED")
+    endif()
+endif()
 # IB17.3: the 16:9 picture shows more of the world and does not change the game.
 if(TARGET ib_game_image)
     add_executable(ib17_wide ib17_wide.cpp)

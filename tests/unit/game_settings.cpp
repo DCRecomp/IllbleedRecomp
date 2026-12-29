@@ -60,6 +60,18 @@ void testFile() {
     check(GameSettings::fitWindowHeight(1440, 100) == 480, "480 at least");
 }
 
+void testVersion() {
+    GameSettings s, back;
+    check(s.searchVersion && GameSettings::defaults(Edition::Remastered).searchVersion, "looking for a new version starts on in both editions");
+    check(back.parse("[tela]\nvsync = true\n") && back.searchVersion, "a file from before the key keeps it on");
+    s.searchVersion = false;
+    check(back.parse(s.text()) && back == s && !back.searchVersion, "turned off, it stays off");
+    s.usePictureOf(Edition::Remastered);
+    check(!s.searchVersion, "the picture of the edition does not turn it on");
+    std::string problems;
+    check(!back.parse("[versao]\nprocurar = talvez\n", &problems) && !back.searchVersion && problems == "versao/procurar: talvez\n", "a bad value is reported");
+}
+
 void testQuality() {
     using Q = GameSettings::Quality;
     GameSettings s, back;
@@ -225,6 +237,19 @@ struct Fixture {
 };
 
 void testMenu() {
+    {   // A new version: the player can turn the search off; in the launcher it is the launcher's.
+        Fixture f;
+        const wchar_t* const row = L"Look for a new version online";
+        f.go(row);
+        check(f.value(row) == L"on", "the search starts on");
+        f.menu.press(MenuKey::Confirm);
+        check(!f.settings.searchVersion && f.value(row) == L"off" && f.menu.takeSettingsChange(), "turned off");
+        SettingsMenu::Support support;
+        support.launcher = true;
+        f.menu.setSupport(support);
+        f.menu.press(MenuKey::Right);
+        check(!f.settings.searchVersion && f.value(row) == L"done by the launcher" && !f.menu.takeSettingsChange(), "no effect in the launcher");
+    }
     {   // Quit asks first, and "no" is the default answer.
         Fixture f;
         f.enter(L"Quit to desktop");
@@ -398,6 +423,7 @@ void testMenu() {
 
 int main() {
     testFile();
+    testVersion();
     testQuality();
     testEditions();
     testArea();

@@ -8,6 +8,16 @@ target_compile_features(ib_native_audio PUBLIC cxx_std_20)
 target_include_directories(ib_native_files PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(ib_native_files PUBLIC cxx_std_20)
 
+# The version in the main menu and the search for a newer one; HTTPS also for the Builder's downloads.
+add_library(ib_native_version STATIC version_notice.cpp)
+target_include_directories(ib_native_version PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(ib_native_version PUBLIC cxx_std_20)
+if(WIN32)
+    target_sources(ib_native_version PRIVATE https_get.cpp)
+    target_compile_definitions(ib_native_version PRIVATE NOMINMAX UNICODE)
+    target_link_libraries(ib_native_version PRIVATE winhttp version)
+endif()
+
 add_library(ib_native_events INTERFACE)
 target_include_directories(ib_native_events INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(ib_native_events INTERFACE cxx_std_20)

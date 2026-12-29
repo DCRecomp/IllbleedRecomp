@@ -105,6 +105,7 @@ void GameSettings::usePictureOf(Edition edition) {
     s.mute = mute;
     s.volume = volume;
     s.deadZone = deadZone;
+    s.searchVersion = searchVersion;
     *this = s;
 }
 
@@ -203,6 +204,7 @@ bool GameSettings::parse(const std::string& text, std::string* problems) {
             bad += "controles/zona_morta: " + *v + "\n";
         }
     }
+    flag("versao/procurar", searchVersion);
     if (problems) *problems = bad;
     return bad.empty();
 }
@@ -242,7 +244,10 @@ std::string GameSettings::text() const {
         << "mudo = " << (mute ? "true" : "false") << "\n\n"
         << "[controles]\n"
         << "# zona morta do analogico, em % (5 a 60): aumente se o personagem anda sozinho\n"
-        << "zona_morta = " << deadZone << "\n";
+        << "zona_morta = " << deadZone << "\n\n"
+        << "[versao]\n"
+        << "# ao abrir, ver no GitHub se ha versao nova e avisar no menu principal (nunca dentro do RecompLauncher)\n"
+        << "procurar = " << (searchVersion ? "true" : "false") << "\n";
     return out.str();
 }
 
