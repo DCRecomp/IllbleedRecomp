@@ -11,7 +11,7 @@
 | IB17.3 Imagem larga | feita (24/12/2026) |
 | IB17.4 Suavização, filtro, sombra e níveis | feita (24/12/2026) |
 | IB17.5 Texturas em alta definição | feita (27/12/2026) |
-| IB17.6 60 imagens por segundo nas duas edições | pendente |
+| IB17.6 60 imagens por segundo nas duas edições | feita (28/12/2026) |
 | IB17.7 Câmera e controles modernos | pendente |
 | IB17.8 Filmes, músicas e legendas | pendente |
 | IB17.9 Estabilização | pendente |
@@ -459,3 +459,186 @@ Nenhum disco, executável, textura do jogo, save ou captura de jogador foi versi
 ### 9. Próximos passos
 
 IB17.6: 60 imagens por segundo nas duas edições, com opção no menu.
+
+## IB17.6: 60 imagens por segundo
+
+### 1. Objetivo e escopo
+
+Onde o jogo desenha 30 imagens por segundo, a janela passa a mostrar 60: entre duas imagens do jogo entra uma feita pelo
+port. A opção "60 quadros por segundo" fica na página Vídeo do menu, nas duas edições: ligada na Remastered, desligada na
+Original. Acima de 60 está fora do escopo.
+
+- Só a apresentação muda. Lógica, tempo, som, memória de vídeo, saves e gravações de sessão são os mesmos.
+- Vale com placa de vídeo e com desenho por software.
+
+### 2. Arquivos alterados
+
+- `system/pvr/middle_picture.*`: faz a lista de desenho do meio a partir das duas do jogo.
+- `system/machine/picture_flow.hpp`: decide que imagem cada campo mostra.
+- `system/machine/hybrid_machine.cpp`, `system/bus/boot_bus.*`: desenham e mostram a imagem do meio.
+- `native/include/ib/play_log.hpp`: `BetweenPace`, a pausa quando o PC não acompanha. `native/play_log.cpp`,
+  `app/bug_recorder.*`, `native/include/ib/diagnostic_recording.hpp`: log e gravação do F5 contam as imagens do meio.
+- `native/game_settings.*`, `app/settings_menu.*`, `app/illbleed_main.cpp`: configuração `tela/quadros_60`, linha do menu
+  e uso no jogo.
+- Testes: `tests/unit/middle_picture.cpp`, `tests/integration/ib17_smooth.cpp`, `tests/unit/play_log.cpp`,
+  `tests/unit/game_settings.cpp`. Ferramenta de medição: `tests/integration/ib_dev_scenes.cpp`.
+
+### 3. Evidências e decisões
+
+- **A conta é feita no espaço da câmera.** A média das posições na tela entortava o que está perto. A média é da posição
+  em três dimensões, depois projetada.
+- **Cada peça acha a sua par na imagem anterior.** Sem par, ela segue o movimento do lugar (a câmera, calculada pelas
+  peças paradas do cenário) ou o das peças vizinhas.
+- **Corte de câmera não é misturado.** Se pouco da imagem já estava na anterior, aparece só a imagem do jogo.
+- **Movimento rápido não parte o corpo.** Uma peça que anda de 120 a 320 pontos da tela só é aceita se encosta em outra já
+  aceita, e não conta como prova de que o lugar é o mesmo. Antes disso, uma cabeça que balança (`HS08A`, evento 71)
+  aparecia partida.
+- **Texto, menu e mostrador** não são inventados: o que está parado fica igual.
+- **O único filme do disco passa como vem.** Das imagens colhidas durante o filme com a opção ligada, todas (26 de 26)
+  são iguais às de sem ela.
+- **O controle não ficou mais lento.** Com a opção, a imagem do meio ocupa o campo em que a janela antes esperava o
+  desenho. Em média, as imagens do jogo aparecem de 0,36 a 0,82 campo mais cedo do que sem a opção, e nenhuma aparece
+  mais tarde. O plano previa um campo a mais.
+
+#### Quando o PC não acompanha
+
+As imagens do meio param e o jogo volta às 30 dele, na velocidade certa. O menu mostra "ligado (em pausa: o PC não
+acompanha)" e o log diz quantas pausas houve (`between_paused`). A opção tenta de novo depois de 2 segundos; se falha, a
+espera dobra até 64 segundos, e volta a 2 depois de 60 segundos bons.
+
+Medido no jogo de verdade, do início ao título, com desenho por software e o jogo preso a poucos processadores do Ryzen 7
+9700X. Velocidade média sem os 5 primeiros segundos (60 = certa):
+
+| Processadores lógicos | Opção desligada | Opção ligada | O que aconteceu |
+|---|---|---|---|
+| 1, dividido com 2 programas pesados | 19,5 | 19,7 | já não aguentava o jogo; opção em pausa |
+| 1, dividido com 1 programa pesado | 23,0 | 22,6 | o mesmo |
+| 1 | 27,0 | 27,1 | o mesmo |
+| 3 | 48,6 | 48,2 | o mesmo |
+| 4 | 54,7 | 54,4 | o mesmo |
+| 6 | 59,8 | 59,8 | o jogo cabe, as imagens do meio não: em pausa |
+| 16 (todos) | não medido nesta tabela | 60,0 | 60 imagens no título |
+
+- As diferenças entre as colunas ficam dentro da variação entre rodadas.
+- Custo que sobra: cada nova tentativa em um PC que não aguenta dura poucos campos e pode dar um engasgo de até uns
+  45 ms (com 6 processadores: 3 tentativas em 35 segundos, cada vez mais raras).
+- **Monitor ou driver que limita as imagens** (imitado, 30 e 59 por segundo): o jogo segue a 60 campos por segundo com a
+  opção ligada e desligada, sem falha de som a mais por segundo. O que não cabe no monitor não é mostrado.
+
+### 4. Comandos e resultados
+
+```text
+ctest completo (Visual Studio, d08a374)     -> 107 de 107
+compilador portátil: 2 testes de unidade     -> passaram; o jogo abre, título com 60 imagens
+ib17_smooth check (no ctest)                -> smooth pictures ok
+ib_dev_scenes, opção desligada x 0.15.3     -> 18 casos, 3.141 imagens e estados iguais
+ib_dev_scenes, opção ligada x desligada     -> mesmo estado final em todas as cenas
+```
+
+A suíte completa rodou porque a mudança mexe na exibição, no desenho e no laço do jogo, e porque a branch recebeu a
+`main`. Depois de `d08a374` só mudaram documentos, e ela não foi repetida. Não rodaram: a suíte com o compilador portátil
+(só os dois testes acima) e a instalação pelo pacote, que é da próxima versão.
+
+Medições com MSVC, RTX 5080 e Ryzen 7 9700X, 15 segundos por cena, sem outros programas. Trabalho por campo em ms: média
+/ mediana / 95% / 99%. O limite para 60 é 16,7.
+
+**Original, com placa**
+
+| Cena | Imagens por segundo | Desligada | Ligada |
+|---|---|---|---|
+| Jogo novo | 60 → 60 | 6,02 / 5,67 / 9,18 / 9,83 | 4,82 / 4,98 / 7,11 / 8,29 |
+| Fase 0 | 60 → 60 | 4,28 / 4,21 / 6,83 / 8,88 | 4,29 / 4,26 / 6,57 / 8,51 |
+| Fase 1 | 60 → 60 | 4,61 / 4,59 / 7,01 / 8,68 | 4,67 / 4,82 / 6,42 / 7,51 |
+| Fase 2 | 60 → 60 | 4,40 / 4,39 / 6,47 / 7,14 | 4,25 / 3,88 / 6,83 / 7,60 |
+| Fase 3 | 60 → 60 | 4,66 / 4,69 / 7,21 / 9,10 | 4,79 / 4,56 / 7,47 / 8,47 |
+| Fase 4 | 60 → 60 | 4,31 / 4,15 / 6,73 / 7,43 | 3,94 / 4,04 / 6,27 / 6,89 |
+| Fase 5 | 60 → 60 | 4,03 / 4,23 / 6,00 / 6,88 | 4,08 / 4,15 / 6,38 / 7,22 |
+| Casa e combate (`HB03A`, evento 10) | 30 → 60 | 4,33 / 4,30 / 8,01 / 8,65 | 4,88 / 4,85 / 7,47 / 7,99 |
+| História (`HS08A`, evento 71) | 30 → 60 | 4,24 / 3,34 / 7,55 / 8,04 | 4,37 / 3,94 / 6,86 / 7,35 |
+| História (`HC00A`, evento 216) | 24 a 31 → 48 a 60 | 4,90 / 5,35 / 7,03 / 7,48 | 4,95 / 5,09 / 6,87 / 7,34 |
+| História (`HT11A`, evento 123) | 25 a 30 → 50 a 60 | 4,63 / 5,13 / 7,21 / 8,15 | 4,84 / 4,92 / 6,78 / 7,57 |
+
+**Remastered, com placa** (as mesmas imagens por segundo)
+
+| Cena | Desligada | Ligada | Ligada, qualidade máxima |
+|---|---|---|---|
+| Jogo novo | 6,21 / 5,89 / 8,66 / 9,20 | 6,18 / 5,76 / 8,88 / 9,45 | 6,49 / 5,89 / 9,17 / 9,91 |
+| Fase 4 | 5,06 / 4,59 / 7,32 / 7,96 | 5,09 / 4,63 / 7,46 / 8,20 | 5,26 / 4,69 / 8,14 / 8,68 |
+| `HB03A` | 5,11 / 4,73 / 8,40 / 8,92 | 5,12 / 4,99 / 7,84 / 8,28 | 6,04 / 6,34 / 8,92 / 11,04 |
+| `HS08A` | 3,52 / 2,83 / 6,26 / 7,68 | 3,82 / 3,46 / 6,18 / 7,22 | 4,27 / 4,11 / 6,65 / 7,55 |
+| `HC00A` | 4,26 / 4,48 / 6,71 / 7,46 | 4,55 / 4,51 / 6,89 / 7,82 | 5,09 / 4,90 / 6,90 / 7,50 |
+
+**Original, por software**
+
+| Cena | Desligada | Ligada |
+|---|---|---|
+| Jogo novo | 9,04 / 9,08 / 11,30 / 12,68 | 10,03 / 9,92 / 13,10 / 15,08 |
+| Fase 0 | 8,37 / 8,11 / 12,50 / 14,87 | 8,95 / 8,78 / 13,19 / 14,96 |
+| Fase 3 | 9,72 / 9,57 / 13,51 / 15,32 | 9,50 / 9,40 / 13,36 / 15,64 |
+| Fase 4 | 6,24 / 6,00 / 7,95 / 9,11 | 6,28 / 6,15 / 8,11 / 9,00 |
+| `HB03A` | 5,42 / 4,51 / 9,92 / 11,17 | 8,14 / 7,78 / 14,43 / 16,40 |
+| `HS08A` | 4,47 / 3,78 / 7,67 / 8,63 | 6,39 / 6,56 / 8,88 / 9,94 |
+| `HC00A` | 6,32 / 6,80 / 10,01 / 10,74 | 10,19 / 8,04 / 18,76 / 33,07 |
+
+**Título, menu principal e parque, com placa** (rota de `ib17_smooth`; mediana / 95% / 99%)
+
+| Trecho | Imagens por segundo | Desligada | Ligada |
+|---|---|---|---|
+| Título e menu principal, 640x480 | 30 → 60 | 2,88 / 5,15 / 6,96 | 2,59 / 4,69 / 6,44 |
+| O mesmo, 2x e 4 amostras | 30 → 60 | 3,42 / 5,38 / 6,61 | 2,98 / 4,94 / 6,39 |
+| Parque | 60 → 60; a cena de história nele, 30 → 60 | 4,12 / 7,30 / 8,18 | 3,85 / 6,22 / 8,00 |
+
+A imagem do meio custa 0,86 ms de trabalho em 640x480 e 1,38 ms em 2x. No jogo de verdade, com a janela de 1707x960, o
+título deu 30,0 imagens do jogo mais 30,0 do meio por segundo, com 3,0 ms por campo (2,6 sem a opção) e velocidade certa.
+
+**Onde não chega a 60, e por quê**
+
+- **Imagem parada ou preta** (carga, transição, fim de cena): não há movimento para mostrar. A imagem do meio é feita, mas
+  sai igual.
+- **Primeiro segundo e cortes de câmera:** 54 a 58 imagens. No corte falta uma imagem, porque misturar dois lugares seria defeito.
+- **`HC00A`:** um segundo com 48, onde o próprio jogo caiu para 24.
+- **`HT11A`:** dois segundos com 51 e 26, com a câmera parada e só um detalhe pequeno mudando.
+- **`HC00A` por software:** um segundo com campos acima de 16,7 ms.
+
+**Defeitos visuais procurados:** imagem duplicada, tremor, peça fora do lugar, corte misturado, texto e menu borrados.
+Foram examinadas por comparação automática 1.858 imagens do meio na Original, 1.136 na Remastered e 590 no título e no menu.
+As piores de cada cena foram olhadas uma a uma: são movimentos rápidos no meio do caminho certo. Nenhum defeito conhecido
+sobrou nas cenas vistas. Limite conhecido: uma peça que gira muito rápido fica um pouco menor no meio do giro.
+
+### 5. Comparação com a referência
+
+- **Opção desligada:** comparada com a 0.15.3 (`fd4ebd0`) em jogo novo, fases 0 e 4, `HB03A`, `HS08A` e `HC00A`, na
+  Original com placa, na Original por software e na Remastered com placa. As 3.141 imagens e os 18 estados finais são
+  iguais. As referências da IB15 também passam.
+- **Opção ligada:** `ib17_smooth` compara, campo a campo, o jogo, o som, a memória de vídeo e o cartão de memória. Também
+  repete com a opção uma sessão gravada sem ela, e liga e desliga a opção no meio do jogo. Tudo igual.
+- Não houve comparação com o Blue Stinger.
+
+### 6. Riscos e limitações
+
+- Não medidos: PC fraco de verdade, placa integrada, VSync ligado, monitor real de 60 Hz (o do teste é de 75 Hz) e
+  FreeSync/G-Sync. Em 75 Hz, 60 imagens não caem todas no mesmo intervalo, com ou sem a opção. O PC lento foi imitado
+  com menos processadores.
+- Não vistos: chefes, as outras casas e cenas de história, mapa, monitor de horror e mensagens.
+- As cenas foram abertas pela memória, com botões sorteados, e não jogadas do começo ao fim.
+- Ninguém jogou uma partida longa com a opção; pode haver defeitos que a comparação não acusou.
+- A revisão independente pelo Codex não rodou: limite de uso até 29/12/2026, 8h.
+
+### 7. Dados privados não versionados
+
+Nenhum dado do jogo foi versionado. Imagens, medições e a instalação de teste ficam em `tmp/r176`.
+
+### 8. Critérios de saída
+
+- [x] Opção no menu das duas edições, ligada na Remastered e desligada na Original.
+- [x] 60 imagens diferentes por segundo nas cenas medidas que o jogo desenha a 30, fora as exceções listadas.
+- [x] Desligada: igual à 0.15.3.
+- [x] Ligada: mesmo jogo, som, saves, filme e gravação de sessão.
+- [x] PC que não acompanha: o jogo não fica mais lento por causa da opção.
+- [x] Testes novos, com casos que falham no código anterior.
+- [ ] PC fraco e placa integrada de verdade (IB17.9).
+- [ ] Chefes e as outras casas, na partida gravada da IB16.
+
+### 9. Próximos passos
+
+IB17.7: câmera com o analógico direito e controles modernos, começando pelo estudo.
