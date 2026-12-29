@@ -293,8 +293,13 @@ void testMenu() {
             f.menu.press(MenuKey::Right);
             check(f.value(row) == L"Vulkan only", "shown as Vulkan only");
         };
-        for (const wchar_t* row : {L"60 frames per second", L"VSync", L"Picture scaling", L"PC SETTINGS in the OPTIONS menu"}) none(row);
+        for (const wchar_t* row : {L"VSync", L"Picture scaling", L"PC SETTINGS in the OPTIONS menu"}) none(row);
         check(f.value(L"Picture quality") == L"Vulkan only  >", "and the quality page too");
+        f.go(L"60 frames per second"); // drawn by software too
+        f.menu.press(MenuKey::Confirm);
+        check(f.settings.sixty != before.sixty && f.menu.takeSettingsChange(), "60 pictures per second need no Vulkan");
+        f.menu.press(MenuKey::Confirm);
+        f.menu.takeSettingsChange();
         f.enter(L"Picture quality");
         for (const wchar_t* row : {L"Quality", L"Internal resolution", L"Edge smoothing", L"Texture sharpness at an angle", L"Contact shadow"}) none(row);
         check(f.settings == before && !f.menu.takeSettingsChange(), "nothing changed without Vulkan");

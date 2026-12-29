@@ -239,6 +239,9 @@ void useQuality(ib::boot::BootBus& bus, const ib::native::GameSettings& settings
     bus.renderContact = settings.contactShadow;
     bus.renderMiddle = settings.sixty;
 }
+std::chrono::nanoseconds nanoseconds(double seconds) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(seconds));
+}
 uint32_t sideOf(const ib::native::GameSettings& settings) {
     return settings.shape == ib::native::GameSettings::Shape::Wide ? ib::pvr::kWideSide : 0;
 }
@@ -560,6 +563,7 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
         using clock = std::chrono::steady_clock;
         auto deadline = clock::now();
         bool paused = false, seen = false, playing = true;
+        ib::native::BetweenPace betweenPace;
         std::wstring state;
         for (uint64_t turn = 0; running; ++turn) {
             MSG msg;
@@ -592,6 +596,8 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
             }
             m.aica.audio = there && !fast ? speaker : nullptr;
             const uint64_t samples = m.aica.samples;
+            const auto began = clock::now();
+            const double drawingBefore = m.bus.renderWaitSeconds;
             if (!replay.step()) {
                 playing = false;
                 const auto& r = replay.result();
@@ -605,8 +611,11 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
                 continue;
             }
             if (!there) { deadline = clock::now(); continue; }
+            const auto period = std::chrono::nanoseconds(int64_t((m.aica.samples - samples) * 1000000000ull / 44100));
+            if (settings.sixty) // as in the game
+                m.bus.renderMiddle = betweenPace.field(clock::now() - began, nanoseconds(m.bus.renderWaitSeconds - drawingBefore), period);
             if (!fast || turn % 8 == 0) show();
-            deadline += std::chrono::nanoseconds(int64_t((m.aica.samples - samples) * 1000000000ull / 44100));
+            deadline += period;
             const auto at = clock::now();
             if (fast || at - deadline > std::chrono::milliseconds(100)) deadline = at;
             else if (deadline > at) std::this_thread::sleep_until(deadline);
@@ -780,6 +789,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         double cardSeconds = 0, copySeconds = 0; // read here, when no picture is being drawn
         ib::native::SoftwareFall fall;
         ib::native::DisplayPace pace;
+        ib::native::BetweenPace betweenPace; // the pictures between two of the game, while this PC keeps up with them
         bool startNotice = false; // the text of the opening is still the one on the screen
         m.bus.onRender = [&](const ib::pvr::RenderStats& stats) {
             if (stats.fallbacks) optionsLine.shown(false); // the software picture has no added line
@@ -895,6 +905,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             settings.save(settingsFile);
             if (diag) diag << "configuracoes: " << settingsText() << std::endl;
             useQuality(m.bus, settings);
+            betweenPace.restart();
             m.bus.renderSide = sideOf(settings);
             const bool wasWide = wideWindow;
             useShape(settings);
@@ -924,6 +935,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             ib::app::BugRecorder::Counters c;
             c.field = m.bus.fields;
             c.renders = m.bus.renders;
+            c.between = m.bus.middles;
             c.renderWaitSeconds = m.bus.renderWaitSeconds;
             c.renderSeconds = m.bus.renderSeconds;
             c.soundSeconds = m.bus.soundSeconds;
@@ -953,6 +965,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             if (drawingProblem != ib::native::VulkanProblem::None)
                 d.push_back({"motivo do desenho por software", ib::native::problemText(drawingProblem).log});
             else if (!vulkanAsked) d.push_back({"motivo do desenho por software", "escolhido"});
+            d.push_back({"quadros entre dois do jogo", !settings.sixty ? "desligados" : std::string(betweenPace.on() ? "ligados" : "em pausa agora") +
+                                                           ", pausas porque o PC nao acompanhou: " + std::to_string(betweenPace.pauses())});
             d.push_back({"exibicao em uso", shown});
             d.push_back({"janela", std::to_string(area.right) + "x" + std::to_string(area.bottom)});
             d.push_back({"configuracoes", settingsText()});
@@ -970,6 +984,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             ib::app::SettingsMenu::Support support;
             support.vulkanRender = useVulkan;
             support.vulkanWindow = false;
+            support.sixtyPaused = !betweenPace.on();
 #ifdef IB_HAS_VULKAN
             support.vulkanWindow = presenter != nullptr;
             support.samples = int(vulkan.maxSamples());
@@ -1129,6 +1144,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             // so the loop counts fields, not presented pictures; the period is the time
             // of the samples the AICA produced, which keeps the sound at its real speed.
             const uint64_t samplesBefore = m.aica.samples;
+            const auto turn = clock::now();
+            const double drawingBefore = m.bus.renderWaitSeconds;
+            std::chrono::nanoseconds monitor{}; // waited for it in this field
             recorder.emulating();
             ib::boot::runField(m);
             recorder.emulated();
@@ -1158,8 +1176,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 const double waitBefore = presenter->waitSeconds();
                 shown = presenter->present(frameRgba.empty() ? nullptr : frameRgba.data(), uint32_t(frameRgba.empty() ? 0 : screenWidth),
                                            uint32_t(frameRgba.empty() ? 0 : screenHeight), frameContent, screenWide);
-                pace.waited(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::duration<double>(presenter->waitSeconds() - waitBefore)));
+                monitor = nanoseconds(presenter->waitSeconds() - waitBefore);
+                pace.waited(monitor);
             }
             if (!shown && presenter) recorder.error("a exibicao pelo Vulkan falhou; usado o GDI: " + presenter->problem());
             if (!shown) { presenter = nullptr; InvalidateRect(window, nullptr, FALSE); }
@@ -1188,7 +1206,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                     diag << "fields_per_s=" << double(m.bus.fields - diagFields) / seconds
                          << " samples_per_s=" << double(m.aica.samples - diagSamples) / seconds
                          << " audio_queued=" << queued << " audio_dropped=" << dropped << " underruns=" << underruns
-                         << recorder.period(seconds) << " drawing=" << (useVulkan ? "vulkan" : "software") << " software_pictures=" << softwareFrames
+                         << recorder.period(seconds) << " between_paused=" << betweenPace.pauses() << (betweenPace.on() ? "" : "(now)") << " drawing=" << (useVulkan ? "vulkan" : "software") << " software_pictures=" << softwareFrames
 #ifdef IB_HAS_VULKAN
                          << " display_wait_ms=" << (presenter && diagTurns ? (presenter->waitSeconds() - diagWait) * 1000 / double(diagTurns) : 0.0)
                          << " display_rebuilds=" << (presenter ? presenter->rebuilds() : 0) << " display_skipped=" << pace.skipped()
@@ -1202,6 +1220,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 diagFields = m.bus.fields;
                 diagSamples = m.aica.samples;
             }
+            if (settings.sixty)
+                m.bus.renderMiddle = betweenPace.field(clock::now() - turn - monitor, nanoseconds(m.bus.renderWaitSeconds - drawingBefore), period);
             deadline += period;
             recorder.presented();
             const auto now = clock::now(), wanted = deadline;

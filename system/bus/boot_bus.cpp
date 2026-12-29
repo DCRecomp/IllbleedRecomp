@@ -565,6 +565,7 @@ void BootBus::keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stat
     kept.id = renderKept_ ? kept.frame.serial : 0;
     kept.middleFrom = 0;
     if (renderKept_) lastPicture_ = kept.id;
+    middlesRefused += std::exchange(middle_.refused, false);
     if (std::exchange(middle_.drawn, false)) {
         kept.middleFrom = middle_.from;
         kept.middle.rgba.swap(middle_.high);
@@ -588,15 +589,16 @@ void BootBus::keepHigh(std::vector<uint32_t>& rgba, const pvr::RenderStats& stat
 
 void BootBus::prepareMiddle(const std::shared_ptr<const pvr::DisplayList>& list, const pvr::RegisterRead& regs) {
     middle_.before.reset();
-    middle_.drawn = false;
+    middle_.drawn = middle_.refused = false;
     const uint32_t clip = regs(pvr + 0x13c); // TA_GLOB_TILE_CLIP
     renderScreen_ = (clip & 63) == 19 && ((clip >> 16) & 15) == 14 && !(regs(pvr + 0x060) & 0x01000000u); // 640x480, FB_W_SOF1
-    renderKept_ = renderScreen_ && renderMiddle.load() && renderBackend;
+    renderKept_ = renderScreen_ && renderMiddle.load();
     if (!renderKept_) {
         if (renderScreen_) lastList_.reset();
         return;
     }
     const uint64_t took = fields - lastListField_;
+    ++pictureFields[took < pictureFields.size() ? took : 0];
     if (lastList_ && lastPicture_ && took >= 2 && took <= 4) {
         middle_.before = lastList_;
         middle_.from = lastPicture_;
@@ -616,6 +618,8 @@ void BootBus::drawMiddle(const pvr::DisplayList& list, const pvr::RegisterRead& 
                                           renderTextures);
         // The same kind of picture as the game's, or none.
         middle_.drawn = !middle_.stats.fallbacks && middle_.stats.highScale == real.highScale && middle_.stats.side == real.side;
+    } else {
+        middle_.refused = true;
     }
     middle_.before.reset();
     middle_.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();

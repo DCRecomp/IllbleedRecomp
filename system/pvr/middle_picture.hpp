@@ -13,8 +13,14 @@ namespace ib::pvr {
 struct MiddleStats {
     uint32_t strips = 0, paired = 0, joined = 0; // of the later list: found in the earlier one; moved with a neighbour
     double area = 0, pairedArea = 0;             // the same by the area on the screen, in square pixels
+    double solid = 0, pairedSolid = 0;           // of these, what is not transparent
     float farthest = 0;                          // the largest move of a paired corner on the screen, in pixels
-    double share() const { return area > 0 ? pairedArea / area : 0; }
+    // How much of the picture was in the one before. What is solid says it, where there is enough: the smoke, the blood
+    // and the fades over it change in each picture.
+    double share() const {
+        if (solid >= 640 * 480 / 2) return pairedSolid / solid;
+        return area > 0 ? pairedArea / area : 0;
+    }
 };
 
 // `after` with everything that is also in `before` moved half of its way back. Nothing when both show the same, or when

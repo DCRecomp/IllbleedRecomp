@@ -6,8 +6,9 @@
 //   ib17_smooth pictures ROUTE GDI READS SCALE SAMPLES SIDE OUT EVERY
 // `check` plays the route without and with them, with a renderer that draws only what identifies each picture. The
 // game (every field, its sound, its picture memory and its card) must be the same, a recording made without them must
-// play again with them, and in the reads FIRST to LAST the window must get at least 57 pictures in every second with
-// them and at most 32 without (negative case).
+// play again with them, drawing by software with the option turned off and on during the game must change nothing in it,
+// and in the reads FIRST to LAST the window must get at least 57 pictures in every second with them and at most 32
+// without (negative case).
 // `measure` uses the graphics card and prints pictures per second and host times; run it on a calm computer.
 // `pictures` saves, every EVERY fields, four fields in a row as the window gets them with the card (RGBA; the size is
 // in the name), to look at what is drawn between two pictures. They are private data of the disc: only under tmp/.
@@ -96,6 +97,8 @@ struct Result {
 struct Options {
     bool smooth = false;
     render::Backend* backend = nullptr;
+    bool software = false;  // drawn without a backend
+    unsigned turned = 0;    // the option changes every so many fields, as when a PC does not keep up
     unsigned scale = 1, samples = 1;
     uint32_t side = 0;
     fs::path record; // a recording of the session
@@ -120,7 +123,7 @@ Result play(const char* gdi, const ib::port::InputRoute& route, const Options& h
     ib::boot::VmuDevice card;
     m.bus.vmu = &card;
     r.startFlash = m.firmware.flash();
-    m.bus.renderBackend = how.backend ? how.backend : &marking;
+    m.bus.renderBackend = how.software ? nullptr : how.backend ? how.backend : &marking;
     m.bus.renderSide = how.side;
     m.bus.renderScale = how.scale;
     m.bus.renderSamples = how.samples;
@@ -141,6 +144,7 @@ Result play(const char* gdi, const ib::port::InputRoute& route, const Options& h
     m.bus.pad = &pad;
     while (reads < route.end) {
         const auto started = Clock::now();
+        if (how.turned && r.fields.size() % how.turned == 0) m.bus.renderMiddle = r.fields.size() / how.turned % 2 == 0;
         try { ib::boot::runField(m); } catch (const std::exception& e) { throw std::runtime_error(m.describe(e)); }
         r.fields.push_back({reads, window.picture, m.bus.renders, m.bus.middles, msSince(started)});
         r.digests.push_back(digest.field(m));
@@ -294,17 +298,22 @@ int main(int argc, char** argv) {
         };
         const auto first = uint32_t(std::stoul(argv[5])), last = uint32_t(std::stoul(argv[6]));
         const fs::path file = fs::absolute("ib17_smooth_" + fs::path(argv[2]).stem().string() + ".ibs");
-        Options before, with;
+        Options before, with, turned;
+        turned.software = true;
+        turned.turned = 37;
         before.record = file;
         with.smooth = true;
         auto other = std::async(std::launch::async, [&] { return play(argv[3], route, before); });
-        const Result on = play(argv[3], route, with), off = other.get();
+        auto third = std::async(std::launch::async, [&] { return play(argv[3], route, turned); });
+        const Result on = play(argv[3], route, with), off = other.get(), soft = third.get();
         check(on.digests == off.digests && on.blocks == off.blocks, "the same game in every one of " + std::to_string(on.digests.size()) + " fields");
         check(on.sound.samples == off.sound.samples && on.sound.digest == off.sound.digest && on.sound.samples > 0,
               "the same sound: " + std::to_string(on.sound.samples) + " samples");
         check(on.memory == off.memory && on.memory.size() > 5, "the same picture memory in " + std::to_string(on.memory.size()) + " looks");
         check(on.card == off.card, "the same card");
         check(off.middles == 0 && on.middles > 100, "pictures in between: " + std::to_string(on.middles) + ", none without them");
+        check(soft.digests == off.digests && soft.blocks == off.blocks && soft.sound.digest == off.sound.digest && soft.card == off.card && soft.middles > 30,
+              "drawn by software and turned off and on every " + std::to_string(turned.turned) + " fields: the same game, with " + std::to_string(soft.middles) + " in between");
         unsigned least = 99, most = 0, looked = 0;
         const auto a = seconds(off), b = seconds(on);
         for (size_t s = 0; s < std::min(a.size(), b.size()); ++s) {

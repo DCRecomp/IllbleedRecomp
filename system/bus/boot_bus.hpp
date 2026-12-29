@@ -85,10 +85,14 @@ public:
     std::atomic<uint32_t> renderSide{0};
     // The pictures between two of the game (IB17.6): when the game takes two to four fields for a picture of the
     // screen, the render also draws the one at the middle of the way from the picture before. It never goes to VRAM.
-    // Only with a backend. The field then waits for a render only when it shows that render's picture.
+    // With the card or by software. The field then waits for a render only when it shows that render's picture.
     std::atomic<bool> renderMiddle{false};
     uint64_t middles = 0;     // drawn
     double middleSeconds = 0; // host time spent on them
+    // Why a second has fewer than 60: pictures of the screen by the fields that each took (index 0: more than five), and
+    // the ones too different from the picture before.
+    std::array<uint64_t, 6> pictureFields{};
+    uint64_t middlesRefused = 0;
     struct HighFrame {
         std::vector<uint32_t> rgba;
         uint32_t width = 0, height = 0, scale = 1, side = 0, address = 0;
@@ -303,7 +307,7 @@ private:
     struct Middle {
         std::shared_ptr<const pvr::DisplayList> before; // without it: none is drawn
         uint64_t from = 0;
-        bool drawn = false;
+        bool refused = false, drawn = false;
         std::vector<uint32_t> pixels, high;
         pvr::RenderStats stats;
         double seconds = 0;
