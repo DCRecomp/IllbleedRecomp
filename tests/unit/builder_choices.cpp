@@ -51,6 +51,8 @@ int main(int argc, char** argv) {
         fs::create_directories(where / tag);
         std::ofstream(where / tag / "idioma.toml") << "formato = 1\nidioma = \"" << tag << "\"\njogo = \"" << disc << "\"\nversao = \"" << version << "\"\n";
         std::ofstream(where / tag / "textos.tsv") << "# inventado\n";
+        std::ofstream(where / tag / "letras.bin") << "inventado";
+        std::ofstream(where / tag / "LICENCA-LETRAS.txt") << "inventada";
         std::ofstream(where / tag / "rascunho.txt") << "fica na pasta de quem traduz";
     };
     expect(ib::builder::languagePacksFor(kit, game).empty(), "no packs: English only");
@@ -66,7 +68,8 @@ int main(int argc, char** argv) {
     expect(packs.size() == 2 && packs[0].language == Language::Portuguese && packs[1].language == Language::French && packs[1].version == "2",
            "the kit's pack comes before the installed one");
     ib::builder::copyLanguagePacks(kit, stage, log);
-    expect(fs::exists(stage / "idiomas" / "fr" / "textos.tsv") && !fs::exists(stage / "idiomas" / "fr" / "rascunho.txt") && !fs::exists(stage / "idiomas" / "es"),
+    expect(fs::exists(stage / "idiomas" / "fr" / "textos.tsv") && fs::exists(stage / "idiomas" / "fr" / "letras.bin") &&
+               fs::exists(stage / "idiomas" / "fr" / "LICENCA-LETRAS.txt") && !fs::exists(stage / "idiomas" / "fr" / "rascunho.txt") && !fs::exists(stage / "idiomas" / "es"),
            "only the files of a usable pack go into the package");
     expect(lines.size() == 2 && lines[0].starts_with("warning: ") && lines[1] == "language pack: fr (not reviewed by a native speaker)", "and the log says so");
 

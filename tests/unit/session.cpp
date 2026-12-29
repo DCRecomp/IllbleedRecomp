@@ -71,6 +71,25 @@ int main() {
     check(s.end && s.end->fields == 150 && s.end->polls == 225 && s.end->card == 0x11 && s.end->flash == 0x22 &&
               s.end->reason == SessionEnd::GameExit && s.end->text == "fim" && !s.torn, "end");
 
+    // IB17-L2: English is written as before the languages; another one has its line, only there.
+    check(good.starts_with("ILLBLEED-GRAVACAO 1\nversao 0.16.0\nrelogio 2412345678\ntempo 10 12000\ndisco deadbeef\nflash 00000001\ncartao ffffffff\njogo\ni 15 "),
+          "the header of a game in English");
+    {
+        auto other = header;
+        other.language = "pt-BR";
+        other.texts = 0x0badcafe;
+        const fs::path named = dir / "idioma.txt", wrong = dir / "idioma2.txt";
+        SessionWriter(named, other).field(1);
+        const std::string text = slurp(named);
+        check(text.ends_with("\njogo\nl pt-BR 0badcafe\n") && readSession(named).header == other, "the language of the texts");
+        spill(wrong, text + "l pt-BR 0badcafe\n");
+        check(!refusal(wrong).empty(), "one language");
+        for (const char* bad : {"l pt-BR\n", "l pt-BR zz\n", "l pt-BR 1 2\n"}) {
+            spill(wrong, text.substr(0, text.find("l pt")) + bad);
+            check(!refusal(wrong).empty(), "a language without its files");
+        }
+    }
+
     // Every possible cut is an interrupted session (or an incomplete beginning), never an error or a wrong end.
     const size_t body = good.find("jogo\n") + 5;
     const fs::path cut = dir / "cut.txt";

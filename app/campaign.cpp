@@ -168,6 +168,8 @@ std::string inPortuguese(const std::string& text) {
     };
     for (const auto& [english, portuguese] : kTexts) if (text == english) return portuguese;
     const auto starts = [&](std::string_view with) { return text.compare(0, with.size(), with) == 0; };
+    if (starts("the recording needs the language pack ")) return "a gravação precisa do pacote de idioma " + text.substr(38);
+    if (starts("the recording was made with another version of the language pack ")) return "a gravação foi feita com outra versão do pacote de idioma " + text.substr(65);
     if (starts("the game stopped: ")) return "o jogo parou: " + text.substr(18);
     if (starts("the recorded end did not happen: ")) return "o fim gravado não aconteceu: " + text.substr(33);
     return text;

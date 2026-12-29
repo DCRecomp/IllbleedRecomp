@@ -10,6 +10,8 @@
 //   tempo B I              processor cycles per block and per idle pass
 //   disco X  flash X  cartao X   CRC-32 of the disc's identity and of the starting saves
 //   jogo
+//   l T X                  only when the game was in another language (IB17-L2): it, and the
+//                          CRC-32 of the files with its texts; without this line, English
 //   i P BBBB XX YY LL RR   controller state from poll P on (written when it changes)
 //   e F P DDDDDDDD...      fields up to F and polls up to P, one digest per field
 //   s F X                  the memory card was written after field F
@@ -34,6 +36,8 @@ struct SessionHeader {
     uint32_t clock = 0;
     unsigned blockCycles = 0, idleCycles = 0;
     uint32_t disc = 0, flash = 0, card = 0;
+    std::string language{}; // empty: the texts of the disc
+    uint32_t texts = 0;     // FileTreeDisc::replacedIdentity()
     bool operator==(const SessionHeader&) const = default;
 };
 

@@ -58,12 +58,14 @@ struct LanguageTexts {
 
 // The bytes of a message, by its address in the files of the disc; nothing when there is no such message.
 //   FOLDER/FILE.MEB#12         message 12 (from 0) of a message file: count, offsets and the messages
+//   FOLDER/HREG.MEB#1.12       message 12 of section 1, in a file with more than one table
+//   FOLDER/FILE.EVE#12         English subtitle 12 of an event
 //   FOLDER/FILE@0x1a0+0x20     0x20 bytes at 0x1a0 of any other file
 std::optional<std::string> messageBytes(const std::filesystem::path& gameFiles, std::string_view address);
 // The checksum of a message in the pack: CRC-32 in eight hexadecimal digits.
 std::string messageChecksum(std::string_view bytes);
 
-// The language that the game starts in, in one line for the log and the reports.
-std::string languageLine(Language chosen, const LanguagePack* pack, const LanguageTexts& texts);
+// The language that the game starts in, in one line for the log and the reports. `shown` and `refused`: messages of the pack.
+std::string languageLine(Language chosen, const LanguagePack* pack, size_t shown, size_t refused);
 
 } // namespace ib::native

@@ -12,6 +12,12 @@ add_test(NAME native_files COMMAND ib_native_files_tests)
 add_executable(ib_language_packs_tests unit/language_packs.cpp)
 target_link_libraries(ib_language_packs_tests PRIVATE ib_native_files)
 add_test(NAME language_packs COMMAND ib_language_packs_tests "${CMAKE_CURRENT_BINARY_DIR}/language-packs")
+# IB17-L2: the letters, the messages and their size, with an invented disc; and the tool that measures a pack.
+add_executable(ib_game_text_tests unit/game_text.cpp)
+target_link_libraries(ib_game_text_tests PRIVATE ib_native_files)
+add_test(NAME game_text COMMAND ib_game_text_tests "${CMAKE_CURRENT_BINARY_DIR}/game-text")
+add_executable(ib-medir-textos "${CMAKE_SOURCE_DIR}/tools/idiomas/medir_textos.cpp")
+target_link_libraries(ib-medir-textos PRIVATE ib_native_files)
 
 add_executable(ib_native_events_tests unit/native_events.cpp)
 target_link_libraries(ib_native_events_tests PRIVATE ib_native_events)

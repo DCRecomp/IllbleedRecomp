@@ -148,14 +148,25 @@ void testTexts(const fs::path& root) {
     check(LanguageTexts::load(pack, disc).texts.empty(), "a folder in its place");
 }
 
+// IB17-L2: the subtitles of a scene, and a file of messages with sections.
+void testOtherTables(const fs::path& root) {
+    const fs::path disc = root / "files2";
+    const std::string one = messageFile({kMessages[0], kMessages[1]}), two = messageFile({kMessages[2]});
+    write(disc / "AMAZON/ME_HREG.MEB", word(2) + word(12) + word(uint32_t(12 + one.size())) + one + two);
+    const auto block = [](const std::string& bytes) { return "CMCK" + word(uint32_t(bytes.size())) + bytes + "POF0" + word(0); };
+    write(disc / "HB/A.EVE", block("commands") + block(messageFile({kMessages[1]})) + block(messageFile(kMessages)));
+    check(messageBytes(disc, "AMAZON/ME_HREG.MEB#0.1") == kMessages[1] && messageBytes(disc, "AMAZON/ME_HREG.MEB#1.0") == kMessages[2], "a message of a section");
+    check(messageBytes(disc, "HB/A.EVE#2") == kMessages[2], "the English subtitles are the third part");
+    for (const char* bad : {"AMAZON/ME_HREG.MEB#0", "AMAZON/ME_HREG.MEB#2.0", "AMAZON/ME_HREG.MEB#1.1", "AMAZON/ME_HREG.MEB#1.", "AMAZON/ME_HREG.MEB#.1", "AMAZON/ME_HREG.MEB#1.0.0", "HB/A.EVE#3", "HB/A.EVE#0.0"})
+        check(!messageBytes(disc, bad), std::string("no such message: ") + bad);
+}
+
 void testLine() {
-    LanguageTexts none, some;
-    some.texts.push_back({"A#0", "x"});
     const LanguagePack pack{Language::French, "0.2", false, {}};
-    check(languageLine(Language::English, nullptr, none) == "en", "English");
-    check(languageLine(Language::French, nullptr, none).starts_with("en, porque nao ha pacote"), "no pack");
-    check(languageLine(Language::French, &pack, none).starts_with("en, porque o pacote de fr nao serve"), "a pack with nothing for this disc");
-    check(languageLine(Language::French, &pack, some).starts_with("fr (pacote 0.2, nao revisado por falante nativo, 1 textos aceitos"), "a pack");
+    check(languageLine(Language::English, nullptr, 0, 0) == "en", "English");
+    check(languageLine(Language::French, nullptr, 0, 0).starts_with("en, porque nao ha pacote"), "no pack");
+    check(languageLine(Language::French, &pack, 0, 3).starts_with("en, porque o pacote de fr nao serve"), "a pack with nothing for this disc");
+    check(languageLine(Language::French, &pack, 1, 0).starts_with("fr (pacote 0.2, nao revisado por falante nativo, 1 textos aceitos"), "a pack");
 }
 } // namespace
 
@@ -167,6 +178,7 @@ int main(int argc, char** argv) {
     testToml();
     testDiscover(root);
     testTexts(root);
+    testOtherTables(root);
     testLine();
     if (failures) return 1;
     fs::remove_all(root);

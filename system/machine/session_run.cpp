@@ -83,9 +83,10 @@ uint32_t discIdentity(port::DiscSource& disc) {
 }
 
 SessionRecorder::SessionRecorder(const std::filesystem::path& file, const std::string& version, uint32_t clock,
-                                 const HybridMachine::Inputs& in, const HybridMachine& m, const VmuDevice& card)
+                                 const HybridMachine::Inputs& in, const HybridMachine& m, const VmuDevice& card,
+                                 const std::string& language, uint32_t texts)
     : writer_(file, {version, clock, in.blockCycles, in.idleCycles, discIdentity(*in.disc), native::crc32(m.firmware.flash()),
-                     native::crc32(card.flash)}) {}
+                     native::crc32(card.flash), language, texts}) {}
 
 void SessionRecorder::save(const VmuDevice& card) {
     const uint32_t crc = native::crc32(card.flash);

@@ -1,6 +1,7 @@
 # IB17-L: idiomas do jogo
 
-**Situação: L0 em PR para revisão, sem versão nova.** Base: `main` em `51e08fa` (0.15.5), 29/12/2026. L1 a L7 não começaram.
+**Situação: L0 e L1 aceitas; L2 em PR para revisão, sem versão nova.** L3 a L7 não começaram. O mapa da L1 está em
+[IB17-L1-MAPA.md](IB17-L1-MAPA.md). Base da L0: `main` em `51e08fa` (0.15.5), 29/12/2026.
 
 ## L0: pacote, volta para o inglês e escolha do idioma
 
@@ -85,8 +86,126 @@ Nenhum arquivo, save ou configuração do dono foi tocado.
 - [x] Pacote ausente, errado ou de outra edição não impede o jogo de abrir.
 - [x] Escolha no menu, no instalador e em `configuracoes.toml`.
 - [x] Nenhum texto do jogo nem tradução no repositório.
-- [ ] Revisão do PR.
+- [x] Revisão do PR.
 
 ### 8. Próximos passos
 
 Depois da revisão, a L1: o mapa de todos os textos, com contagem e origem.
+
+## L2: letras, troca dos textos e medidor
+
+### 1. Objetivo e escopo
+
+Mostrar na tela o texto de um pacote, com acentos, cirílico, japonês e chinês, sem sair da caixa e sem mudar o inglês. Nenhuma
+tradução foi feita: tudo aqui foi provado com **texto inventado**. Base: `main` em `f848c5f`.
+
+Fora desta etapa: as 9 legendas de `INDA1` e `INDA2`, as 11 palavras do minijogo, a `FORM033`, os créditos e as imagens.
+
+### 2. Como funciona
+
+O programa lê o pacote ao abrir, monta na memória os arquivos do disco com os textos novos e os entrega ao jogo no lugar dos
+originais. Os arquivos do jogador não mudam. Se um arquivo não servir, só ele fica em inglês. Sem pacote, nada é montado e o
+jogo lê os bytes do disco.
+
+- `native/game_text.*` (novo): letras, códigos, medida e montagem dos arquivos.
+- `runtime/.../file_disc.*`: a troca de arquivos na memória, inclusive quando o tamanho muda.
+- `app/`: liga o pacote no jogo, nas gravações e no menu. O menu avisa que a troca vale quando o jogo abrir de novo.
+- `tools/idiomas/`: `fazer_letras.py` desenha as letras e `medir_textos.cpp` mede.
+
+### 3. Evidências e decisões
+
+**Letras.** Uma letra que o disco já tem é sempre a do disco. As outras ocupam posições que nenhuma mensagem em inglês usa.
+
+| Escrita | Letras novas no teste | Páginas da fonte | Cabe nas 126 posições livres da última página |
+|---|---:|---:|---|
+| Português | 19 | 11 | sim |
+| Espanhol | 14 | 11 | sim |
+| Francês | 23 | 11 | sim |
+| Russo | 62 | 11 | sim |
+| Japonês, com as 1.240 letras do texto japonês do disco | 1.240 | 11 | não; usa também posições de letras japonesas que o inglês não mostra |
+| Chinês, com 1.750 letras | 1.750 | 15 | não; precisa de 4 páginas novas |
+
+- **Acentos:** a letra acentuada é a do disco do jogador com o sinal por cima, montada na memória. O estilo fica igual ao original
+  e nenhum desenho do jogo entra no pacote.
+- **Quantas páginas cabem de verdade: 16.** O código tem 7 bits de página, mas o limite é a memória: o jogo reserva `0x70000` bytes
+  (458.752) para a fonte. As 11 páginas originais têm 32.800 bytes cada. As novas usam o formato comprimido do console, com 18.464
+  bytes cada, e 5 delas somam 453.216. São até 1.930 letras novas. O teste de 15 páginas rodou no código do jogo.
+- **Largura:** o avanço é fixo por mensagem, como no original: 30, ou 15 com `0x8F`. Letras latinas e cirílicas usam `0x8F` e
+  desenho estreito; ideogramas usam a largura cheia. Letras como "i" e "l" ficam com espaço dos lados, igual ao inglês original.
+  Se uma tradução pedir ajuste, `0x86` pode mudar o avanço antes de cada letra, com 3 bytes por mudança. Não foi preciso, e o
+  inglês não muda.
+- **Espaço dos arquivos:** o jogo reserva um tamanho para cada arquivo de mensagens. O leitor de diários é o mais apertado: 32.452
+  dos 32.768 bytes já em inglês. Quando falta espaço, trechos repetidos são guardados uma vez e chamados com `0x8D`. No teste mais
+  cheio em português, 35 trechos repartidos bastaram.
+- **Risco para o chinês e o japonês:** cada letra ocupa 2 bytes, como no inglês, e o texto traduzido costuma ter menos letras. No
+  teste com 1.750 ideogramas, feito para encher tudo, o leitor de diários não coube e ficou em inglês. A L6 mede com o texto real.
+- **Medidor:** `ib-medir-textos` roda sem abrir o jogo. Ele segue as contas de `0x8C01F6C6` e `0x8C01F818`, com escala, avanço,
+  altura, meia largura e trechos inseridos, e compara com a maior mensagem original da mesma tela. Confere também as 224 letras
+  por página, os 64 bytes dos trechos de `0x8C` e o tamanho de cada arquivo.
+- **Gravações:** com pacote ativo, a gravação guarda o idioma e a identidade dos textos, e só é repetida com o mesmo pacote. A de
+  inglês continua igual à de antes. Uma versão antiga recusa a gravação feita com pacote. Saves servem em qualquer idioma.
+
+**Correções no mapa da L1.** `0x8D` procura na tabela em uso, não sempre no `HREG`. E os 4 avisos do modo da câmera ("AUTO FOLLOW
+CAMERA" e os outros) estão no executável: continuam em inglês mesmo com pacote, e a troca fica para a L3.
+
+**Fonte:** Noto Sans e Noto Sans CJK, SIL OFL 1.1, que permite redistribuir o desenho gerado com o aviso junto. Origem, soma e
+textos da licença em [`third_party/fonts/noto`](../../third_party/fonts/noto/README.md).
+
+### 4. Testes executados
+
+Só o que esta mudança toca. **A suíte completa não rodou.**
+
+| O que rodou | Por quê | Resultado |
+|---|---|---|
+| `game_text` (novo) | letras, códigos, medida, limites e montagem dos arquivos, com dados inventados | passou |
+| `port_boundaries` | a troca de arquivos; **sem pacote, o jogo recebe os mesmos bytes** | passou |
+| `language_packs`, `native_files` | endereços novos e leitura do pacote | passaram |
+| `session_file`, `campaign_record`, `campaign_guide` | gravações com e sem pacote | passaram |
+| `game_settings`, `builder_choices`, `install_package` | menu, instalador e cópia dos arquivos novos | passaram |
+| Medidor nos 6 pacotes de teste, com 2.080 mensagens cada | nenhum texto sai da caixa | 0 não cabem, 0 recusadas |
+
+**O inglês não muda.** A mesma rota, do portão ao save, foi gravada com uma versão anterior do programa (0.15.3) e com este, os dois sem pacote. Os
+arquivos de gravação são iguais, menos a linha da versão, e os saves são iguais byte a byte. A gravação antiga, repetida no programa
+novo, deu "reproducao igual" nos 5.427 campos. Uma gravação com português também deu igual com o pacote, e foi recusada
+com o motivo sem ele.
+
+**Jogo aberto**, na RTX 5080 com Vulkan e sem som, com uma amostra de cada escrita:
+
+| Escrita | Mensagem de tela (Banco) | Legenda de cena (abertura) | Aviso (balcão do Banco) |
+|---|---|---|---|
+| Português | certa | certa, mas só pelo teste sem janela | certo |
+| Espanhol | certa | certa | certo |
+| Francês | certa | certa | certo |
+| Russo | certa | certa | certo |
+| Japonês | certa | certa | certo |
+| Chinês | certa | certa, mas só pelo teste sem janela | certo |
+
+A posição 2 das legendas, que na L1 ficou só pela leitura do código, está provada: preenchida, a legenda aparece no tempo da fala.
+O aviso do estúdio de foto também foi visto. No menu, a linha do idioma e a dica apareceram certas em japonês e em russo.
+
+**Não rodou:** a suíte completa, o ROG Ally, uma placa AMD, uma instalação nova pelo Builder, o RecompLauncher, a campanha inteira e as outras
+telas com texto (só medidas). O desempenho não foi medido.
+
+### 5. Riscos e limitações
+
+- O medidor compara com a maior mensagem original da mesma tela. Isso é seguro, mas pode recusar um texto que ainda caberia.
+- O nome dos personagens na abertura é uma imagem e pode ficar por cima de uma legenda de duas linhas. A L3 deve encurtar essas legendas.
+- O programa não impede que uma linha japonesa ou chinesa comece com ponto final. Quem traduz escolhe a quebra; a L6 deve conferir.
+- **Defeito antigo, não corrigido aqui:** ao sair de algumas telas 2D em tela larga, aparece por um instante uma faixa de pontos coloridos
+  na lateral direita. A 0.15.3 em inglês também mostra, na mesma tela.
+
+### 6. Dados privados não versionados
+
+Pacotes inventados, fontes baixadas, compilação e capturas ficam em `tmp/l2/`. As capturas têm imagens do jogo e não entram no
+repositório. Nenhum arquivo, save ou configuração do dono foi tocado.
+
+### 7. Critérios de saída
+
+- [x] Acentos, cirílico, japonês e chinês na tela, com fonte de licença livre.
+- [x] Medidas e quebras de linha conferidas; nenhum texto de teste sai da caixa.
+- [x] Sem pacote, o inglês não muda.
+- [ ] Revisão do PR.
+
+### 8. Próximos passos
+
+Depois da revisão, a L3: português completo, com os 4 avisos da câmera e as 11 palavras do minijogo trocados pelo port.

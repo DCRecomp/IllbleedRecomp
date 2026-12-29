@@ -21,6 +21,7 @@
 #include "ib/port/providers.hpp"
 #include "ib/input_map.hpp"
 #include "ib/game_settings.hpp"
+#include "ib/game_text.hpp"
 #include "ib/options_line.hpp"
 #include "ib/play_log.hpp"
 #include "ib/texture_packs.hpp"
@@ -94,10 +95,51 @@ fs::path exeDir() {
 
 // Disc provider of the installation: the extracted files (data\disc.index).
 // Installations made before IB08 (raw tracks in disc\) must be installed again.
-std::unique_ptr<ib::port::DiscSource> openDisc(const fs::path& dir) {
+std::unique_ptr<ib::port::FileTreeDisc> openDisc(const fs::path& dir) {
     if (fs::exists(dir / "data" / "disc.index"))
         return std::make_unique<ib::port::FileTreeDisc>(dir / "data" / "files", ib::port::loadIndex(dir / "data" / "disc.index"));
     throw std::runtime_error("no game data in " + dir.string() + " (install the game again with Illbleed-Recompiler)");
+}
+
+// The texts of a language pack in the game (IB17-L2): what of it the game shows, and the disc with it. Whatever goes
+// wrong, the disc stays as it is and the game is in English.
+struct GameLanguage {
+    const ib::native::LanguagePack* pack = nullptr;
+    ib::native::TranslatedFiles made;
+    size_t refused = 0; // messages of the pack that stay in English
+    std::vector<std::string> problems;
+};
+GameLanguage gameLanguage(const fs::path& dir, const ib::native::LanguagePack* pack) {
+    GameLanguage out;
+    if (!(out.pack = pack)) return out;
+    const auto texts = ib::native::LanguageTexts::load(*pack, dir / "data" / "files");
+    out.made = ib::native::TranslatedFiles::make(*pack, texts, dir / "data" / "files");
+    out.refused = texts.refused + out.made.refused;
+    out.problems = texts.problems;
+    out.problems.insert(out.problems.end(), out.made.problems.begin(), out.made.problems.end());
+    return out;
+}
+void translate(ib::port::FileTreeDisc& disc, GameLanguage& language) {
+    if (language.made.files.empty()) return;
+    try { disc.replace(std::move(language.made.files)); }
+    catch (const std::exception& error) {
+        language.problems.push_back(std::string("textos do idioma: ") + error.what());
+        language.refused += std::exchange(language.made.shown, 0);
+    }
+    language.made.files.clear();
+}
+// The disc that a recording was made with: the texts are part of the game's memory, so the pack has to be the same.
+std::unique_ptr<ib::port::FileTreeDisc> openDisc(const fs::path& dir, const ib::port::SessionHeader& recorded) {
+    auto disc = openDisc(dir);
+    if (recorded.language.empty()) return disc;
+    const auto packs = ib::native::LanguagePacks::discover(dir / "idiomas");
+    const auto language = ib::native::languageOf(recorded.language);
+    const auto* pack = language ? packs.find(*language) : nullptr;
+    if (!pack) throw std::runtime_error("the recording needs the language pack " + recorded.language);
+    auto texts = gameLanguage(dir, pack);
+    translate(*disc, texts);
+    if (disc->replacedIdentity() != recorded.texts) throw std::runtime_error("the recording was made with another version of the language pack " + recorded.language);
+    return disc;
 }
 
 void message(const std::string& text) {
@@ -384,7 +426,7 @@ int replay(const fs::path& dir, const fs::path& folder) {
     try {
         const auto session = ib::port::readSession(folder / kSessionFile);
         const auto flash = flashStoreIn(folder / "inicio").load(), card = cardStoreIn(folder / "inicio").load();
-        auto disc = openDisc(dir);
+        auto disc = openDisc(dir, session.header);
         ib::boot::HybridMachine::Inputs in;
         in.disc = disc.get();
         compiledCode(in);
@@ -419,7 +461,7 @@ ib::app::Campaign::Replay campaignReplay(const fs::path& dir) {
     return [dir](const ib::port::Session& session, const std::vector<uint8_t>& flash, const std::vector<uint8_t>& card,
                  const std::function<void(uint64_t)>& progress) {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        auto disc = openDisc(dir);
+        auto disc = openDisc(dir, session.header);
         ib::boot::HybridMachine::Inputs in;
         in.disc = disc.get();
         compiledCode(in);
@@ -501,7 +543,7 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
         const uint64_t from = std::min<uint64_t>(uint64_t(fromMinutes * 3600 / 1.001), of);
         auto settings = ib::native::GameSettings::defaults(ib::native::Installation::load(dir).edition);
         if (fs::exists(dir / "configuracoes.toml")) settings.load(dir / "configuracoes.toml");
-        auto disc = openDisc(dir);
+        auto disc = openDisc(dir, session.header);
         ib::boot::HybridMachine::Inputs in;
         in.disc = disc.get();
         compiledCode(in);
@@ -735,20 +777,29 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         else if (const auto problems = settings.load(settingsFile); !problems.empty())
             message("configuracoes.toml: valores ignorados:\n" + problems);
         // Language packs (IB17-L): the ones in idiomas\\, and the texts of the chosen one that are for this disc. Without
-        // them the game is in English. Nothing here reaches the machine: recordings and saves are of any language.
+        // them the game is in English and gets the bytes of the disc. The disc has one language while the game is open:
+        // another choice in the menu is for the next time. A recording names its language; a save is of any.
         const auto languagePacks = ib::native::LanguagePacks::discover(dir / "idiomas");
-        ib::native::LanguageTexts languageTexts;
+        auto disc = openDisc(dir);
+        GameLanguage chosenLanguage;
         std::string languageText;
         const auto loadLanguage = [&] {
-            const auto* pack = languagePacks.find(settings.language);
-            languageTexts = pack ? ib::native::LanguageTexts::load(*pack, dir / "data" / "files") : ib::native::LanguageTexts{};
-            languageText = ib::native::languageLine(settings.language, pack, languageTexts);
-            if (!diag) return;
-            for (const auto& problem : languageTexts.problems) diag << "aviso: " << problem << '\n';
-            diag << "idioma do jogo: " << languageText << std::endl;
+            chosenLanguage = gameLanguage(dir, languagePacks.find(settings.language));
+        };
+        const auto logLanguage = [&](const char* name) {
+            const auto line = ib::native::languageLine(settings.language, chosenLanguage.pack, chosenLanguage.made.shown, chosenLanguage.refused);
+            if (diag) {
+                for (const auto& problem : chosenLanguage.problems) diag << "aviso: " << problem << '\n';
+                diag << name << ": " << line << std::endl;
+            }
+            return line;
         };
         if (diag) for (const auto& problem : languagePacks.problems) diag << "aviso: " << problem << '\n';
         loadLanguage();
+        translate(*disc, chosenLanguage);
+        languageText = logLanguage("idioma do jogo");
+        // What the game is in until it closes.
+        const auto playedLanguage = chosenLanguage.made.shown ? settings.language : ib::native::Language::English;
         // A recorded session starts from its own folder and leaves its saves there.
         const fs::path saves = recordFolder ? *recordFolder / "fim" : ib::native::savesFolder(dir);
         const fs::path startSaves = recordFolder ? *recordFolder / "inicio" : saves;
@@ -759,7 +810,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         if (!cardSave.data.empty()) card.flash = cardSave.data;
         if (!flashSave.note.empty() || !cardSave.note.empty())
             message("Save recuperado de uma copia anterior:\n" + flashSave.note + "\n" + cardSave.note);
-        auto disc = openDisc(dir);
         ib::boot::HybridMachine::Inputs in;
         in.disc = &recorder.meter(*disc);
         in.flashImage = flashSave.data;
@@ -838,7 +888,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             sessionLock.emplace(*recordFolder / ib::app::kGameLock);
             if (!sessionLock->held()) throw std::runtime_error("Outro jogo esta gravando em " + recordFolder->string() + ".");
             session = std::make_unique<ib::boot::SessionRecorder>(*recordFolder / kSessionFile, IB_VERSION_TEXT,
-                                                                  powerOn.secondsSince1950(), in, m, card);
+                                                                  powerOn.secondsSince1950(), in, m, card,
+                                                                  disc->replacedIdentity() ? ib::native::languageInfo(playedLanguage).tag : "",
+                                                                  disc->replacedIdentity());
         }
         ib::boot::CardSaver cardSaver;
         Controls controls;
@@ -941,7 +993,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         ib::app::SettingsMenu::Support support;
         const auto languageSupport = [&] {
             support.languages = languagePacks.usable;
-            support.languageRefused = languagePacks.find(settings.language) && languageTexts.texts.empty();
+            support.languageRefused = chosenLanguage.pack && !chosenLanguage.made.shown;
+            support.playedLanguage = playedLanguage;
         };
         auto language = settings.language;
         auto applySettings = [&] {
@@ -949,6 +1002,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             if (diag) diag << "configuracoes: " << settingsText() << std::endl;
             if (std::exchange(language, settings.language) != settings.language) {
                 loadLanguage();
+                chosenLanguage.made.files.clear();
+                logLanguage("idioma escolhido, para quando o jogo abrir de novo");
                 languageSupport();
                 menu.setSupport(support);
             }

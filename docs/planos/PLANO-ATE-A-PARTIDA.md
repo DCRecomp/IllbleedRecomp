@@ -179,10 +179,10 @@ avisos) são nossos e ficam no repositório.
 
 | ID | Entrega | Portão |
 |---|---|---|
-| L0 (feita, em revisão) | Formato do pacote, recuo para o inglês e escolha do idioma no menu, no instalador e na configuração | pacote ausente, errado ou de outra edição não impede o jogo de abrir |
-| L1 | Mapa dos textos: mensagens, eventos, itens, menus, telas de save, textos dentro de imagens, créditos e filmes | inventário com contagem e origem; o que não puder ser trocado é listado com motivo |
-| L2 | Letras: acentos, cirílico, japonês e chinês, com fonte de licença livre | medidas e quebras de linha; nenhum texto sai da caixa |
-| L3 | Português do Brasil completo | todas as telas da rota vistas; códigos especiais preservados |
+| L0 (feita) | Formato do pacote, recuo para o inglês e escolha do idioma no menu, no instalador e na configuração | pacote ausente, errado ou de outra edição não impede o jogo de abrir |
+| L1 (feita) | Mapa dos textos: mensagens, eventos, itens, menus, telas de save, textos dentro de imagens, créditos e filmes | inventário com contagem e origem; o que não puder ser trocado é listado com motivo |
+| L2 (feita, em revisão) | Letras: acentos, cirílico, japonês e chinês, com fonte de licença livre | medidas e quebras de linha; nenhum texto sai da caixa |
+| L3 | Português do Brasil completo, com os 4 avisos da câmera e as 11 palavras do minijogo que estão no executável | todas as telas da rota vistas; códigos especiais preservados |
 | L4 | Textos dentro de imagens, redesenhados com fonte livre sobre a textura do próprio usuário | o pacote só tem o desenho novo; textura diferente da esperada fica como está |
 | L5 | Legendas dos filmes e das falas sem texto na tela | tempo conferido com o som |
 | L6 | Espanhol, francês, russo, japonês e chinês | mesma cobertura do português, por contagem |

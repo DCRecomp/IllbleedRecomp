@@ -20,12 +20,16 @@
 // two of the game, and IB_RATES=1 lists the different pictures of each second and why some are fewer. Measure with nothing else running.
 // IB_QUALITY=SCALE,SAMPLES,ANISOTROPY,CONTACT changes the quality of that edition, as the settings of the game do (4,8,16,1: the highest).
 // IB_EVERY_PASS=1 runs every pass of the loop in which the game waits for a field, instead of only counting the idle ones.
+// IB_LANGUAGE=FOLDER plays with that language pack, and IB_OTHER_FILES=FOLDER with those files in the place of the ones of the disc;
+// for both, GDI is the data folder of an installed game.
 // usage: ib_dev_scenes GDI OUTPUT_DIR TARGET FIELDS SEED [EVENT...]
 #include "compiled_inputs.hpp"
 #include "legacy/disc/gdi_disc.hpp"
+#include "ib/port/file_disc.hpp"
 #include "ib/port/providers.hpp"
 #include "ib/port/session.hpp"
 #include "ib/game_settings.hpp"
+#include "ib/game_text.hpp"
 #ifdef IB_HAS_VULKAN
 #include "ib/vulkan_backend.hpp"
 #endif
@@ -146,7 +150,29 @@ int main(int argc, char** argv) {
     const uint64_t every = everyText ? std::stoull(everyText) : 0;
     fs::create_directories(argv[2]);
 
-    legacy::GdiDisc disc(argv[1]);
+    std::unique_ptr<port::DiscSource> opened_disc;
+    const char* other = std::getenv("IB_OTHER_FILES");
+    const char* language = std::getenv("IB_LANGUAGE");
+    if (other || language) {
+        const fs::path data = argv[1];
+        auto tree = std::make_unique<port::FileTreeDisc>(data / "files", port::loadIndex(data / "disc.index"));
+        std::map<std::string, std::vector<uint8_t>> files;
+        if (language) {
+            const auto packs = native::LanguagePacks::discover(fs::path(language).parent_path());
+            const auto* pack = packs.find(native::languageOf(fs::path(language).filename().string()).value_or(native::Language::English));
+            if (!pack) { std::cerr << "no such language pack\n"; return 2; }
+            auto made = native::TranslatedFiles::make(*pack, native::LanguageTexts::load(*pack, data / "files"), data / "files");
+            std::printf("language: %zu messages, %zu refused, %zu letters, %zu pages, %zu shared\n", made.shown, made.refused, made.letters, made.pages, made.shared);
+            files = std::move(made.files);
+        }
+        if (other) for (const auto& f : fs::recursive_directory_iterator(other)) if (f.is_regular_file()) {
+            std::ifstream in(f.path(), std::ios::binary);
+            files[fs::relative(f.path(), other).generic_string()] = {std::istreambuf_iterator<char>(in), {}};
+        }
+        tree->replace(std::move(files));
+        opened_disc = std::move(tree);
+    } else opened_disc = std::make_unique<legacy::GdiDisc>(argv[1]);
+    auto& disc = *opened_disc;
     port::FixedClock clock{2'400'000'000u};
     boot::VmuDevice card;
     boot::HybridMachine::Inputs in;

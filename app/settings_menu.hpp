@@ -29,7 +29,8 @@ public:
         int samples = 8, anisotropy = 16; // the most that the card has; 1: it has none
         bool launcher = false; // RecompLauncher looks for new versions, not the game
         std::vector<native::LanguagePack> languages; // the packs that can be chosen besides English
-        bool languageRefused = false; // the chosen pack is there, and none of its texts is for this disc
+        bool languageRefused = false; // the chosen pack is there, and the game shows none of its texts
+        native::Language playedLanguage = native::Language::English; // the one of the game that is open
         bool sixtyPaused = false; // the pictures between two of the game wait: this PC did not keep up (BetweenPace)
     };
     void setSupport(const Support& support) { support_ = support; }
