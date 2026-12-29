@@ -62,6 +62,9 @@ Na Remastered, a tela OPTIONS do próprio jogo também tem a linha **PC SETTINGS
 **60 quadros por segundo** vale onde o jogo desenha 30, como o menu principal e várias cenas. Vem ligado na Remastered e
 desligado na Original. A velocidade do jogo não muda. Se o PC não acompanha, a opção entra em pausa sozinha.
 
+**Sombra de contato** é uma sombra suave onde os objetos encostam no chão e nas paredes. Vem desligada nas duas edições; o
+nível de qualidade Alta liga. Só funciona com Vulkan.
+
 As mudanças valem na hora e ficam salvas; só a troca do renderizador espera o próximo início. **Alt+Enter** alterna a
 tela cheia. As opções de vídeo, o som e a zona morta também aparecem no RecompLauncher.
 
