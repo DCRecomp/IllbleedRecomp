@@ -22,30 +22,41 @@ import os
 import struct
 import zlib
 
-# Quantidade de bytes de argumento para cada codigo de controle (0x80..0x90).
-# Confirmada nas tabelas de desvio em 1ST_READ.BIN (0x8c01f74c e 0x8c01f890).
+# Bytes de argumento de cada codigo de controle (0x80..0x90). O efeito foi lido
+# em 1ST_READ.BIN: desenho em 0x8c01f818 (tabela 0x8c01f898) e medida da linha
+# em 0x8c01f6c6 (tabela 0x8c01f754). Evidencia em docs/relatorios/IB17-L1-MAPA.md.
 OPCODE_ARGS = {
-    0x80: 0,
-    0x81: 0,
-    0x82: 0,
-    0x83: 1,
-    0x84: 0,
-    0x85: 2,
-    0x86: 2,
-    0x87: 4,
-    0x88: 1,
-    0x89: 1,
-    0x8a: 1,
-    0x8b: 0,
-    0x8c: 0,
-    0x8d: 1,
-    0x8e: 4,
-    0x8f: 0,
-    0x90: 0,
+    0x80: 0,  # fim da mensagem
+    0x81: 0,  # mostra o indicador e espera o botao
+    0x82: 0,  # quebra de linha
+    0x83: 1,  # quebra de linha com altura propria
+    0x84: 0,  # limpa a pagina
+    0x85: 2,  # escala horizontal e vertical, em %
+    0x86: 2,  # avanco da letra e altura da linha
+    0x87: 4,  # cor propria: A, R, G, B, em %
+    0x88: 1,  # cor pronta
+    0x89: 1,  # atraso por letra
+    0x8a: 1,  # estilo de entrada da letra
+    0x8b: 0,  # fim de trecho inserido
+    0x8c: 0,  # insere o proximo trecho variavel
+    0x8d: 1,  # insere o trecho fixo n da secao 0 do HREG
+    0x8e: 4,  # espera n quadros
+    0x8f: 0,  # letra de meia largura
+    0x90: 0,  # desliga a centralizacao e fixa a posicao
 }
+
+# Comandos dos eventos: registros de 64 bytes {quadro u16, op s16, args}.
+EVE_COMMAND_SIZE = 64
+EVE_OP_END = -1
+EVE_OP_SHOW_MESSAGE = 7
 
 # Tamanhos de textura PowerVR aceitos no inventario.
 VALID_DIMS = {8, 16, 32, 64, 128, 256, 512, 1024}
+
+
+def read_bytes(path: str) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read()
 
 
 def crc32_hex(data: bytes) -> str:
@@ -115,7 +126,7 @@ def scan_meb_files(amazon_dir: str, local_rows: list[str]):
         bad = 0
         for path in sorted(glob.glob(os.path.join(amazon_dir, f"{prefix}*.MEB"))):
             name = os.path.basename(path)
-            data = open(path, "rb").read()
+            data = read_bytes(path)
             count = struct.unpack_from("<I", data, 0)[0]
             offs = [struct.unpack_from("<I", data, 4 + 4 * i)[0] for i in range(count)]
             # Detecta tabela de 2 niveis (usada por ME_HREG.MEB e MJ_HREG.MEB).
@@ -199,84 +210,116 @@ def scan_meb_files(amazon_dir: str, local_rows: list[str]):
     return groups
 
 
-def scan_eve_cmck(amazon_dir: str, local_rows: list[str]):
-    """Inventaria mensagens em blocos CMCK dentro de arquivos *.EVE."""
-    eve_files = sorted(glob.glob(os.path.join(amazon_dir, "*.EVE")))
-    files_with_msgs = 0
-    files_with_real_en = 0
-    chunks_total = 0
-    jp_msgs = 0
-    en_msgs = 0
-    en_space_placeholders = 0
-    en_non_space = 0
-    en_unique_non_space: set[bytes] = set()
-    jp_glyphs = 0
-    en_glyphs = 0
-    jp_codes: collections.Counter[int] = collections.Counter()
-    en_codes: collections.Counter[int] = collections.Counter()
-    real_en_files = []
+def eve_chunks(data: bytes):
+    """Percorre os blocos {marca, tamanho, dados} de um .EVE, na ordem do arquivo."""
+    out = []
+    pos = 0
+    while pos + 8 <= len(data):
+        tag = data[pos : pos + 4]
+        size = struct.unpack_from("<I", data, pos + 4)[0]
+        if tag not in (b"CMCK", b"POF0") or pos + 8 + size > len(data):
+            break
+        out.append((tag, pos + 8, size))
+        pos += 8 + size
+    return out
 
+
+def eve_messages(data: bytes, base: int, size: int):
+    """Le a tabela de mensagens de um bloco CMCK; None quando nao e valida."""
+    if size < 4:
+        return None
+    count = struct.unpack_from("<I", data, base)[0]
+    if 4 + 4 * count > size:
+        return None
+    offs = struct.unpack_from(f"<{count}I", data, base + 4)
+    if any(o < 4 + 4 * count or o >= size for o in offs):
+        return None
+    parsed = [parse_message(data[: base + size], base + o) for o in offs]
+    return None if any(r is None for r in parsed) else parsed
+
+
+def eve_shown_messages(data: bytes, base: int, size: int, language: int):
+    """Numeros de mensagem que a lista de comandos pede no idioma (0 JP, 1 EN)."""
+    out = []
+    for pos in range(base, base + size - EVE_COMMAND_SIZE + 1, EVE_COMMAND_SIZE):
+        op, only, number = struct.unpack_from("<2xhii", data, pos)
+        if op == EVE_OP_END:
+            break
+        if op == EVE_OP_SHOW_MESSAGE and only in (-1, language):
+            out.append(number)
+    return out
+
+
+def is_blank(message) -> bool:
+    """Mensagem sem letra ou so com o glifo de espaco."""
+    return message["glyphs"] == 0 or (
+        message["glyphs"] == 1 and message["raw"].endswith(b"\x00\x00\x80")
+    )
+
+
+def scan_eve_cmck(amazon_dir: str, local_rows: list[str]):
+    """Inventaria comandos e mensagens dos arquivos *.EVE.
+
+    O bloco CMCK 0 e a lista de comandos; o jogo abre o bloco (idioma + 1):
+    1 = japones, 2 = ingles (0x8c077366 em 1ST_READ.BIN).
+    """
+    eve_files = sorted(glob.glob(os.path.join(amazon_dir, "*.EVE")))
+    layouts: collections.Counter[int] = collections.Counter()
+    bad_files = []
+    real_en_files = []
+    unique_en: set[bytes] = set()
+    langs = {
+        name: {"messages": 0, "glyphs": 0, "blank": 0, "codes": collections.Counter(),
+               "shown_text": 0, "shown_blank": 0, "shown_missing": 0, "text_never_shown": 0}
+        for name in ("jp", "en")
+    }
     for path in eve_files:
         name = os.path.basename(path)
-        data = open(path, "rb").read()
-        pos = 0
-        chunks = []
-        while (p := data.find(b"CMCK", pos)) >= 0:
-            if p + 12 <= len(data):
-                sz, cnt = struct.unpack_from("<II", data, p + 4)
-                if 1 <= cnt <= 200 and p + 12 + 4 * cnt <= len(data) and sz < len(data):
-                    offs = [struct.unpack_from("<I", data, p + 12 + 4 * i)[0] for i in range(cnt)]
-                    if all(o >= 4 + 4 * cnt and p + 8 + o < len(data) for o in offs):
-                        parsed = [parse_message(data, p + 8 + o) for o in offs]
-                        if all(r is not None for r in parsed):
-                            chunks.append((p, sz, cnt, parsed))
-            pos = p + 4
-        if not chunks:
+        data = read_bytes(path)
+        blocks = [(base, size) for tag, base, size in eve_chunks(data) if tag == b"CMCK"]
+        layouts[len(blocks)] += 1
+        if len(blocks) == 1:
             continue
-        files_with_msgs += 1
-        chunks_total += len(chunks)
-        if len(chunks) == 2:
-            # Rotulos de idioma por posicao sao inferidos; o contenedor nao os declara.
-            for idx, r in enumerate(chunks[0][3]):
-                jp_msgs += 1
-                jp_glyphs += r["glyphs"]
-                jp_codes.update(r["codes"])
-                local_rows.append(
-                    f"eve_cmck_jp\tAMAZON/{name}#{idx}\t0x{r['start']:x}+{r['length']}\t{crc32_hex(r['raw'])}\t{r['glyphs']}"
-                )
-            file_en_real = 0
-            for idx, r in enumerate(chunks[1][3]):
-                en_msgs += 1
-                en_glyphs += r["glyphs"]
-                en_codes.update(r["codes"])
-                is_space = (r["glyphs"] == 1 and r["raw"].endswith(b"\x00\x00\x80"))
-                local_rows.append(
-                    f"eve_cmck_en\tAMAZON/{name}#{idx}\t0x{r['start']:x}+{r['length']}\t{crc32_hex(r['raw'])}\t{r['glyphs']}"
-                )
-                if is_space:
-                    en_space_placeholders += 1
+        tables = [eve_messages(data, *b) for b in blocks[1:]]
+        if len(tables) != 2 or None in tables:
+            bad_files.append(name)
+            continue
+        for language, (label, table) in enumerate(zip(("jp", "en"), tables)):
+            stats = langs[label]
+            shown = eve_shown_messages(data, *blocks[0], language)
+            for number in shown:
+                if not 0 <= number < len(table):
+                    stats["shown_missing"] += 1
+                elif is_blank(table[number]):
+                    stats["shown_blank"] += 1
                 else:
-                    en_non_space += 1
-                    file_en_real += 1
-                    en_unique_non_space.add(r["raw"])
-            if file_en_real:
-                files_with_real_en += 1
-                real_en_files.append({"file": name, "en_non_space": file_en_real, "total_pair": len(chunks[1][3])})
-
+                    stats["shown_text"] += 1
+            for idx, r in enumerate(table):
+                stats["messages"] += 1
+                stats["glyphs"] += r["glyphs"]
+                stats["codes"].update(r["codes"])
+                if is_blank(r):
+                    stats["blank"] += 1
+                elif idx not in shown:
+                    stats["text_never_shown"] += 1
+                if label == "en" and not is_blank(r):
+                    unique_en.add(r["raw"])
+                local_rows.append(
+                    f"eve_cmck_{label}\tAMAZON/{name}#{idx}\t0x{r['start']:x}+{r['length']}\t{crc32_hex(r['raw'])}\t{r['glyphs']}"
+                )
+        real = sum(not is_blank(r) for r in tables[1])
+        if real:
+            real_en_files.append({"file": name, "en_with_text": real, "total": len(tables[1])})
+    for stats in langs.values():
+        stats["codes"] = {f"0x{k:02x}": v for k, v in sorted(stats["codes"].items())}
     return {
         "total_eve_files": len(eve_files),
-        "files_with_message_chunks": files_with_msgs,
-        "chunks_total": chunks_total,
-        "jp_messages": jp_msgs,
-        "jp_glyphs": jp_glyphs,
-        "jp_codes": {f"0x{k:02x}": v for k, v in sorted(jp_codes.items())},
-        "en_messages": en_msgs,
-        "en_glyphs": en_glyphs,
-        "en_space_placeholders": en_space_placeholders,
-        "en_non_space": en_non_space,
-        "en_unique_non_space": len(en_unique_non_space),
-        "files_with_real_en": files_with_real_en,
-        "en_codes": {f"0x{k:02x}": v for k, v in sorted(en_codes.items())},
+        "files_by_cmck_count": {str(k): v for k, v in sorted(layouts.items())},
+        "bad_files": bad_files,
+        "jp": langs["jp"],
+        "en": langs["en"],
+        "en_unique_with_text": len(unique_en),
+        "files_with_real_en": len(real_en_files),
         "real_en_files": real_en_files,
     }
 
@@ -289,7 +332,7 @@ def scan_staff_files(amazon_dir: str, local_rows: list[str]):
         path = os.path.join(amazon_dir, name)
         if not os.path.isfile(path):
             continue
-        data = open(path, "rb").read()
+        data = read_bytes(path)
         o = 0
         tables = []
         for ti in range(2):
@@ -334,7 +377,7 @@ def scan_textures(files_dir: str):
         if not os.path.isfile(path) or os.path.basename(path).upper() == "1ST_READ.BIN":
             continue
         ext = path.rsplit(".", 1)[-1].upper() if "." in os.path.basename(path) else ""
-        data = open(path, "rb").read()
+        data = read_bytes(path)
         per_ext[ext][0] += 1
         o = -1
         count = 0
