@@ -734,6 +734,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         if (!fs::exists(settingsFile)) settings.save(settingsFile);
         else if (const auto problems = settings.load(settingsFile); !problems.empty())
             message("configuracoes.toml: valores ignorados:\n" + problems);
+        // Language packs (IB17-L): the ones in idiomas\\, and the texts of the chosen one that are for this disc. Without
+        // them the game is in English. Nothing here reaches the machine: recordings and saves are of any language.
+        const auto languagePacks = ib::native::LanguagePacks::discover(dir / "idiomas");
+        ib::native::LanguageTexts languageTexts;
+        std::string languageText;
+        const auto loadLanguage = [&] {
+            const auto* pack = languagePacks.find(settings.language);
+            languageTexts = pack ? ib::native::LanguageTexts::load(*pack, dir / "data" / "files") : ib::native::LanguageTexts{};
+            languageText = ib::native::languageLine(settings.language, pack, languageTexts);
+            if (!diag) return;
+            for (const auto& problem : languageTexts.problems) diag << "aviso: " << problem << '\n';
+            diag << "idioma do jogo: " << languageText << std::endl;
+        };
+        if (diag) for (const auto& problem : languagePacks.problems) diag << "aviso: " << problem << '\n';
+        loadLanguage();
         // A recorded session starts from its own folder and leaves its saves there.
         const fs::path saves = recordFolder ? *recordFolder / "fim" : ib::native::savesFolder(dir);
         const fs::path startSaves = recordFolder ? *recordFolder / "inicio" : saves;
@@ -923,9 +938,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
                 if (!row.empty() && row[0] != '#' && row[0] != '[') options += (options.empty() ? "" : ", ") + row;
             return options;
         };
+        ib::app::SettingsMenu::Support support;
+        const auto languageSupport = [&] {
+            support.languages = languagePacks.usable;
+            support.languageRefused = languagePacks.find(settings.language) && languageTexts.texts.empty();
+        };
+        auto language = settings.language;
         auto applySettings = [&] {
             settings.save(settingsFile);
             if (diag) diag << "configuracoes: " << settingsText() << std::endl;
+            if (std::exchange(language, settings.language) != settings.language) {
+                loadLanguage();
+                languageSupport();
+                menu.setSupport(support);
+            }
             searchVersion();
             useQuality(m.bus, settings);
             betweenPace.restart();
@@ -994,6 +1020,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             d.push_back({"exibicao em uso", shown});
             d.push_back({"janela", std::to_string(area.right) + "x" + std::to_string(area.bottom)});
             d.push_back({"configuracoes", settingsText()});
+            d.push_back({"idioma do jogo", languageText});
 #ifdef IB_HAS_SDL3
             d.push_back({"saida de som", sound.available() ? "aberta" : "indisponivel"});
 #endif
@@ -1005,7 +1032,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         };
         recorder.setDetails(details);
         auto openMenu = [&] {
-            ib::app::SettingsMenu::Support support;
             support.vulkanRender = useVulkan;
             support.vulkanWindow = false;
             support.sixtyPaused = !betweenPace.on();
@@ -1017,6 +1043,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
             support.windowHeight = maxWindowHeight(window);
             support.edition = installation.edition;
             support.launcher = launcher;
+            languageSupport();
             menu.setSupport(support);
             if (std::exchange(startNotice, false)) recorder.endNotice();
             menu.open();

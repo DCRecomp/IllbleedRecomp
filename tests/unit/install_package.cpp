@@ -154,6 +154,22 @@ int wmain(int argc, wchar_t** argv) {
         check(c.install().empty() && !fs::exists(c.dest / L"mods") && !fs::exists(c.dest / L"logs") &&
                   read(c.dest / L"controles.txt") == "a = key:space\n", "an update without those folders");
     }
+    {
+        // Language packs: the new package's own replace the older ones, and the others stay.
+        Case c(root, L"idiomas");
+        write(c.dest / L"idiomas" / L"fr" / L"textos.tsv", "old");
+        write(c.dest / L"idiomas" / L"fr" / L"velho.txt", "old");
+        write(c.dest / L"idiomas" / L"ja" / L"textos.tsv", "of the player");
+        write(c.stage / L"idiomas" / L"fr" / L"textos.tsv", "new");
+        const auto error = c.install();
+        check(error.empty() && tree(c.dest / L"idiomas") == Tree{{L"fr", "<folder>"}, {L"fr\\textos.tsv", "new"}, {L"ja", "<folder>"}, {L"ja\\textos.tsv", "of the player"}},
+              "language packs over an update: " + error);
+        fs::remove_all(c.dest / L"idiomas" / L"fr");
+        Case::package(c.stage, "new");
+        check(c.install().empty() && tree(c.dest / L"idiomas") == Tree{{L"ja", "<folder>"}, {L"ja\\textos.tsv", "of the player"}}, "and over a package without packs");
+        fs::remove_all(c.dest / L"idiomas");
+        c.updated("with language packs");
+    }
     // The three ways a file in use stops it before or at the swap: everything stays where it was.
     for (const auto& [name, file, share, part] :
          {std::tuple{L"save em uso", L"save/vmu_a1.sav", DWORD(0), ""},

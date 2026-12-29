@@ -107,6 +107,22 @@ std::wstring SettingsMenu::qualityName() const {
     }
 }
 
+const native::LanguagePack* SettingsMenu::languagePack() const {
+    for (const auto& pack : support_.languages) if (pack.language == settings_.language) return &pack;
+    return nullptr;
+}
+
+std::wstring SettingsMenu::languageName() const {
+    const auto& info = native::languageInfo(settings_.language);
+    const std::wstring name = portuguese_ ? info.pt : info.en;
+    if (settings_.language == native::Language::English)
+        return support_.languages.empty() ? name + L(L" (nenhum outro instalado)", L" (no other one installed)") : name;
+    const auto* pack = languagePack();
+    if (!pack) return name + L(L" (sem o pacote: em inglês)", L" (no pack: in English)");
+    if (support_.languageRefused) return name + L(L" (o pacote não serve: em inglês)", L" (unusable pack: in English)");
+    return pack->reviewed ? name : name + L(L" (não revisado)", L" (not reviewed)");
+}
+
 std::vector<SettingsMenu::Item> SettingsMenu::items() const {
     auto* self = const_cast<SettingsMenu*>(this);
     std::vector<Item> list;
@@ -120,6 +136,17 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
         list.push_back({L(L"Vídeo", L"Video"), L">", nullptr, go(Page::Video)});
         list.push_back({L(L"Som", L"Sound"), L">", nullptr, go(Page::Sound)});
         list.push_back({L(L"Controles", L"Controls"), L">", nullptr, go(Page::Controls)});
+        list.push_back({L(L"Idioma do jogo", L"Game language"), languageName(), [self](int d) {
+                            // English and the packs, in a circle. A choice without its pack is not in it: English comes next.
+                            std::vector<native::Language> all{native::Language::English};
+                            for (const auto& pack : self->support_.languages) all.push_back(pack.language);
+                            const auto now = std::find(all.begin(), all.end(), self->settings_.language);
+                            const int n = int(all.size());
+                            const auto next = now == all.end() ? all[0] : all[size_t((int(now - all.begin()) + d + n) % n)];
+                            if (next == self->settings_.language) return;
+                            self->settings_.language = next;
+                            self->settingsDirty_ = true;
+                        }});
         list.push_back({L(L"Procurar versão nova na internet", L"Look for a new version online"),
                         support_.launcher ? L(L"feito pelo launcher", L"done by the launcher") : onOff(settings_.searchVersion), [self](int) {
                             if (self->support_.launcher) return;
@@ -351,6 +378,11 @@ std::vector<SettingsMenu::Row> SettingsMenu::rows() const {
 
 std::wstring SettingsMenu::hint() const {
     if (capturing_) return L(L"Pressione a tecla ou o botão novo (Esc cancela)", L"Press the new key or button (Esc cancels)");
+    if (page_ == Page::Main && languagePack() && items()[size_t(selected_)].label == L(L"Idioma do jogo", L"Game language")) {
+        // IB17-L0: the pack is found and checked; showing its texts is the next stages' work.
+        const std::wstring now = L(L"Esta versão ainda mostra o jogo em inglês.", L"This version still shows the game in English.");
+        return languagePack()->reviewed ? now : L(L"Tradução não revisada por falante nativo.\n", L"Translation not reviewed by a native speaker.\n") + now;
+    }
     if (page_ == Page::Quit) return L(L"O que não foi salvo no jogo será perdido.", L"Anything not saved in the game will be lost.");
     if (page_ == Page::Quality) return L(L"Mais qualidade pede mais da placa de vídeo.", L"More quality asks more of the graphics card.");
     if (page_ == Page::Controls) return L(L"Setas: escolher e mudar   Enter: trocar   Esc: voltar", L"Arrows: choose and change   Enter: rebind   Esc: back");
@@ -414,7 +446,10 @@ void drawMenu(const SettingsMenu& menu, std::vector<uint32_t>& rgba, int width, 
     }
     SetTextColor(dc, RGB(160, 160, 160));
     const std::wstring hint = menu.hint();
-    TextOutW(dc, left, height - lineH * 2, hint.c_str(), int(hint.size()));
+    const size_t cut = hint.find(L'\n');
+    if (cut != std::wstring::npos) TextOutW(dc, left, height - lineH * 3, hint.c_str(), int(cut));
+    const std::wstring last = cut == std::wstring::npos ? hint : hint.substr(cut + 1);
+    TextOutW(dc, left, height - lineH * 2, last.c_str(), int(last.size()));
     GdiFlush();
     for (size_t i = 0; i < rgba.size(); ++i) {
         const uint32_t p = px[i];

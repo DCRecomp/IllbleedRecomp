@@ -3,6 +3,8 @@
 #include "install_package.hpp"
 #include "portable_compiler.hpp"
 
+#include <algorithm>
+#include <iterator>
 #include <regex>
 #include <thread>
 
@@ -10,6 +12,7 @@
 #include "system/firmware/disc_boot.hpp"
 #include "legacy/disc/gdi_disc.hpp"
 #include "ib/port/file_disc.hpp"
+#include "ib/toml_text.hpp"
 #include "util/hash.h"
 
 #include <windows.h>
@@ -311,6 +314,54 @@ native::Installation installationFor(const Request& request, const fs::path& ins
     return chosen;
 }
 
+std::vector<native::LanguagePack> languagePacksFor(const fs::path& kitDir, const fs::path& installed) {
+    auto packs = native::LanguagePacks::discover((kitDir.empty() ? exeDir() / L"kit" : kitDir) / L"mods-padrao").usable;
+    for (auto& own : native::LanguagePacks::discover(installed / L"idiomas").usable)
+        if (std::none_of(packs.begin(), packs.end(), [&](const auto& p) { return p.language == own.language; })) packs.push_back(std::move(own));
+    std::sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) { return a.language < b.language; });
+    return packs;
+}
+
+void copyLanguagePacks(const fs::path& kitDir, const fs::path& stage, const std::function<void(const std::string&)>& log) {
+    const auto found = native::LanguagePacks::discover(kitDir / L"mods-padrao");
+    for (const auto& problem : found.problems) log("warning: " + problem);
+    for (const auto& pack : found.usable) {
+        const std::string tag = native::languageInfo(pack.language).tag;
+        const fs::path to = stage / L"idiomas" / tag;
+        std::error_code ec; // a language less does not keep the game from being installed
+        fs::create_directories(to, ec);
+        for (const wchar_t* name : {L"idioma.toml", L"textos.tsv"})
+            if (!ec) fs::copy_file(pack.dir / name, to / name, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            log("warning: language pack " + tag + " left out: " + ec.message());
+            fs::remove_all(to, ec);
+        } else log("language pack: " + tag + (pack.reviewed ? "" : " (not reviewed by a native speaker)"));
+    }
+}
+
+bool chooseLanguage(const fs::path& installed, native::Language language) {
+    const fs::path file = installed / L"configuracoes.toml", next = installed / L"configuracoes.toml.new";
+    std::error_code ec;
+    std::string settings;
+    if (fs::exists(file, ec)) {
+        std::ifstream in(file, std::ios::binary);
+        settings.assign(std::istreambuf_iterator<char>(in), {});
+        if (!in) return false;
+    }
+    const std::string tag = native::languageInfo(language).tag;
+    {
+        std::ofstream out(next, std::ios::binary | std::ios::trunc);
+        out << native::withTomlValue(settings, "idioma", "jogo", '"' + tag + '"');
+        out.close();
+        if (!out) { fs::remove(next, ec); return false; }
+    }
+    fs::rename(next, file, ec);
+    if (!ec) return true;
+    std::error_code ignored;
+    fs::remove(next, ignored);
+    return false;
+}
+
 Result build(const Request& input, const Callbacks& cb) {
     Result result;
     // Child processes run in other folders: every input path becomes absolute.
@@ -530,6 +581,7 @@ Result build(const Request& input, const Callbacks& cb) {
             place << chosen.text();
             place.close();
             if (!place) throw Failure("cannot write " + text(stage / L"instalacao.toml"));
+            copyLanguagePacks(kit, stage, log);
             log(std::string("edition: ") + (chosen.edition == native::Edition::Remastered ? "remastered" : "original"));
         }
 
@@ -542,6 +594,13 @@ Result build(const Request& input, const Callbacks& cb) {
         step(Step::Install);
         const fs::path dest = out / L"Illbleed";
         installPackage(stage, dest, log);
+        if (req.language) {
+            const std::string tag = native::languageInfo(*req.language).tag;
+            const bool there = *req.language == native::Language::English ||
+                               native::LanguagePacks::discover(dest / L"idiomas").find(*req.language) != nullptr;
+            if (!chooseLanguage(dest, *req.language)) log("warning: the game language could not be written; choose it in the game's menu");
+            else log("game language: " + tag + (there ? "" : " (warning: no usable pack for it, the game stays in English)"));
+        }
         fs::remove_all(discDir); // raw tracks are no longer needed
         result.installed = dest / L"Illbleed.exe";
         step(Step::Done);

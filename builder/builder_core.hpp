@@ -10,7 +10,7 @@
 //
 // Output in <out>:
 //   Illbleed\     installed game (Illbleed.exe, data\ with the disc files and index, save\,
-//                 and the player's mods\, bugs\ and logs\)
+//                 idiomas\ with the language packs, and the player's mods\, bugs\ and logs\)
 //   .ib-build\    work: generated C++, staging and builder.log
 // CMake build tree: %LOCALAPPDATA%\IllbleedRecomp\build\<hash of out> (short path for MSVC).
 #include "ib/game_settings.hpp"
@@ -18,7 +18,9 @@
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace ib::builder {
 
@@ -36,6 +38,8 @@ struct Request {
     enum class Saves { Keep, Install, Documents } saves = Saves::Keep;
     // The edition (instalacao.toml): Keep leaves the one of an existing installation, Original when new.
     enum class Edition { Keep, Original, Remastered } edition = Edition::Keep;
+    // The language of the game's texts ([idioma] in configuracoes.toml); nothing leaves the player's choice.
+    std::optional<native::Language> language;
     // Portable toolchain (Zig, CMake and Ninja downloaded once to the user cache)
     // instead of Visual Studio.
     bool portableCompiler = false;
@@ -66,5 +70,14 @@ Result build(const Request& request, const Callbacks& callbacks);
 
 // What the installation of this request records: the choices made now, over the ones of `installed`.
 native::Installation installationFor(const Request& request, const std::filesystem::path& installed);
+
+// The language packs of the game after an installation of this kit over `installed`: the ones of the kit
+// (mods-padrao\) and the ones that only the installation has. An empty kitDir is the default one.
+std::vector<native::LanguagePack> languagePacksFor(const std::filesystem::path& kitDir, const std::filesystem::path& installed);
+// The kit's packs into <stage>\idiomas.
+void copyLanguagePacks(const std::filesystem::path& kitDir, const std::filesystem::path& stage,
+                       const std::function<void(const std::string&)>& log);
+// The language in the installation's configuracoes.toml: only that line changes. False when it could not be written.
+bool chooseLanguage(const std::filesystem::path& installed, native::Language language);
 
 } // namespace ib::builder

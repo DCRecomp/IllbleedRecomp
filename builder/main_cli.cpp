@@ -4,6 +4,8 @@
 //   --saves-portatil              saves in the game folder (Illbleed\save)
 //   --saves-documentos            saves in Documentos\DC-Recomp\Illbleed\saves (alias: --documentos)
 //   --edicao original|remastered  defaults of the settings; without it, the installed edition stays
+//   --idioma-jogo TAG             language of the game's texts: en, pt-BR, es, fr, ru, ja or zh-CN; without it, the
+//                                 player's choice stays (English when new). Without its pack the game is in English
 //   --compilador-portatil         without Visual Studio: Zig, CMake and Ninja downloaded once
 //   --progresso-launcher          progress as "progress <0..1> <step>" (RecompLauncher prepare step)
 //   --kit DIR --recomp EXE --chdman EXE   development overrides
@@ -55,11 +57,18 @@ int wmain(int argc, wchar_t** argv) {
             else if (edition == L"remastered") req.edition = ib::builder::Request::Edition::Remastered;
             else { std::wcerr << L"--edicao: original or remastered, not " << edition << L'\n'; return 2; }
         }
+        else if (a == L"--idioma-jogo") {
+            const std::wstring tag = next().wstring();
+            std::string plain;
+            for (wchar_t c : tag) plain += c < 128 ? char(c) : '?';
+            req.language = ib::native::languageOf(plain);
+            if (!req.language) { std::wcerr << L"--idioma-jogo: en, pt-BR, es, fr, ru, ja or zh-CN, not " << tag << L'\n'; return 2; }
+        }
         else if (a == L"--compilador-portatil") req.portableCompiler = true;
         else if (a == L"--progresso-launcher") launcherProgress = true;
         else {
             std::wcerr << L"usage: ib-builder --disc DISC.(gdi|chd) --out FOLDER [--saves-portatil | --saves-documentos]\n"
-                          L"                  [--edicao original|remastered] [--compilador-portatil] [--progresso-launcher] [--kit DIR] [--recomp EXE] [--chdman EXE]\n";
+                          L"                  [--edicao original|remastered] [--idioma-jogo TAG] [--compilador-portatil] [--progresso-launcher] [--kit DIR] [--recomp EXE] [--chdman EXE]\n";
             return 2;
         }
     }

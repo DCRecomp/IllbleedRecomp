@@ -8,7 +8,8 @@ contém o jogo e não é afiliado aos detentores dos direitos.
 - CDI, GDI, CHD, ISO, BIN/CUE, faixas brutas ou setores do disco;
 - BIOS, flash, SDK, headers, bibliotecas ou código-fonte da Sega;
 - executáveis, assets, áudio, vídeo, modelos ou texturas extraídos;
-- texto do jogo, inclusive transcrições e traduções de falas e legendas (`mods-padrao/*/` fica só local);
+- texto do jogo, inclusive transcrições e traduções de falas e legendas (`mods-padrao/*/` fica fora do repositório;
+  entra só no pacote publicado);
 - `icone-local/`: ícone feito da arte da cópia do próprio usuário. Vale só para builds locais; a distribuição
   publicável leva um desenho original de `app/res/`;
 - `game-data/`, `generated/`, `analysis/`, `snapshots/`, `reviews/`, `campanhas/`, saves e dumps;

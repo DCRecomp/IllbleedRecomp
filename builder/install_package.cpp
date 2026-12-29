@@ -69,6 +69,13 @@ void installPackage(const fs::path& stage, const fs::path& dest, const Log& log,
             fs::copy(dest / L"save", stage / L"save", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
         for (const wchar_t* name : kSettings)
             if (fs::exists(dest / name)) fs::copy_file(dest / name, stage / name, fs::copy_options::overwrite_existing);
+        // Language packs that the new package does not have (the player's own); its own ones replace the older ones.
+        if (fs::is_directory(dest / L"idiomas")) {
+            fs::create_directories(stage / L"idiomas");
+            for (const auto& pack : fs::directory_iterator(dest / L"idiomas"))
+                if (!present(stage / L"idiomas" / pack.path().filename()))
+                    fs::copy(pack.path(), stage / L"idiomas" / pack.path().filename(), fs::copy_options::recursive);
+        }
         // The package has none of these; what its test left there would take the place of the player's.
         for (const wchar_t* name : kFolders) fs::remove_all(stage / name);
     }

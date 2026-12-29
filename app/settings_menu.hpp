@@ -28,6 +28,8 @@ public:
         native::Edition edition = native::Edition::Original; // whose defaults the Video page restores
         int samples = 8, anisotropy = 16; // the most that the card has; 1: it has none
         bool launcher = false; // RecompLauncher looks for new versions, not the game
+        std::vector<native::LanguagePack> languages; // the packs that can be chosen besides English
+        bool languageRefused = false; // the chosen pack is there, and none of its texts is for this disc
         bool sixtyPaused = false; // the pictures between two of the game wait: this PC did not keep up (BetweenPace)
     };
     void setSupport(const Support& support) { support_ = support; }
@@ -56,7 +58,7 @@ public:
     };
     std::wstring title() const;
     std::vector<Row> rows() const;
-    std::wstring hint() const;
+    std::wstring hint() const; // one or two lines
 
 private:
     enum class Page { Main, Video, Quality, Sound, Controls, Quit };
@@ -65,6 +67,8 @@ private:
     std::wstring L(const wchar_t* pt, const wchar_t* en) const { return portuguese_ ? pt : en; }
     std::wstring bindingText(native::Action a) const;
     std::wstring qualityName() const;
+    const native::LanguagePack* languagePack() const; // the chosen one; nothing: the game is in English
+    std::wstring languageName() const;
 
     native::GameSettings& settings_;
     native::InputMap& controls_;
