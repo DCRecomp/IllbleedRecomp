@@ -589,7 +589,7 @@ Medições com MSVC, RTX 5080 e Ryzen 7 9700X, 15 segundos por cena, sem outros 
 | Parque | 60 → 60; a cena de história nele, 30 → 60 | 4,12 / 7,30 / 8,18 | 3,85 / 6,22 / 8,00 |
 
 A imagem do meio custa 0,86 ms de trabalho em 640x480 e 1,38 ms em 2x. No jogo de verdade, com a janela de 1707x960, o
-título deu 30,0 imagens do jogo mais 30,0 do meio por segundo, com 3,0 ms por campo (2,6 sem a opção) e velocidade certa.
+título deu 30,0 imagens do jogo mais 30,0 do meio por segundo, com 3,0 ms por campo (2,6 sem a opção) e velocidade certa. Com o VSync ligado o resultado foi o mesmo.
 
 **Onde não chega a 60, e por quê**
 
@@ -616,7 +616,7 @@ sobrou nas cenas vistas. Limite conhecido: uma peça que gira muito rápido fica
 
 ### 6. Riscos e limitações
 
-- Não medidos: PC fraco de verdade, placa integrada, VSync ligado, monitor real de 60 Hz (o do teste é de 75 Hz) e
+- Não medidos: PC fraco de verdade, placa integrada, monitor real de 60 Hz (o do teste é de 75 Hz) e
   FreeSync/G-Sync. Em 75 Hz, 60 imagens não caem todas no mesmo intervalo, com ou sem a opção. O PC lento foi imitado
   com menos processadores.
 - Não vistos: chefes, as outras casas e cenas de história, mapa, monitor de horror e mensagens.
