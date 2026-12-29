@@ -154,6 +154,13 @@ std::vector<SettingsMenu::Item> SettingsMenu::items() const {
                             self->settings_.shape = S((int(self->settings_.shape) + d + 3) % 3);
                             self->settingsDirty_ = true;
                         }});
+        list.push_back({L(L"60 quadros por segundo", L"60 frames per second"),
+                        settings_.sixty && support_.sixtyPaused ? L(L"ligado (em pausa: o PC não acompanha)", L"on (paused: this PC cannot keep up)")
+                                                                : onOff(settings_.sixty),
+                        [self](int) {
+                            self->settings_.sixty = !self->settings_.sixty;
+                            self->settingsDirty_ = true;
+                        }});
         list.push_back({L"VSync", support_.vulkanWindow ? onOff(settings_.vsync) : L(L"só com Vulkan", L"Vulkan only"), [self](int) {
                             if (!self->support_.vulkanWindow) return;
                             self->settings_.vsync = !self->settings_.vsync;
