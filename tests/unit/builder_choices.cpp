@@ -7,6 +7,8 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 using ib::builder::Request;
@@ -67,6 +69,26 @@ int main(int argc, char** argv) {
     const auto packs = ib::builder::languagePacksFor(kit, game);
     expect(packs.size() == 2 && packs[0].language == Language::Portuguese && packs[1].language == Language::French && packs[1].version == "2",
            "the kit's pack comes before the installed one");
+    const auto defaultPacks = packs;
+    expect(ib::builder::defaultGameLanguage(0x0416, defaultPacks) == Language::Portuguese,
+           "a new install follows Windows Portuguese when that pack is available");
+    expect(ib::builder::defaultGameLanguage(0x0c0a, defaultPacks) == Language::English,
+           "without Windows Spanish's pack, a new install stays in English");
+    expect(ib::builder::defaultGameLanguage(0x0411, defaultPacks) == Language::English,
+           "an unsupported Windows language stays in English");
+    const std::vector<ib::native::LanguagePack> allLanguages = {
+        {Language::Portuguese, "test", false, {}}, {Language::Spanish, "test", false, {}},
+        {Language::French, "test", false, {}}, {Language::Russian, "test", false, {}},
+        {Language::Japanese, "test", false, {}}, {Language::Chinese, "test", false, {}},
+    };
+    for (const auto& [windows, language] : std::vector<std::pair<uint16_t, Language>>{
+             {0x0416, Language::Portuguese}, {0x0c0a, Language::Spanish}, {0x040c, Language::French},
+             {0x0419, Language::Russian}, {0x0411, Language::Japanese}, {0x0804, Language::Chinese}})
+        expect(ib::builder::defaultGameLanguage(windows, allLanguages) == language, "a supported Windows language selects its pack");
+    expect(ib::builder::installGameLanguage(std::nullopt, false, 0x0416, defaultPacks) == Language::Portuguese &&
+               !ib::builder::installGameLanguage(std::nullopt, true, 0x040c, defaultPacks) &&
+               ib::builder::installGameLanguage(Language::French, true, 0x0416, allLanguages) == Language::French,
+           "new installs follow Windows when possible; updates keep the installed choice");
     ib::builder::copyLanguagePacks(kit, stage, log);
     expect(fs::exists(stage / "idiomas" / "fr" / "textos.tsv") && fs::exists(stage / "idiomas" / "fr" / "letras.bin") &&
                fs::exists(stage / "idiomas" / "fr" / "LICENCA-LETRAS.txt") && !fs::exists(stage / "idiomas" / "fr" / "rascunho.txt") && !fs::exists(stage / "idiomas" / "es"),

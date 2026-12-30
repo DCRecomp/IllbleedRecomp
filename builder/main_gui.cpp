@@ -249,7 +249,10 @@ void fillLanguages(ib::native::Language chosen) {
 
 // Over an installation, the list starts with its language.
 void showInstalledLanguage() {
-    if (installedExe().empty() || !fs::exists(installedExe())) return fillLanguages(chosenLanguage());
+    if (installedExe().empty() || !fs::exists(installedExe())) {
+        const auto packs = ib::builder::languagePacksFor(argKit, {});
+        return fillLanguages(ib::builder::defaultGameLanguage(GetUserDefaultUILanguage(), packs));
+    }
     ib::native::GameSettings now;
     now.load(installedExe().parent_path() / L"configuracoes.toml");
     fillLanguages(now.language);

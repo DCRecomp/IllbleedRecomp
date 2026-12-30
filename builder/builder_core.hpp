@@ -16,6 +16,7 @@
 #include "ib/game_settings.hpp"
 
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -74,6 +75,10 @@ native::Installation installationFor(const Request& request, const std::filesyst
 // The language packs of the game after an installation of this kit over `installed`: the ones of the kit
 // (mods-padrao\) and the ones that only the installation has. An empty kitDir is the default one.
 std::vector<native::LanguagePack> languagePacksFor(const std::filesystem::path& kitDir, const std::filesystem::path& installed);
+// Default for a new installation: the language of Windows, only when this kit has its pack.
+native::Language defaultGameLanguage(uint16_t windowsUiLanguage, const std::vector<native::LanguagePack>& packs);
+std::optional<native::Language> installGameLanguage(std::optional<native::Language> chosen, bool update,
+                                                    uint16_t windowsUiLanguage, const std::vector<native::LanguagePack>& packs);
 // The kit's packs into <stage>\idiomas.
 void copyLanguagePacks(const std::filesystem::path& kitDir, const std::filesystem::path& stage,
                        const std::function<void(const std::string&)>& log);

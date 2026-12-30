@@ -527,7 +527,7 @@ std::wstring wide(const std::string& s) { // from UTF-8
 // A recorded session with picture and sound (IB16.2). It is the same replay as the check: the
 // recording plays, field by field, and the state of the game is compared all the time. Nothing
 // is written, neither saves nor settings. 0: seen, or closed before; 1: another game; 2: not played.
-int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, double fromMinutes, bool quiet) {
+int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, double fromMinutes, bool quiet, bool report) {
     const wchar_t* const kTitle = L"Illbleed (gravação)";
     struct Unset { // the picture is of this session only
         ~Unset() {
@@ -664,11 +664,12 @@ int watch(HINSTANCE instance, const fs::path& dir, const fs::path& folder, doubl
             else if (deadline > at) std::this_thread::sleep_until(deadline);
         }
         const auto& r = replay.result();
-        std::printf("assistida: %llu de %llu campos%s\n", static_cast<unsigned long long>(r.fields), static_cast<unsigned long long>(of),
-                    r.same ? ", igual" : playing ? ", fechada antes do fim" : ", diferente");
+        if (report)
+            std::printf("assistida: %llu de %llu campos%s\n", static_cast<unsigned long long>(r.fields), static_cast<unsigned long long>(of),
+                        r.same ? ", igual" : playing ? ", fechada antes do fim" : ", diferente");
         return playing || r.same ? 0 : 1;
     } catch (const std::exception& error) {
-        std::printf("nao reproduzida: %s\n", error.what());
+        if (report) std::printf("nao reproduzida: %s\n", error.what());
         if (!quiet) MessageBoxW(nullptr, (L"A gravação não pôde ser aberta: " + wide(error.what())).c_str(), L"Illbleed", MB_OK | MB_ICONERROR);
         return 2;
     }
@@ -681,11 +682,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
     try {
         // Console output for the Builder: inherited handle when redirected, else the parent console.
         auto console = [] {
-            const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
-            if (!out || out == INVALID_HANDLE_VALUE) {
-                AttachConsole(ATTACH_PARENT_PROCESS);
-                std::freopen("CONOUT$", "w", stdout);
-            }
+            if (_fileno(stdout) >= 0) return true;
+            if (!AttachConsole(ATTACH_PARENT_PROCESS) && GetLastError() != ERROR_ACCESS_DENIED) return false;
+            return std::freopen("CONOUT$", "w", stdout) != nullptr;
         };
         if (args.rfind(L"--verify", 0) == 0) {
             console();
@@ -723,9 +722,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show) 
         }
         if (const auto watched = folderArgument(L"--assistir")) {
             const bool quiet = args.find(L"--sem-avisos") != std::wstring::npos; // for the tests: silent, closes by itself
-            if (quiet) console();
-            const int result = watch(instance, dir, *watched, numberArgument(L"--a-partir").value_or(0), quiet);
-            std::fflush(stdout);
+            const bool report = quiet ? console() : _fileno(stdout) >= 0;
+            const int result = watch(instance, dir, *watched, numberArgument(L"--a-partir").value_or(0), quiet, report);
+            if (report) std::fflush(stdout);
             return result;
         }
         if (args.find(L"--campanha") != std::wstring::npos) {

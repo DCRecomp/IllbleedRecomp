@@ -56,7 +56,7 @@ Aperte **Esc**, **F1**, **F10** ou o botão **Back** do controle. O jogo pausa e
 - **Som:** volume e mudo.
 - **Controles:** teclas e botões, A/B e X/Y trocados, zona morta do analógico.
 - **Idioma do jogo:** inglês ou um pacote de idioma instalado. A troca vale quando o jogo abre de novo. Nenhum
-  pacote foi publicado ainda, então o jogo aparece em inglês.
+  pacote foi publicado ainda. O pacote PT-BR da L3 foi traduzido por IA e aguarda revisão por falante nativo.
 - **Procurar versão nova na internet:** ligado ou desligado (veja abaixo).
 - **Sair para a área de trabalho.**
 

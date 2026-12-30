@@ -7,6 +7,7 @@
 #include <iterator>
 #include <regex>
 #include <thread>
+#include <utility>
 
 #include "system/firmware/boot_firmware.hpp"
 #include "system/firmware/disc_boot.hpp"
@@ -322,6 +323,28 @@ std::vector<native::LanguagePack> languagePacksFor(const fs::path& kitDir, const
     return packs;
 }
 
+native::Language defaultGameLanguage(uint16_t windowsUiLanguage, const std::vector<native::LanguagePack>& packs) {
+    // Windows LANGID primary-language values from winnt.h; the low ten bits are stable across sublanguages.
+    constexpr uint16_t kPrimaryMask = 0x03ff;
+    constexpr std::pair<uint16_t, native::Language> kWindowsLanguages[] = {
+        {0x16, native::Language::Portuguese}, {0x0a, native::Language::Spanish},
+        {0x0c, native::Language::French}, {0x19, native::Language::Russian},
+        {0x11, native::Language::Japanese}, {0x04, native::Language::Chinese},
+    };
+    for (const auto& [id, language] : kWindowsLanguages) {
+        if ((windowsUiLanguage & kPrimaryMask) != id) continue;
+        if (std::any_of(packs.begin(), packs.end(), [&](const auto& pack) { return pack.language == language; })) return language;
+        break;
+    }
+    return native::Language::English;
+}
+
+std::optional<native::Language> installGameLanguage(std::optional<native::Language> chosen, bool update,
+                                                    uint16_t windowsUiLanguage, const std::vector<native::LanguagePack>& packs) {
+    if (chosen || update) return chosen;
+    return defaultGameLanguage(windowsUiLanguage, packs);
+}
+
 void copyLanguagePacks(const fs::path& kitDir, const fs::path& stage, const std::function<void(const std::string&)>& log) {
     const auto found = native::LanguagePacks::discover(kitDir / L"mods-padrao");
     for (const auto& problem : found.problems) log("warning: " + problem);
@@ -595,12 +618,15 @@ Result build(const Request& input, const Callbacks& cb) {
 
         step(Step::Install);
         const fs::path dest = out / L"Illbleed";
+        const bool update = fs::exists(dest / L"Illbleed.exe");
         installPackage(stage, dest, log);
-        if (req.language) {
-            const std::string tag = native::languageInfo(*req.language).tag;
-            const bool there = *req.language == native::Language::English ||
-                               native::LanguagePacks::discover(dest / L"idiomas").find(*req.language) != nullptr;
-            if (!chooseLanguage(dest, *req.language)) log("warning: the game language could not be written; choose it in the game's menu");
+        const auto installedLanguage = installGameLanguage(req.language, update, GetUserDefaultUILanguage(),
+                                                           native::LanguagePacks::discover(dest / L"idiomas").usable);
+        if (installedLanguage) {
+            const std::string tag = native::languageInfo(*installedLanguage).tag;
+            const bool there = *installedLanguage == native::Language::English ||
+                               native::LanguagePacks::discover(dest / L"idiomas").find(*installedLanguage) != nullptr;
+            if (!chooseLanguage(dest, *installedLanguage)) log("warning: the game language could not be written; choose it in the game's menu");
             else log("game language: " + tag + (there ? "" : " (warning: no usable pack for it, the game stays in English)"));
         }
         fs::remove_all(discDir); // raw tracks are no longer needed

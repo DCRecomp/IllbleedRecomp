@@ -4,9 +4,11 @@
 #include "ib/game_text.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <set>
 #include <string>
 #include <vector>
@@ -94,6 +96,7 @@ std::string expanded(std::string_view message, const std::vector<std::string>& f
 void testEncode() {
     check(encoded("AZ az09") == hex("000b002400000025003e0001000a80"), "the letters of the disc");
     check(encoded("A\n{86101a}{8c}b", 0x8b) == hex("000b8286101a8c00268b"), "line breaks, codes and the other end");
+    check(encoded("{8e1000}") == hex("8e100080"), "0x8e takes the two bytes present in the USA message banks");
     const auto letters = GameLetters::build(font(), {}, {});
     for (const char* bad : {"{80}", "{8b}", "{8d00}", "{8610}", "{91}", "a{86}", "\xc3\xa9"}) {
         std::string why;
@@ -128,6 +131,14 @@ void testLetters() {
     check(!GameLetters::build(disc.substr(1), {}, {}) && !GameLetters::build("", {}, {}), "another font is refused");
     const auto none = GameLetters::build(disc, shapes(0x4e00, 3), {{'a', 9}, {'?', 1}});
     check(none && !none->changed() && none->file() == disc, "the letters of the disc: the same bytes");
+    const auto symbols = GameLetters::build(disc, {}, {{0x3008, 1}, {0x3009, 1}, {0x25cf, 1},
+                                                        {0x2660, 1}, {0x2663, 1}, {0x2665, 1}, {0x2666, 1}});
+    using Cell = std::array<uint8_t, 2>;
+    check(symbols && !symbols->changed() && symbols->cell(0x3008) == Cell{1, 119} &&
+          symbols->cell(0x3009) == Cell{1, 120} && symbols->cell(0x25cf) == Cell{7, 23} &&
+          symbols->cell(0x2660) == Cell{7, 70} && symbols->cell(0x2663) == Cell{7, 71} &&
+          symbols->cell(0x2665) == Cell{7, 72} && symbols->cell(0x2666) == Cell{7, 73},
+          "brackets, list marker and suits use the disc cells in their original order");
 
     // Each page of the disc has room before a new one is made, and all the new cells are different.
     const auto all = shapes(0x4e00, 1800);
@@ -167,6 +178,17 @@ void testFiles(const fs::path& root) {
     const std::string names = writeMessages({message("one", 0x8b), message("two", 0x8b)}), notices = writeMessages({message("Locked."), message("Take {8c}?")});
     const std::string strings = word(2) + word(12) + word(uint32_t(12 + names.size())) + names + notices;
     write(disc / "AMAZON/HREG.NTE", font());
+    constexpr size_t compiledSlots[][2] = {
+        {0x8fa50, 0x18}, {0x8fa68, 0x1c}, {0x8fa84, 0x18}, {0x8fa9c, 0x1c},
+        {0x91b80, 4}, {0x91b84, 4}, {0x91b88, 4}, {0x91b8c, 4}, {0x91b90, 8}, {0x91b98, 8},
+        {0x91ba0, 12}, {0x91bac, 12}, {0x91bb8, 8}, {0x91bc0, 8}, {0x91bc8, 8},
+    };
+    std::string boot(0x91bd0, '\0');
+    for (size_t i = 0; i < std::size(compiledSlots); ++i) {
+        const std::string original = "O" + std::to_string(i);
+        std::copy(original.begin(), original.end(), boot.begin() + std::ptrdiff_t(compiledSlots[i][0]));
+    }
+    write(disc / "1ST_READ.BIN", boot);
     write(disc / "AMAZON/ME_HREG.MEB", strings);
     write(disc / "AMAZON/MJ_HREG.MEB", strings);
     const std::string screens = writeMessages({message("first"), message("second"), message("third")});
@@ -181,6 +203,40 @@ void testFiles(const fs::path& root) {
     check(TranslatedFiles::make(pack, {}, disc).files.empty(), "a pack without texts: nothing changes, the font neither");
 
     LanguageTexts texts;
+    // All 15 fixed strings in the compiled image are checksum-bound and stay in their own slots.
+    const auto label = [](size_t i) { return i < 4 ? "T" + std::to_string(i) : std::string("T") + char('A' + i); };
+    std::string rows;
+    for (size_t i = 0; i < std::size(compiledSlots); ++i) {
+        char address[64];
+        std::snprintf(address, sizeof address, "1ST_READ.BIN@0x%zx+0x%zx", compiledSlots[i][0], compiledSlots[i][1]);
+        rows += std::string(address) + "\t" + messageChecksum(std::string_view(boot).substr(compiledSlots[i][0], compiledSlots[i][1])) +
+                "\t" + label(i) + "\n";
+    }
+    write(dir / "textos.tsv", rows);
+    const auto loaded = LanguageTexts::load(pack, disc);
+    auto fixedResult = TranslatedFiles::make(pack, loaded, disc);
+    const std::string bootTranslated = text(fixedResult.files["1ST_READ.BIN"]);
+    bool allSlots = loaded.texts.size() == std::size(compiledSlots) && !loaded.refused && fixedResult.shown == std::size(compiledSlots) &&
+                    !fixedResult.refused;
+    for (size_t i = 0; allSlots && i < std::size(compiledSlots); ++i) {
+        const std::string replacement = label(i);
+        const size_t at = compiledSlots[i][0], length = compiledSlots[i][1];
+        allSlots = bootTranslated.substr(at, replacement.size()) == replacement && bootTranslated[at + replacement.size()] == '\0' &&
+                   std::all_of(bootTranslated.begin() + std::ptrdiff_t(at + replacement.size() + 1),
+                               bootTranslated.begin() + std::ptrdiff_t(at + length), [](char c) { return c == '\0'; });
+    }
+    check(allSlots, "all fixed compiled strings are replaced within their reserved slots");
+    check(TranslatedFiles::make(pack, {}, disc).files.empty(), "without the pack, the compiled English string is unchanged");
+    LanguageTexts unsafe;
+    unsafe.texts = {{"1ST_READ.BIN@0x8fa4e+0x2", "zz"}};
+    const auto rejected = TranslatedFiles::make(pack, unsafe, disc);
+    check(rejected.files.empty() && rejected.refused == 1, "compiled addresses outside the known strings cannot patch code");
+    unsafe.texts = {{"1ST_READ.BIN@0x91b80+0x4", "q"}, {"1ST_READ.BIN@0x91b84+0x4", "A1"},
+                    {"1ST_READ.BIN@0x8fa50+0x18", "ABC!"}, {"1ST_READ.BIN@0x91b88+0x4", " "},
+                    {"1ST_READ.BIN@0x91b8c+0x4", "ABCD"}};
+    const auto invisible = TranslatedFiles::make(pack, unsafe, disc);
+    check(invisible.files.empty() && invisible.refused == 5, "undrawable or unterminated labels keep the original bytes");
+
     texts.texts = {{"HB/ME_HB.MEB#1", "deux"}};
     auto made = TranslatedFiles::make(pack, texts, disc);
     check(made.files.size() == 1 && made.shown == 1 && !made.refused && !made.letters, "letters of the disc: only the file of the message");

@@ -36,8 +36,10 @@ e linhas que começam com `#` são ignoradas. **O texto original nunca entra no 
 | Soma | CRC-32 dos bytes da mensagem no disco, em oito algarismos hexadecimais |
 | Tradução | até 8192 bytes; `\n` é quebra de linha, `\\` é a barra, `{8a01}` é um código do jogo em hexadecimal |
 
-O endereço é relativo a `data\files`. `ib-medir-textos enderecos <data\files>` lista todos, com a soma e o tamanho na tela, sem
-mostrar o texto. Endereços da forma `@` são lidos e conferidos, mas ainda não mudam o jogo (créditos, etapa futura).
+O endereço é relativo a `data\files`. `ib-medir-textos enderecos <data\files>` lista os endereços com a soma e o tamanho, sem
+mostrar o texto. O jogo aplica endereços `@` apenas aos 15 trechos fixos reconhecidos de `1ST_READ.BIN` da edição americana.
+Nesses trechos, use letras de `A` a `Z` e espaços. Os avisos da câmera também aceitam algarismos. Deixe um byte livre para
+o terminador.
 
 Códigos que um texto pode ter. Os argumentos vêm nas mesmas chaves, em hexadecimal:
 
@@ -55,7 +57,7 @@ Códigos que um texto pode ter. Os argumentos vêm nas mesmas chaves, em hexadec
 | `{89nn}` | quadros | atraso entre letras |
 | `{8ann}` | 0 a 3 | jeito de a letra aparecer |
 | `{8c}` | | o jogo põe um nome aqui; mantenha a mesma quantidade do original |
-| `{8ennnnnnnn}` | quadros, 4 bytes | espera |
+| `{8exxyy}` | 2 bytes nos registros USA | significado ainda em investigação |
 | `{90}` | | sem centralizar, em 70, 132 |
 
 `{80}`, `{8b}` e `{8d}` são do programa e não entram no texto.
