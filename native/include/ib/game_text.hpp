@@ -13,9 +13,17 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ib::native {
+
+// USA boot file offsets and capacities, including the terminator. Only the first four use the camera font.
+inline constexpr std::pair<size_t, size_t> kCompiledTextSlots[] = {
+    {0x8fa50, 0x18}, {0x8fa68, 0x1c}, {0x8fa84, 0x18}, {0x8fa9c, 0x1c},
+    {0x91b80, 4}, {0x91b84, 4}, {0x91b88, 4}, {0x91b8c, 4}, {0x91b90, 8}, {0x91b98, 8},
+    {0x91ba0, 12}, {0x91bac, 12}, {0x91bb8, 8}, {0x91bc0, 8}, {0x91bc8, 8},
+};
 
 // A message is a sequence of letters (page of the font, cell) and codes from 0x80 on, up to 0x80 or 0x8b.
 // The length with the end code, or 0 when it is not one: an unknown code, or no end.

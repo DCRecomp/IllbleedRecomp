@@ -15,7 +15,7 @@ namespace fs = std::filesystem;
 constexpr size_t kMaxProblems = 8, kSector = 2048;
 constexpr uint8_t kEnd = 0x80, kLine = 0x82, kLineBy = 0x83, kClear = 0x84, kStep = 0x86, kStretchEnd = 0x8b,
                   kInsert = 0x8c, kFixed = 0x8d, kHalf = 0x8f, kCorner = 0x90;
-constexpr uint8_t kArguments[] = {0, 0, 0, 1, 0, 2, 2, 4, 1, 1, 1, 0, 0, 1, 4, 0, 0}; // from 0x80 to 0x90
+constexpr uint8_t kArguments[] = {0, 0, 0, 1, 0, 2, 2, 4, 1, 1, 1, 0, 0, 1, 2, 0, 0}; // from 0x80 to 0x90; 0x8e is 2 bytes in the USA data
 
 // HREG.NTE: 11 pages of 256x256 with 4 bits per texel, 128 cells of 16x32 in each. The game reserves 0x70000 bytes for
 // the file, so new pages use the compressed format of the console (18464 bytes against 32800): 16 pages fit.
@@ -56,6 +56,9 @@ std::optional<std::array<uint8_t, 2>> discCell(uint32_t c) {
         {0x3002, {0, 72}}, {0x3001, {0, 73}}, {'+', {0, 74}}, {'-', {0, 75}}, {0xd7, {0, 76}}, {0xf7, {0, 77}}, {'=', {0, 78}},
         {'"', {2, 127}}, {0x201c, {2, 127}}, {0x201d, {2, 127}}, {'(', {4, 26}}, {')', {4, 27}}, {'%', {6, 94}}, {'&', {6, 95}}, {'$', {7, 95}},
         {'/', {8, 6}}, {'*', {9, 40}}, {'#', {9, 41}}, {'@', {9, 42}},
+        // Angle brackets, list marker and card suits. These cells are reserved by usedInEnglish.
+        {0x3008, {1, 119}}, {0x3009, {1, 120}}, {0x25cf, {7, 23}},
+        {0x2660, {7, 70}}, {0x2663, {7, 71}}, {0x2665, {7, 72}}, {0x2666, {7, 73}},
     };
     const auto it = others.find(c);
     return it == others.end() ? std::nullopt : std::optional(it->second);
@@ -706,6 +709,12 @@ TranslatedFiles TranslatedFiles::make(const LanguagePack& pack, const LanguageTe
         if (!letters) { refuse(texts.texts.size(), "a fonte do disco e outra"); return out; }
 
         std::map<std::string, std::optional<MessageFile>, std::less<>> open;
+        // A few strings are in the player's own boot image rather than a message table. The pack names
+        // their byte range with the same offset form as other disc files; only fixed, NUL-terminated ASCII
+        // slots in the supported USA executable are accepted here.
+        std::map<std::string, std::string, std::less<>> rawFiles;
+        std::map<std::string, std::vector<std::pair<size_t, size_t>>, std::less<>> rawRanges;
+        size_t rawTranslated = 0;
         const auto file = [&](const std::string& name) -> std::optional<MessageFile>& {
             auto it = open.find(name);
             if (it == open.end()) {
@@ -716,10 +725,75 @@ TranslatedFiles TranslatedFiles::make(const LanguagePack& pack, const LanguageTe
         };
 
         for (const auto& t : texts.texts) {
-            const size_t hash = t.address.find('#');
-            std::string name = t.address.substr(0, hash);
+            const size_t hash = t.address.find('#'), atMark = t.address.find('@');
+            const size_t mark = std::min(hash == std::string::npos ? t.address.size() : hash,
+                                         atMark == std::string::npos ? t.address.size() : atMark);
+            std::string name = t.address.substr(0, mark);
             for (char& c : name) if (c >= 'a' && c <= 'z') c = char(c - 32);
             const auto stop = [&](const std::string& why) { refuse(1, t.address + ": " + why); };
+            if (atMark != std::string::npos) {
+                if (name != "1ST_READ.BIN" || atMark + 1 >= t.address.size() || t.address[atMark + 1] != '0' ||
+                    atMark + 2 >= t.address.size() || t.address[atMark + 2] != 'x') {
+                    stop("este trecho do executavel nao pode ser traduzido");
+                    continue;
+                }
+                const size_t plus = t.address.find('+', atMark + 3);
+                if (plus == std::string::npos) { stop("tamanho do trecho invalido"); continue; }
+                size_t offset = 0, length = 0;
+                try {
+                    const auto first = std::string_view(t.address).substr(atMark + 3, plus - atMark - 3);
+                    const auto second = std::string_view(t.address).substr(plus + 1);
+                    size_t usedFirst = 0, usedSecond = 0;
+                    offset = std::stoul(std::string(first), &usedFirst, 16);
+                    length = std::stoul(std::string(second), &usedSecond, 16);
+                    if (usedFirst != first.size() || usedSecond != second.size() || !length) throw std::invalid_argument("range");
+                } catch (...) { stop("trecho do executavel invalido"); continue; }
+                if (std::find(std::begin(kCompiledTextSlots), std::end(kCompiledTextSlots), std::pair{offset, length}) ==
+                    std::end(kCompiledTextSlots)) {
+                    stop("o trecho nao e um dos textos fixos conhecidos");
+                    continue;
+                }
+                auto raw = rawFiles.find(name);
+                if (raw == rawFiles.end()) {
+                    auto bytes = readGameFile(gameFiles / fs::path(name), 2 << 20);
+                    if (!bytes) { stop("executavel do disco nao pode ser lido"); continue; }
+                    raw = rawFiles.emplace(name, std::move(*bytes)).first;
+                }
+                auto& bytes = raw->second;
+                if (offset > bytes.size() || length > bytes.size() - offset || t.text.empty() || t.text.size() >= length) {
+                    stop("texto nao cabe no trecho ASCII reservado");
+                    continue;
+                }
+                // These draws bypass GameLetters. The camera (0x8c07f1a4) also draws digits.
+                // The bonus game (0x8c097b4e) skips lowercase letters without drawing anything.
+                const bool camera = offset < 0x91b80;
+                const auto visible = [camera](char c) {
+                    return (c >= 'A' && c <= 'Z') || (camera && c >= '0' && c <= '9');
+                };
+                if (std::none_of(t.text.begin(), t.text.end(), visible) ||
+                    std::any_of(t.text.begin(), t.text.end(), [&](char c) { return c != ' ' && !visible(c); })) {
+                    stop("caractere sem desenho na fonte deste trecho");
+                    continue;
+                }
+                const size_t end = offset + length;
+                auto& ranges = rawRanges[name];
+                if (std::any_of(ranges.begin(), ranges.end(), [&](const auto& r) { return offset < r.second && r.first < end; })) {
+                    stop("trecho do executavel repetido ou sobreposto");
+                    continue;
+                }
+                const auto original = std::string_view(bytes).substr(offset, length);
+                const size_t nul = original.find('\0');
+                if (nul == std::string_view::npos ||
+                    std::any_of(original.begin() + std::ptrdiff_t(nul + 1), original.end(), [](char c) { return c != '\0'; })) {
+                    stop("o trecho do executavel nao e uma cadeia ASCII fixa");
+                    continue;
+                }
+                std::fill(bytes.begin() + std::ptrdiff_t(offset), bytes.begin() + std::ptrdiff_t(end), '\0');
+                std::copy(t.text.begin(), t.text.end(), bytes.begin() + std::ptrdiff_t(offset));
+                ranges.emplace_back(offset, end);
+                ++rawTranslated;
+                continue;
+            }
             if (hash == std::string::npos || (!endsWith(name, ".MEB") && !endsWith(name, ".EVE"))) { stop("este arquivo ainda nao pode ser traduzido"); continue; }
             auto& f = file(name);
             if (!f) { stop("este arquivo nao pode ser lido"); continue; }
@@ -781,6 +855,11 @@ TranslatedFiles TranslatedFiles::make(const LanguagePack& pack, const LanguageTe
             const std::string bytes = f->bytes();
             if (name == strings && bytes.size() > room(japanese->size())) out.files[otherStrings] = asBytes(spare->bytes());
             out.files[name] = asBytes(bytes);
+        }
+        for (const auto& [name, bytes] : rawFiles) {
+            if (rawRanges[name].empty()) continue;
+            out.files[name] = asBytes(bytes);
+            out.shown += rawTranslated;
         }
         if (out.shown && letters->changed()) {
             out.files[fontName] = asBytes(letters->file());

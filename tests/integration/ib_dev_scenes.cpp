@@ -7,6 +7,11 @@
 //           scene:N   scene N of the game's table (0-38) in the place of the first one after the title
 //           stage:N   a new game in stage N of the game's table of start places (0-5)
 //           room:HEX  a new game in that room (the numbers of IB_ROOM in ib_dev_shots)
+//           route     play IB_ROUTE from an installed data folder, until its end poll or FIELDS (hard limit).
+//                     IB_FROM can name a session's inicio or fim. Only reads the two current .sav files.
+//                     Reports scene, position and the first draw of each fixed label, without printing text.
+//                     IB_BONUS_FIXTURE=1 supplies minimum progress in RAM at the title menu's X shortcut.
+//                     With it, IB_BONUS_FEVER=1 crosses the meter's zero threshold once, at the bonus HUD draw.
 //   EVENT   eN        starts event N of the game's table, by the game's own function, without its change of place
 //           EN        the same with its change of place
 //           fN, gN    starts story file N of the place, with its .EVE file or without one
@@ -30,6 +35,7 @@
 #include "ib/port/session.hpp"
 #include "ib/game_settings.hpp"
 #include "ib/game_text.hpp"
+#include "ib/save_store.hpp"
 #ifdef IB_HAS_VULKAN
 #include "ib/vulkan_backend.hpp"
 #endif
@@ -50,6 +56,7 @@
 #include <map>
 #include <random>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -66,6 +73,19 @@ constexpr uint32_t kBusy = 0x8c1a41c4, kLocked = 0x8c1a41e8; // the starter refu
 constexpr uint32_t kFramePart = 0x8c068f1c, kStart = 0x8c04d38c, kBegin = 0x8c06b4d8;
 constexpr uint32_t kPlayer = 0x8c1a4224; // the object of the player: X, Y and Z from byte 20
 constexpr uint32_t kPanic = 0x8c010080, kOpen = 0x8c0d41ca;
+constexpr uint32_t kBoot = 0x8c010000, kCameraText = 0x8c07f0f0, kBonusText = 0x8c097ac4;
+constexpr uint32_t kBonusChoice = 0x8c070508, kBonusAccepted = 0x8c07051e, kProgress = 0x8c1a3930;
+constexpr uint32_t kMenuController = 0x8c1a4db8;
+constexpr uint32_t kBonusHudMeter = 0x8c098556, kBonusMeterOffset = 24;
+constexpr uint32_t kBonusFeverLabel = 0x8c0a1bc8;
+
+// The file inside a VMU and the number of Maple writes are different things.
+unsigned cardFiles(const boot::VmuDevice& card) {
+    unsigned count = 0;
+    for (size_t p = 241 * 512; p < 254 * 512; p += 32)
+        if (card.flash[p] == 0x33 || card.flash[p] == 0xcc) ++count;
+    return count;
+}
 
 struct Sink final : port::FrameSink {
     fs::path out;
@@ -100,7 +120,10 @@ struct Sink final : port::FrameSink {
         shown += !f.rgba.empty();
         wide += f.wide;
         large += f.height > 480;
-        if (wanted.empty() || f.rgba.empty() || ++waited < 6) return; // the ones before were left black
+        if (wanted.empty() || f.rgba.empty()) return;
+        ++waited;
+        if (wanted.starts_with("fever_")) save(wanted + "_" + std::to_string(waited), f);
+        if (waited < 6) return; // the ones before can be black or show only one field of a transient label
         waited = 0;
         if (sized) wanted += "_" + std::to_string(f.width) + "x" + std::to_string(f.height);
         save(wanted, f);
@@ -150,10 +173,24 @@ int main(int argc, char** argv) {
     const uint64_t every = everyText ? std::stoull(everyText) : 0;
     fs::create_directories(argv[2]);
 
+    const bool scripted = target == "route";
+    const bool bonusFixture = scripted && std::getenv("IB_BONUS_FIXTURE") != nullptr;
+    const bool feverFixture = bonusFixture && std::getenv("IB_BONUS_FEVER") != nullptr;
+    std::map<uint32_t, uint32_t> slotCrc;
+    port::InputRoute route;
+    if (scripted) {
+        const char* path = std::getenv("IB_ROUTE");
+        if (!path || !events.empty() || !last || std::getenv("IB_WARP") || std::getenv("IB_OTHER_FILES")) {
+            std::cerr << "route requires IB_ROUTE, a field limit and no events, warp or file overrides\n";
+            return 2;
+        }
+        route = port::readRoute(path);
+        if (!route.end) { std::cerr << "route requires an end poll\n"; return 2; }
+    }
     std::unique_ptr<port::DiscSource> opened_disc;
     const char* other = std::getenv("IB_OTHER_FILES");
     const char* language = std::getenv("IB_LANGUAGE");
-    if (other || language) {
+    if (other || language || scripted) {
         const fs::path data = argv[1];
         auto tree = std::make_unique<port::FileTreeDisc>(data / "files", port::loadIndex(data / "disc.index"));
         std::map<std::string, std::vector<uint8_t>> files;
@@ -161,13 +198,34 @@ int main(int argc, char** argv) {
             const auto packs = native::LanguagePacks::discover(fs::path(language).parent_path());
             const auto* pack = packs.find(native::languageOf(fs::path(language).filename().string()).value_or(native::Language::English));
             if (!pack) { std::cerr << "no such language pack\n"; return 2; }
-            auto made = native::TranslatedFiles::make(*pack, native::LanguageTexts::load(*pack, data / "files"), data / "files");
-            std::printf("language: %zu messages, %zu refused, %zu letters, %zu pages, %zu shared\n", made.shown, made.refused, made.letters, made.pages, made.shared);
+            const auto texts = native::LanguageTexts::load(*pack, data / "files");
+            auto made = native::TranslatedFiles::make(*pack, texts, data / "files");
+            std::printf("language: %zu messages, %zu refused, %zu letters, %zu pages, %zu shared\n", made.shown, texts.refused + made.refused, made.letters, made.pages, made.shared);
+            if (scripted && (!made.shown || texts.refused || made.refused || !texts.problems.empty() || !made.problems.empty())) {
+                std::cerr << "incomplete language pack for route\n";
+                return 2;
+            }
             files = std::move(made.files);
         }
         if (other) for (const auto& f : fs::recursive_directory_iterator(other)) if (f.is_regular_file()) {
             std::ifstream in(f.path(), std::ios::binary);
             files[fs::relative(f.path(), other).generic_string()] = {std::istreambuf_iterator<char>(in), {}};
+        }
+        if (scripted) {
+            // Compare each draw with the selected bytes, including an English run without a pack.
+            const auto changed = files.find("1ST_READ.BIN");
+            std::ifstream original(data / "files" / "1ST_READ.BIN", std::ios::binary);
+            for (const auto& [offset, length] : native::kCompiledTextSlots) {
+                std::vector<uint8_t> bytes(length);
+                if (changed == files.end()) {
+                    original.seekg(std::streamoff(offset));
+                    if (!original.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(length))) return 2;
+                } else {
+                    if (changed->second.size() < offset + length) return 2;
+                    std::copy_n(changed->second.data() + offset, length, bytes.data());
+                }
+                slotCrc.emplace(kBoot + uint32_t(offset), native::crc32(bytes));
+            }
         }
         tree->replace(std::move(files));
         opened_disc = std::move(tree);
@@ -176,11 +234,37 @@ int main(int argc, char** argv) {
     port::FixedClock clock{2'400'000'000u};
     boot::VmuDevice card;
     boot::HybridMachine::Inputs in;
+    if (const char* from = std::getenv("IB_FROM"); scripted && from) {
+        // SaveStore::load can migrate legacy saves or fall back to a blank card. Neither is useful here.
+        const auto read = [&](const char* name, uint32_t kind, std::vector<uint8_t>& data) {
+            constexpr size_t size = 128 * 1024;
+            native::SaveStore store(from, name, kind, size);
+            std::ifstream source(store.current(), std::ios::binary | std::ios::ate);
+            if (!source || source.tellg() != std::streamoff(size + 24)) return false;
+            std::vector<uint8_t> bytes(size + 24);
+            std::string why;
+            source.seekg(0);
+            return source.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size())) &&
+                   store.decode(bytes, data, why);
+        };
+        if (!read("vmu_a1", 0x31554d56, card.flash) || !read("flash", 0x48534c46, in.flashImage)) {
+            std::cerr << "IB_FROM requires both current save containers\n";
+            return 2;
+        }
+        std::printf("start card=%08x flash=%08x files=%u\n", native::crc32(card.flash), native::crc32(in.flashImage), cardFiles(card));
+    }
     in.disc = &disc;
     in.clock = &clock;
     in = withCompiledCode(in);
     in.strictContract = false;
     boot::HybridMachine m(in);
+    const auto checkSlots = [&] {
+        for (const auto& [offset, length] : native::kCompiledTextSlots) {
+            const auto bytes = std::span<const uint8_t>(m.bus.ram).subspan(0x10000 + offset, length);
+            if (native::crc32(bytes) != slotCrc.at(kBoot + uint32_t(offset)))
+                throw std::runtime_error("fixed text in memory differs from the selected boot file");
+        }
+    };
     m.skipFlagWaits = !std::getenv("IB_EVERY_PASS");
     Sink sink;
     sink.out = argv[2];
@@ -234,6 +318,7 @@ int main(int argc, char** argv) {
     port::PadState held;
     uint64_t until = 0, reads = 0;
     port::FunctionPad pad([&] {
+        if (scripted) return route.at(++reads);
         port::PadState s;
         if (!opened) { // leave the title
             ++reads;
@@ -276,6 +361,7 @@ int main(int argc, char** argv) {
     bool playing = false;
     const auto word = [&](uint32_t a) { return m.bus.read32(a); };
     const auto go = [&] {
+        if (scripted) return true;
         if (target.starts_with("scene:")) {
             if (word(kScene) != 4 || word(kSceneState) != 1) return false;
             m.bus.write32(kScene, number(10));
@@ -308,9 +394,50 @@ int main(int argc, char** argv) {
         std::printf("event %s %s at field %llu room %x\n", e.c_str(), ok ? "started" : "refused", (unsigned long long)field, word(kRoom));
         if (ok) { inEvent = true; eventFrom = field; if (every) sink.wanted = target.substr(target.find(':') + 1) + "_" + e; }
     };
+    const auto reportPosition = [&] {
+        const uint32_t player = word(kPlayer);
+        std::printf("poll=%llu scene=%u mode=%u room=%x reads=%llu writes=%llu", (unsigned long long)reads,
+                    word(kScene), word(kSceneState), word(kRoom), (unsigned long long)card.blockReads, (unsigned long long)card.blockWrites);
+        if (player >= 0x8c010000 && player <= 0x8cffffe0 && !(player & 3))
+            std::printf(" x=%.2f z=%.2f", std::bit_cast<float>(word(player + 20)), std::bit_cast<float>(word(player + 28)));
+        std::printf(" progress=%u event=%u\n", word(kProgress), word(kEventState));
+    };
+    std::set<uint32_t> labels;
+    bool bonusChosen = false, bonusAccepted = false, feverSupplied = false;
     const auto begin = std::chrono::steady_clock::now();
     auto watch = [&, done = !target.starts_with("stage:")](uint32_t pc) mutable {
         if (pc == kPanic) throw std::runtime_error("the game stopped by itself (its own error screen)");
+        if (scripted && pc == kBonusChoice && !std::exchange(bonusChosen, true)) {
+            const uint32_t progress = word(kProgress);
+            const uint32_t buttons = word(word(kMenuController) + 8);
+            if (bonusFixture && progress == 0 && (buttons & port::PadX)) m.bus.write32(kProgress, 1);
+            std::printf("menu item 2 poll=%llu progress=%u applied=%u buttons=%04x\n", (unsigned long long)reads,
+                        progress, word(kProgress), buttons);
+        }
+        if (scripted && pc == kBonusAccepted && !std::exchange(bonusAccepted, true))
+            std::printf("bonus branch poll=%llu\n", (unsigned long long)reads);
+        if (feverFixture && bonusAccepted && pc == kBonusHudMeter && !std::exchange(feverSupplied, true)) {
+            const uint32_t meter = m.state.r[14] + kBonusMeterOffset;
+            const float before = std::bit_cast<float>(word(meter));
+            if (before >= 0.f) m.bus.write32(meter, std::bit_cast<uint32_t>(-1.f));
+            std::printf("bonus meter poll=%llu before=%.2f after=%.2f\n", (unsigned long long)reads,
+                        before, std::bit_cast<float>(word(meter)));
+        }
+        if (scripted && (pc == kCameraText || pc == kBonusText)) {
+            const uint32_t address = m.state.r[4];
+            if (slotCrc.contains(address) && (pc == kCameraText) == (address < kBoot + 0x91b80) && labels.insert(address).second) {
+                checkSlots();
+                if (address == kBonusFeverLabel) {
+                    sink.wanted = "fever_" + std::to_string(reads);
+                    sink.waited = 0;
+                } else if (!sink.wanted.starts_with("labels_") && !sink.wanted.starts_with("fever_")) {
+                    sink.wanted = "labels_" + std::to_string(reads);
+                    sink.waited = 0;
+                }
+                std::printf("draw=%08x slot=%08x crc=%08x field=%llu poll=%llu capture=%s\n", pc, address,
+                            slotCrc.at(address), (unsigned long long)field, (unsigned long long)reads, sink.wanted.c_str());
+            }
+        }
         if (pc == kOpen) {
             std::string name;
             for (uint32_t a = m.state.r[4]; const char c = char(m.bus.read8(a)); ++a) name += c;
@@ -322,7 +449,9 @@ int main(int argc, char** argv) {
             m.bus.write32(kStarts + 6 * kStartSize + k, word(kStarts + number(10) * kStartSize + k));
     };
     try {
-        while ((!opened && field < 4000) || (opened && (field < opened + last || ((next < events.size() || inEvent) && field < opened + last + 50000)))) {
+        if (scripted) checkSlots();
+        while (scripted ? (field < last && reads < route.end)
+                        : ((!opened && field < 4000) || (opened && (field < opened + last || ((next < events.size() || inEvent) && field < opened + last + 50000))))) {
             ++field;
             const auto fieldStart = std::chrono::steady_clock::now();
             sink.lookMs = 0;
@@ -367,16 +496,23 @@ int main(int argc, char** argv) {
             if (inEvent && word(kEventState) == 0) { inEvent = false; idleFrom = field; ++finished; }
             if (every && !opened && field % every == 0) sink.wanted = "before_" + std::to_string(field);
             if (opened) {
+                if (scripted && field % 120 == 0) reportPosition();
                 if (scenes[word(kScene)]++ == 0) std::printf("scene %u at field %llu room %x\n", word(kScene), (unsigned long long)field, word(kRoom));
                 ++rooms[word(kRoom)];
                 if (every && sink.run) {
                     if ((field - opened) % every == 0) { sink.number = field - opened; sink.left = sink.run; }
-                } else if (every && (field - opened) % every == 0) sink.wanted = target.substr(target.find(':') + 1) + "_" + std::to_string(field - opened);
+                } else if (every && (!scripted || sink.wanted.empty()) && (field - opened) % every == 0)
+                    sink.wanted = scripted ? "poll_" + std::to_string(reads) : target.substr(target.find(':') + 1) + "_" + std::to_string(field - opened);
                 if (const uint64_t now = m.bus.renders; now != drawnBefore) { drawnBefore = now; lastDraw = field; }
                 if (field > lastDraw + 1800) throw std::runtime_error("nothing drawn for 30 seconds");
             }
         }
         if (!opened) error = "the target was not reached";
+        if (scripted) {
+            reportPosition();
+            std::printf("end card=%08x files=%u labels=%zu bonusMenu=%d\n", native::crc32(card.flash), cardFiles(card), labels.size(), int(bonusChosen));
+            if (reads < route.end) error = "route did not reach its end poll";
+        }
     } catch (const std::exception& e) { error = m.describe(e); }
     size_t ran = 0;
     for (uint8_t r : m.ran) ran += r != 0;

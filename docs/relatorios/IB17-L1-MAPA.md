@@ -112,7 +112,7 @@ dessas tabelas. O estado fica em `0x8C16D658`.
 | `0x8B` | 0 | Fim de um trecho inserido; volta à mensagem | `0x8C01FA24` |
 | `0x8C` | 0 | Insere o próximo trecho variável, da fila `0x8C16E150` | `0x8C01FA34`, fila em `0x8C01FE26` |
 | `0x8D` | 1 | Insere o trecho fixo de número dado, da tabela de mensagens em uso (`0x8C16E144`); só é a seção 0 do `HREG` quando a mensagem vem do `HREG` | `0x8C01FA72` |
-| `0x8E` | 4 | Espera a quantidade de quadros dada, inteiro de 32 bits | `0x8C01FA90` |
+| `0x8E` | 2 | Significado não provado; a varredura dos registros USA encontrou dois bytes após o código | ainda não provado |
 | `0x8F` | 0 | Letra de meia largura (avanço 15 em vez de 30) | `0x8C01FAB6` |
 | `0x90` | 0 | Desliga a centralização e fixa a posição em 70, 132 | `0x8C01FAC6` |
 
