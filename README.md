@@ -5,7 +5,7 @@ do próprio disco de Illbleed. O aplicativo valida a edição, extrai os recurso
 máquina SH-4 para **C++20** e compila esse código localmente para gerar **Illbleed.exe** para Windows x64.
 O código do jogo executa nativamente, sem um interpretador SH-4.
 
-> **Estado: pré-lançamento (0.15.x).** O Recompiler gera e instala o `Illbleed.exe` a partir do seu disco. O jogo abre,
+> **Estado: pré-lançamento (0.17.0).** O Recompiler gera e instala o `Illbleed.exe` a partir do seu disco. O jogo abre,
 > passa pela abertura e chega à área controlável com som, Vulkan e saves. Tudo o que o jogo executa é C++, sem
 > interpretador. A campanha inteira ainda não foi conferida do começo ao fim. Baixe o pacote em
 > [Releases](../../releases). O projeto segue o mesmo caminho do
@@ -31,7 +31,7 @@ O código do jogo executa nativamente, sem um interpretador SH-4.
 | Gravar e reproduzir uma sessão | concluído (IB16.0) |
 | Monitor da campanha gravada, com fim do jogo, lista do que foi visto e botão para assistir | concluído (IB16.1 a IB16.4) |
 | Edições Original e Remastered no mesmo jogo | em andamento (IB17) |
-| Outros idiomas nos textos do jogo | em andamento (IB17-L); o jogo já aceita pacotes de idioma, mas nenhuma tradução foi publicada |
+| Outros idiomas nos textos do jogo | em andamento (IB17-L); o Builder 0.17.0 inclui o pacote PT-BR da L3 |
 | Campanha completa, remasterização, Linux | planejado (IB16–IB20) |
 
 Detalhes: `STATUS.md` (estado oficial) e `ROADMAP.md` (plano completo).
@@ -56,7 +56,8 @@ Aperte **Esc**, **F1**, **F10** ou o botão **Back** do controle. O jogo pausa e
 - **Som:** volume e mudo.
 - **Controles:** teclas e botões, A/B e X/Y trocados, zona morta do analógico.
 - **Idioma do jogo:** inglês ou um pacote de idioma instalado. A troca vale quando o jogo abre de novo. Nenhum
-  pacote foi publicado ainda. O pacote PT-BR da L3 foi traduzido por IA e aguarda revisão por falante nativo.
+  pacote adicional é necessário para usar o PT-BR incluído no Builder 0.17.0. A tradução foi feita por IA e aguarda
+  revisão por falante nativo.
 - **Procurar versão nova na internet:** ligado ou desligado (veja abaixo).
 - **Sair para a área de trabalho.**
 
